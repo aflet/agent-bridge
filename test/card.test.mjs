@@ -1,0 +1,817 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import vm from 'node:vm';
+import { plugin, project, packaged } from './helpers.mjs';
+import { buildSync } from 'esbuild';
+
+const source = buildSync({
+  entryPoints: [path.join(project, 'src/card.mjs')], bundle: true, write: false,
+  platform: 'node', format: 'cjs', external: ['@modelcontextprotocol/ext-apps'],
+}).outputFiles[0].text;
+const template = fs.readFileSync(path.join(plugin, packaged ? 'bundle' : 'src', 'card.html'), 'utf8');
+
+// Exercise the actual event handlers with a fake MCP bridge and a deterministic clock.
+function card(responses, host = {}) {
+  const timers = new Map();
+  const elements = new Map();
+  const visibility = [];
+  let app;
+  let counter = 0;
+  let calls = 0;
+  class Element {
+    constructor() { this.dataset = {}; this.listeners = {}; }
+    setAttribute(key, value) { this[key] = value; }
+    addEventListener(type, handler) { this.listeners[type] = handler; }
+    replaceChildren(...items) {
+      this.items = items;
+      for (const item of items) if (item instanceof Element) item.parent = this;
+    }
+    append(...items) { this.replaceChildren(...this.items ?? [], ...items); }
+    replaceWith(item) { this.parent.replaceChildren(...this.parent.items.map((entry) => entry === this ? item : entry)); }
+  }
+  function element(id) {
+    if (id !== 'body') assert.ok(template.includes('id="' + id + '"'), id);
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  }
+  const bridge = {
+    App: class {
+      constructor() { app = this; }
+      async connect() {}
+      getHostContext() { return {}; }
+      getHostCapabilities() { return host.message ? { message: { text: {} } } : {}; }
+      async sendMessage(payload) { return host.message(payload); }
+      async callServerTool({ name, arguments: args }) {
+        if (typeof responses === 'function') return { structuredContent: await responses(name, args) };
+        assert.equal(name, 'opencode_job_status');
+        const answer = responses[calls++];
+        if (answer instanceof Error) throw answer;
+        return { structuredContent: answer };
+      }
+    },
+  };
+  const document = {
+    body: element('body'), getElementById: element, createElement: () => new Element(),
+    hidden: false, addEventListener(type, fn) {
+      assert.equal(type, 'visibilitychange');
+      visibility.push(fn);
+    },
+  };
+  async function hide(hidden) {
+    document.hidden = hidden;
+    for (const fn of visibility) fn();
+    await flush();
+  }
+  vm.runInNewContext(source, {
+    require: () => bridge,
+    Option: class { constructor(label, value) { this.label = label; this.value = value; } },
+    document,
+    setTimeout(callback, ms) { timers.set(++counter, { callback, ms }); return counter; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  const open = async (result = { _meta: { opencodeRun: { ticket: 'job' } } }) => { app.ontoolresult(result); await flush(); };
+  const input = async (args) => { app.ontoolinput({ arguments: args }); await flush(); };
+  async function tick() {
+    assert.equal(timers.size, 1);
+    const [id, { callback, ms }] = timers.entries().next().value;
+    timers.delete(id);
+    callback();
+    await flush();
+    return ms;
+  }
+  const refresh = async () => { element('refresh-run').listeners.click(); await flush(); };
+  async function click(id) {
+    await element(id).listeners.click();
+    await flush();
+  }
+  async function tickAt(ms) {
+    const entry = [...timers].find(([, job]) => job.ms === ms);
+    assert.ok(entry, 'missing timer ' + ms);
+    timers.delete(entry[0]);
+    await entry[1].callback();
+    await flush();
+  }
+  return { open, input, hide, tick, tickAt, click, refresh, element, timers, teardown: () => app.onteardown(), calls: () => calls };
+}
+
+const running = { status: 'running', canStop: true };
+const done = { status: 'done', summary: '[SUCCESS] 完成', exitCode: 0 };
+
+test('后台工具一交接就在原会话显示状态，收到任务编号后继续跟踪同一任务', async () => {
+  const execution = { workspace: 'C:\\project', requestId: 'this-turn' };
+  const lookups = [];
+  let completed = false;
+  const ui = card((name, args) => {
+    assert.equal(name, 'opencode_job_status');
+    lookups.push(args);
+    if (lookups.length === 1) return { status: 'starting' };
+    if (args.execution) return { ...running, ticket: 'job' };
+    return completed ? done : running;
+  });
+  await ui.input({ ...execution, plan: { goal: '生成产物', steps: ['保存文件'] } });
+  assert.equal(ui.element('last').textContent, '启动中');
+  assert.deepEqual(JSON.parse(JSON.stringify(lookups[0])), { execution });
+  await ui.tick();
+  assert.equal(ui.element('last').textContent, '执行中');
+  assert.equal(ui.element('stop-run').hidden, false);
+  await ui.tick();
+  assert.equal(lookups[2].ticket, 'job');
+  ui.element('handoff-plan').open = true;
+  completed = true;
+  await ui.open();
+  assert.equal(ui.element('handoff-plan').open, true);
+  assert.match(ui.element('last').textContent, /^执行完成/);
+  assert.equal(ui.timers.size, 0);
+  await ui.teardown();
+});
+
+test('验收徽标区分执行完成、通过、失败与证据不足，未核实不显示绿色成功或自动重试', async () => {
+  for (const [status, verdict, label] of [
+    ['done', 'passed', '验收通过'], ['done', 'reported', '执行完成'],
+    ['failed', 'failed', '验收失败'], ['unknown', 'unverified', '无法确认'],
+  ]) {
+    const state = { ...done, status, acceptance: { status: verdict, message: '核对结果' } };
+    const ui = card((name) => {
+      if (name === 'opencode_job_status') return state;
+      if (name === 'opencode_switch') return { ...panelData(name), last: state };
+      if (name === 'opencode_history') return { items: [{ ticket: 'test', createdAt: 1, ...state }], page: 1, pages: 1, total: 1 };
+      return panelData(name);
+    });
+    await ui.open();
+    assert.equal(ui.element('last').textContent, label);
+    assert.equal(ui.timers.size, 0);
+    assert.equal(ui.element('run-result').items.some(row => row.dataset.level === 'success'), verdict === 'passed');
+    await ui.open({ _meta: { opencodePanel: 'panel' } });
+    assert.equal(ui.element('last').textContent, label);
+    await ui.click('nav-history');
+    assert.equal(ui.element('history-list').items[0].items[0].items[0].items[1].textContent, label);
+    await ui.teardown();
+  }
+});
+
+test('Antigravity 审查流程的卡片显示执行报告与产物，不发送会话消息', async () => {
+  let sent = 0;
+  const ui = card([{ ...done, reviewOwner: 'antigravity', artifacts: ['C:\\project\\result.html'] }],
+    { message() { sent++; return { isError: true }; } });
+  await ui.open();
+  assert.equal(sent, 0);
+  assert.match(ui.element('last').textContent, /^执行完成/);
+  assert.equal(ui.element('run-result').items.some(row => row.dataset.level === 'success'), false);
+  assert.match(ui.element('run-result').items.flatMap(row => row.items).join('\n'), /result\.html/);
+  assert.equal(ui.timers.size, 0);
+});
+
+test('本机核对未通过时，执行器自述不会显示绿色成功', async () => {
+  const ui = card([{ status: 'failed', exitCode: 0, problem: '未找到交付文件', summary: '[SUCCESS] 已生成文件' }]);
+  await ui.open();
+  assert.equal(ui.element('last').dataset.state, 'failed');
+  const lines = ui.element('run-result').items;
+  assert.equal(lines[0].dataset.level, 'error');
+  assert.equal(lines.some((line) => line.dataset.level === 'success'), false);
+  assert.equal(ui.timers.size, 0);
+});
+
+test('任务卡显示版本、目录冲突和无活动提醒，收到事件后解除提醒，始终只查询状态', async () => {
+  const version = '3.0.1';
+  const stale = { startedAt: Date.now() - 520_000, lastEventAt: Date.now() - 310_000, current: '读取文件' };
+  const ui = card([
+    { status: 'queued', position: 1, conflict: true, pluginVersion: version },
+    { ...running, activity: stale, pluginVersion: version },
+    { ...running, activity: { ...stale, lastEventAt: Date.now() }, pluginVersion: version },
+    { ...done, cleanupWarning: '文件保留', pluginVersion: version },
+  ]);
+  await ui.open();
+  assert.match(ui.element('status-title').textContent, /v3\.0\.1/);
+  assert.match(ui.element('activity-title').textContent, /等待工作目录/);
+  await ui.tick();
+  assert.match(ui.element('activity-title').textContent, /无新活动/);
+  assert.equal(ui.element('stop-run').hidden, false);
+  assert.equal(ui.element('run-activity').dataset.idle, 'true');
+  await ui.tick();
+  assert.equal(ui.element('activity-title').textContent, '读取文件');
+  assert.equal(ui.element('run-activity').dataset.idle, 'false');
+  await ui.tick();
+  assert.equal(ui.element('run-result').items.at(-1).dataset.level, 'warning');
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.calls(), 4);
+});
+
+test('项目自检可选择目录并切回全局，切换后旧报告立即清空', async () => {
+  const workspace = 'D:\\项目';
+  const requests = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch') return { ...panelData(name), pluginVersion: '3.0.1' };
+    if (name === 'opencode_project') return { projects: [{ workspace }] };
+    if (name === 'opencode_self_check') {
+      requests.push(args.workspace);
+      return { checkedAt: Date.now(), project: args.workspace && { workspace }, checks: [
+        { title: '目录', status: 'ok', message: '检查完成' },
+      ] };
+    }
+    return panelData(name);
+  });
+  await ui.open({ _meta: { opencodePanel: 'demo' } });
+  assert.equal(ui.element('plugin-version').textContent, 'v3.0.1');
+  await ui.click('nav-diagnostics');
+  assert.equal(ui.element('check-projects').items[0].value, workspace);
+  const input = ui.element('check-workspace');
+  input.value = workspace;
+  await ui.click('run-check');
+  assert.match(ui.element('check-feedback').textContent, /项目/);
+  input.value = '';
+  input.listeners.input();
+  assert.equal(ui.element('check-list').items.length, 0);
+  await ui.click('run-check');
+  assert.match(ui.element('check-feedback').textContent, /全局/);
+  assert.deepEqual(requests, [workspace, undefined]);
+  await ui.teardown();
+});
+
+test('排队卡片显示位置，运行期间每秒刷新真实事件，完成后保留统计', async () => {
+  const activity = {
+    current: '写入文件', steps: 3, tools: 7, startedAt: Date.now() - 3200,
+    events: [{ label: '编辑文件', at: Date.now() - 1000 }, { label: '写入文件', at: Date.now() }],
+  };
+  const ui = card([
+    { status: 'queued', position: 2, createdAt: Date.now(), canStop: true },
+    { ...running, activity },
+    { ...done, activity, finishedAt: Date.now() },
+  ]);
+  await ui.open();
+  assert.equal(ui.element('activity-title').textContent, '队列第 2 位');
+  assert.equal(ui.element('stop-run').textContent, '取消排队');
+  assert.equal(await ui.tick(), 1000);
+  assert.equal(ui.element('activity-title').textContent, '写入文件');
+  assert.equal(ui.element('stop-run').textContent, '停止执行');
+  assert.match(ui.element('activity-metrics').textContent, /3 步 · 工具调用 7 次/);
+  assert.equal(ui.element('activity-events').items.length, 2);
+  assert.equal(await ui.tick(), 1000);
+  assert.equal(ui.element('activity-title').textContent, '执行记录');
+  assert.equal(ui.timers.size, 0);
+});
+
+function panelData(name) {
+  if (name === 'opencode_switch') return { enabled: true, model: 'fake/a', outputDirectory: 'reports' };
+  if (name === 'opencode_list_models') return { models: ['fake/a', 'fake/b'] };
+  if (name === 'opencode_log_policy') return { days: 30 };
+  throw new Error(name);
+}
+
+const panelResult = { _meta: { opencodePanel: 'demo' } };
+
+test('全局模型名称与供应商和多段 ID 同时展示，同名可区分，刷新名称保留等级，缺名回退', async () => {
+  const first = 'studio/auto/flash';
+  const second = 'other/auto/flash';
+  let name = 'Flash ——分组 · 快速';
+  let selection = first + '#high';
+  const writes = [];
+  const ui = card((tool, args) => {
+    if (tool === 'opencode_list_models') return {
+      models: [first, second, 'local/unknown'], names: { [first]: name, [second]: name },
+      variants: { [first]: ['high'], [second]: ['low'] },
+    };
+    if (tool === 'opencode_switch') {
+      if (args.model !== undefined) {
+        selection = args.model;
+        writes.push(selection);
+      }
+      return { ...panelData(tool), model: selection };
+    }
+    return panelData(tool);
+  });
+  await ui.open(panelResult);
+  const model = ui.element('execution-model');
+  assert.equal(model.items[1].label, name + ' · ' + first);
+  assert.equal(model.items[2].label, name + ' · ' + second);
+  assert.equal(model.items[3].label, 'local/unknown');
+  assert.equal(ui.element('execution-name').textContent, name);
+  assert.equal(ui.element('execution-provider').textContent, 'studio');
+  assert.equal(ui.element('execution-id').textContent, '/auto/flash');
+  name = '<b>新名称</b>';
+  await ui.click('refresh-models');
+  assert.equal(ui.element('execution-name').textContent, name);
+  assert.equal(ui.element('execution-variant').value, 'high');
+  assert.deepEqual(writes, []);
+  model.value = second;
+  await model.listeners.change();
+  assert.equal(ui.element('execution-provider').textContent, 'other');
+  assert.equal(ui.element('execution-variant').value, '');
+  model.value = 'local/unknown';
+  await model.listeners.change();
+  assert.equal(ui.element('execution-selection').hidden, true);
+  assert.equal(model.title, '');
+  assert.deepEqual(writes, [second, 'local/unknown']);
+  await ui.teardown();
+});
+
+test('任务和历史按工作目录使用已有的显示名，保留等级，切页无需再次查询模型', async () => {
+  const workspace = 'D:\\Work';
+  const items = ['d:\\work', 'D:\\Other'].map((dir, i) => ({
+    ticket: String(i), workspace: dir, plan: '检查选择', model: 'fake/a#high', createdAt: 1, ...running,
+  }));
+  let reads = 0;
+  const ui = card((name, args) => {
+    if (name === 'opencode_list_models') {
+      ++reads;
+      return { models: ['fake/a'], names: { 'fake/a': args.workspace ? '项目名称' : '全局名称' } };
+    }
+    if (name === 'opencode_project') return args.action === 'list' ? { projects: [] } : {
+      workspace, global: { outputDirectory: '' }, effective: { enabled: true, model: 'fake/a#high' },
+      overrides: { model: null, outputDirectory: null, paused: false },
+    };
+    if (name === 'opencode_history') return { items, page: 1, pages: 1, total: 2 };
+    if (name === 'opencode_tasks') return { items, limit: 3 };
+    return panelData(name);
+  });
+  function textOf(element) {
+    return [element.textContent, ...(element.items ?? []).map(textOf)].join(' ');
+  }
+  await ui.open(panelResult);
+  await ui.click('scope-project');
+  ui.element('project-path').value = workspace;
+  await ui.click('project-load');
+  assert.match(ui.element('project-effective').textContent, /项目名称 · fake\/a#high/);
+  await ui.click('nav-tasks');
+  const tasks = ui.element('task-list').items;
+  assert.match(textOf(tasks[0]), /项目名称 · fake\/a#high/);
+  assert.match(textOf(tasks[1]), /全局名称 · fake\/a#high/);
+  await ui.click('nav-history');
+  const rows = ui.element('history-list').items;
+  for (const row of rows) {
+    row.open = true;
+    row.listeners.toggle();
+  }
+  assert.match(textOf(rows[0]), /项目名称 · fake\/a#high/);
+  assert.match(textOf(rows[1]), /全局名称 · fake\/a#high/);
+  assert.equal(reads, 2);
+  await ui.teardown();
+});
+
+test('执行等级跟随所选模型，保存失败回退，切换模型清空旧等级，刷新不覆盖已有选择', async () => {
+  let selection = 'fake/a#high';
+  let levels = ['low', 'high', 'custom'];
+  let reads = 0;
+  const ui = card((name, args) => {
+    if (name === 'opencode_list_models') {
+      ++reads;
+      return { models: ['fake/a', 'fake/b'], variants: { 'fake/a': levels } };
+    }
+    if (name === 'opencode_switch') {
+      if (args.model === 'fake/a#low') throw new Error('只读');
+      selection = args.model ?? selection;
+      return { ...panelData(name), model: selection };
+    }
+    return panelData(name);
+  });
+  await ui.open(panelResult);
+  const model = ui.element('execution-model');
+  const level = ui.element('execution-variant');
+  assert.equal(model.value, 'fake/a');
+  assert.equal(level.value, 'high');
+  assert.deepEqual(level.items.map((option) => option.value), ['', ...levels]);
+  level.value = 'low';
+  await level.listeners.change();
+  assert.equal(level.value, 'high');
+  assert.match(ui.element('model-feedback').textContent, /只读/);
+  level.value = 'custom';
+  await level.listeners.change();
+  assert.equal(selection, 'fake/a#custom');
+  assert.equal(reads, 1);
+  levels = ['max'];
+  await ui.click('refresh-models');
+  assert.equal(level.value, 'custom');
+  assert.match(level.items.at(-1).label, /未列出/);
+  level.value = '';
+  await level.listeners.change();
+  assert.equal(selection, 'fake/a');
+  level.value = 'max';
+  await level.listeners.change();
+  model.value = 'fake/b';
+  await model.listeners.change();
+  assert.equal(selection, 'fake/b');
+  assert.equal(level.value, '');
+  assert.equal(level.disabled, true);
+  model.value = '';
+  await model.listeners.change();
+  assert.equal(selection, '');
+  assert.equal(level.disabled, true);
+  assert.equal(reads, 2);
+});
+
+test('空闲设置页只保留一个慢刷新，重复切页不重查，任务页、历史和自检无设置轮询', async () => {
+  const calls = [];
+  const ui = card((name, args) => {
+    calls.push(name);
+    if (name === 'opencode_tasks') return { limit: 3, items: [] };
+    if (name === 'opencode_history') return { items: [], page: args.page, pages: 1, total: 0 };
+    if (name === 'opencode_project') return { projects: [] };
+    return panelData(name);
+  });
+  await ui.open(panelResult);
+  await ui.click('nav-settings');
+  assert.equal(await ui.tick(), 15_000);
+  assert.equal(calls.filter((name) => name === 'opencode_switch').length, 2);
+  await ui.click('nav-tasks');
+  await ui.click('nav-tasks');
+  assert.equal(calls.filter((name) => name === 'opencode_tasks').length, 1);
+  assert.equal(ui.element('task-selection').hidden, true);
+  assert.equal(ui.element('task-filter').hidden, true);
+  assert.equal(ui.element('task-empty').hidden, false);
+  assert.equal(await ui.tick(), 10_000);
+  await ui.click('nav-history');
+  assert.equal(ui.timers.size, 0);
+  await ui.click('nav-diagnostics');
+  assert.equal(ui.timers.size, 0);
+  await ui.click('nav-settings');
+  assert.equal(calls.filter((name) => name === 'opencode_switch').length, 3);
+  assert.equal(calls.filter((name) => name === 'opencode_list_models').length, 1);
+  await ui.teardown();
+});
+
+test('任务卡隐藏暂停，恢复只同步一次，相同进度保留事件节点和结果，终态不再唤醒', async () => {
+  const activity = { steps: 1, tools: 1, events: [{ label: '写入文件', at: Date.now() }] };
+  const ui = card([{ ...running, activity }, { ...running, activity: structuredClone(activity) }, done]);
+  await ui.open();
+  const events = ui.element('activity-events').items;
+  const result = ui.element('run-result').items;
+  await ui.hide(true);
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.calls(), 1);
+  await ui.hide(false);
+  assert.equal(ui.calls(), 2);
+  assert.equal(ui.element('activity-events').items, events);
+  assert.equal(ui.element('run-result').items, result);
+  assert.equal(await ui.tick(), 1000);
+  await ui.hide(true);
+  await ui.hide(false);
+  assert.equal(ui.calls(), 3);
+  assert.equal(ui.timers.size, 0);
+});
+
+test('隐藏期间收到的在途响应不安排后台轮询，切页与关闭后不会唤醒旧请求', async () => {
+  let resolveTask;
+  let count = 0;
+  const ui = card((name) => {
+    if (name === 'opencode_project') return { projects: [] };
+    if (name !== 'opencode_tasks') return panelData(name);
+    count++;
+    return new Promise((resolve) => { resolveTask = resolve; });
+  });
+  await ui.open(panelResult);
+  await ui.click('nav-tasks');
+  await ui.hide(true);
+  resolveTask({ limit: 3, items: [] });
+  await flush();
+  assert.equal(ui.timers.size, 0);
+  await ui.hide(false);
+  assert.equal(count, 2);
+  await ui.click('nav-diagnostics');
+  resolveTask({ limit: 3, items: [] });
+  await flush();
+  assert.equal(ui.timers.size, 0);
+  await ui.click('nav-settings');
+  await ui.hide(true);
+  await ui.teardown();
+  await ui.hide(false);
+  assert.equal(ui.timers.size, 0);
+  assert.equal(count, 2);
+});
+
+test('项目切换不等待模型 CLI，迟到的旧列表不会覆盖新项目或其已保存的模型', async () => {
+  const pending = new Map();
+  const ui = card((name, args) => {
+    if (name === 'opencode_list_models' && args.workspace) return new Promise((resolve) => pending.set(args.workspace, resolve));
+    if (name !== 'opencode_project') return panelData(name);
+    if (args.action === 'list') return { projects: [] };
+    return { workspace: args.workspace, global: { outputDirectory: '' }, effective: { enabled: true },
+      overrides: { model: 'fake/saved', outputDirectory: 'reports', paused: false } };
+  });
+  await ui.open(panelResult);
+  await ui.click('scope-project');
+  for (const key of ['first', 'second']) {
+    const path = ui.element('project-path');
+    path.value = key;
+    path.listeners.input();
+    await ui.click('project-load');
+    assert.equal(ui.element('project-editor').hidden, false);
+    assert.equal(ui.element('project-model').disabled, true);
+    assert.equal(ui.element('project-output').disabled, false);
+    assert.equal(ui.element('project-save').disabled, false);
+  }
+  pending.get('second')({ models: ['fake/new'], names: { 'fake/new': '第二项目' } });
+  await flush();
+  pending.get('first')({ models: ['fake/stale'], names: { 'fake/new': '旧项目' } });
+  await flush();
+  const model = ui.element('project-model');
+  assert.equal(model.value, 'fake/saved');
+  assert.equal(model.disabled, false);
+  assert.deepEqual(model.items.map((item) => item.value), ['@inherit', '', 'fake/new', 'fake/saved']);
+  assert.equal(model.items[2].label, '第二项目 · fake/new');
+  assert.equal(model.items[3].label, 'fake/saved');
+  assert.equal(ui.element('project-selection').hidden, true);
+  await ui.teardown();
+});
+
+test('历史页只渲染展开的详情，切回保留页码，后台不轮询，活动转终态后停止', async () => {
+  const reads = [];
+  let queries = 0;
+  const ui = card((name, args) => {
+    if (name === 'opencode_history') {
+      reads.push(args.page);
+      return { items: [{ ...running, ticket: 'same', createdAt: 1, workspace: 'project', plan: '测试' }],
+        pages: 2, total: 9, page: args.page };
+    }
+    if (name === 'opencode_job_status') return ++queries === 1 ? running : done;
+    return panelData(name);
+  });
+  await ui.open(panelResult);
+  await ui.click('nav-history');
+  await ui.click('history-next');
+  await ui.click('nav-settings');
+  await ui.click('nav-history');
+  assert.deepEqual(reads, [1, 2, 2]);
+  const row = ui.element('history-list').items[0];
+  assert.equal(row.items.length, 1);
+  await ui.hide(true);
+  assert.equal(ui.timers.size, 0);
+  await ui.hide(false);
+  assert.equal(queries, 1);
+  assert.equal(ui.element('history-list').items[0], row);
+  row.open = true;
+  row.listeners.toggle();
+  row.listeners.toggle();
+  assert.equal(row.items.length, 2);
+  assert.equal(await ui.tick(), 5000);
+  assert.equal(ui.element('history-list').items[0].open, true);
+  assert.equal(ui.timers.size, 0);
+  await ui.teardown();
+});
+
+test('手动刷新明确绕过模型缓存，切换到自检页时开关保存失败仍能看见原因', async () => {
+  const reads = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch' && args.enabled !== undefined) throw new Error('只读');
+    if (name === 'opencode_list_models') reads.push(args.refresh);
+    if (name === 'opencode_project') return { projects: [] };
+    return panelData(name);
+  });
+  await ui.open(panelResult);
+  await ui.click('refresh-models');
+  assert.deepEqual(reads, [undefined, true]);
+  await ui.click('nav-diagnostics');
+  const toggle = ui.element('auto-execute');
+  toggle.checked = false;
+  await toggle.listeners.change();
+  assert.equal(toggle.checked, true);
+  assert.match(ui.element('switch-feedback').textContent, /只读/);
+  assert.equal(ui.element('hint').textContent, 'Antigravity 编排和审查，OpenCode 后台执行。');
+  assert.equal(ui.timers.size, 0);
+  await ui.teardown();
+});
+
+test('项目编辑器独立保存模型和目录，可恢复继承，切换工作目录时隐藏旧表单', async () => {
+  let saved;
+  const workspace = 'D:\\项目';
+  const ui = card((name, args) => {
+    if (name === 'opencode_list_models' && args.workspace) {
+      return { models: ['fake/b'], names: { 'fake/b': '项目模型' }, variants: { 'fake/b': ['max'] } };
+    }
+    if (name !== 'opencode_project') return panelData(name);
+    if (args.action === 'list') return { projects: [{ workspace, saved: Boolean(saved) }] };
+    assert.equal(args.workspace, workspace);
+    if (args.action === 'save') saved = args.overrides;
+    if (args.action === 'reset') saved = undefined;
+    return { workspace, saved: Boolean(saved), overrides: saved ?? { model: null, outputDirectory: null, paused: false },
+      global: { outputDirectory: 'reports' }, effective: { enabled: true, model: saved?.model ?? 'fake/a', outputDirectory: 'reports' } };
+  });
+  await ui.open({ _meta: { opencodePanel: 'demo' } });
+  await ui.click('scope-project');
+  const list = ui.element('project-list');
+  list.value = workspace;
+  await list.listeners.change();
+  await flush();
+  assert.equal(ui.element('project-editor').hidden, false);
+  assert.equal(ui.element('project-model').disabled, false);
+  assert.equal(ui.element('project-output').disabled, true);
+  assert.equal(ui.element('project-variant').disabled, true);
+  ui.element('project-model').value = 'fake/b';
+  ui.element('project-model').listeners.change();
+  assert.equal(ui.element('project-variant').disabled, false);
+  ui.element('project-variant').value = 'max';
+  ui.element('project-inherit').checked = false;
+  ui.element('project-inherit').listeners.change();
+  ui.element('project-output').value = '文档';
+  ui.element('project-verifier').value = 'npm.cmd test';
+  ui.element('project-verifier-timeout').value = '45';
+  await ui.click('project-save');
+  assert.equal(saved.outputDirectory, '文档');
+  assert.equal(saved.model, 'fake/b#max');
+  assert.equal(ui.element('project-model').value, 'fake/b');
+  assert.equal(ui.element('project-name').textContent, '项目模型');
+  assert.equal(ui.element('project-provider').textContent, 'fake');
+  assert.match(ui.element('project-effective').textContent, /项目模型 · fake\/b#max/);
+  assert.equal(ui.element('project-variant').value, 'max');
+  assert.equal(saved.verifier.command, 'npm.cmd test');
+  assert.equal(saved.verifier.timeoutSeconds, 45);
+  await ui.click('project-reset');
+  assert.equal(saved, undefined);
+  assert.equal(ui.element('project-selection').hidden, true);
+  assert.equal(ui.element('project-variant').disabled, true);
+  assert.equal(ui.element('project-inherit').checked, true);
+  assert.equal(ui.element('project-verifier').value, '');
+  ui.element('project-path').listeners.input();
+  assert.equal(ui.element('project-editor').hidden, true);
+  await ui.teardown();
+});
+
+test('任务管理筛选后仅停止当前选择，取消确认和自动刷新不会误操作', async () => {
+  let stopped, saved = 3;
+  const items = [
+    { ticket: 'A', workspace: 'D:\\甲', plan: '第一项', ...running },
+    { ticket: 'B', workspace: 'D:\\乙', plan: '第二项', ...running },
+    { ticket: 'C', workspace: 'D:\\甲', plan: '第三项', status: 'queued', canStop: true, position: 1 },
+  ];
+  const ui = card((name, args) => {
+    if (name === 'opencode_tasks') {
+      if (args.limit) saved = args.limit;
+      return { items, limit: saved };
+    }
+    if (name === 'opencode_jobs_stop') {
+      stopped = Array.from(args.tickets);
+      return { results: stopped.map((ticket) => ({ ticket, requested: true })) };
+    }
+    return panelData(name);
+  });
+  await ui.open({ _meta: { opencodePanel: 'demo' } });
+  await ui.click('nav-tasks');
+  assert.equal(ui.element('task-running').textContent, '2');
+  assert.equal(ui.element('task-queued').textContent, '1');
+  const limit = ui.element('task-limit');
+  limit.value = '2';
+  await limit.listeners.change();
+  assert.equal(saved, 2);
+  const filter = ui.element('task-filter');
+  filter.value = 'D:\\甲';
+  filter.listeners.change();
+  assert.equal(ui.element('task-list').items.length, 2);
+  const all = ui.element('task-all');
+  all.checked = true;
+  all.listeners.change();
+  await ui.click('task-stop');
+  assert.equal(stopped, undefined);
+  await ui.click('task-cancel');
+  await ui.tickAt(1000);
+  assert.equal(all.checked, true);
+  await ui.click('task-stop');
+  assert.equal(stopped, undefined);
+  await ui.click('task-stop');
+  assert.deepEqual(stopped, ['A', 'C']);
+  await ui.click('nav-settings');
+  assert.equal(ui.timers.size, 1);
+  await ui.teardown();
+  assert.equal(ui.timers.size, 0);
+});
+
+test('失败会话卡一键重试，后续轮询和停止均绑定新任务', async () => {
+  const received = [];
+  const ui = card((name, args) => {
+    received.push([name, args.ticket]);
+    if (name === 'opencode_job_retry') return { ticket: 'new' };
+    if (name === 'opencode_job_stop') return { status: 'stopped', retryOf: 'old' };
+    if (args.ticket === 'old') return { status: 'startup_failed', canRetry: true };
+    return { ...running, retryOf: 'old' };
+  });
+  await ui.open({ isError: true, _meta: { opencodeRun: { ticket: 'old' } } });
+  assert.equal(ui.element('retry-run').hidden, false);
+  await ui.click('retry-run');
+  assert.equal(ui.element('retry-run').hidden, true);
+  assert.equal(ui.element('status-title').textContent, 'OpenCode 重试状态');
+  await ui.click('stop-run');
+  assert.deepEqual(received, [
+    ['opencode_job_status', 'old'], ['opencode_job_retry', 'old'],
+    ['opencode_job_status', 'new'], ['opencode_job_stop', 'new'],
+  ]);
+  assert.equal(ui.timers.size, 0);
+});
+
+test('已重试的卡片可直接查看后续任务，不会重复提交', async () => {
+  const ui = card((name, args) => {
+    assert.equal(name, 'opencode_job_status');
+    return args.ticket === 'job' ? { status: 'failed', retryTicket: 'new' } : done;
+  });
+  await ui.open();
+  assert.equal(ui.element('retry-run').textContent, '查看重试');
+  await ui.click('retry-run');
+  assert.equal(ui.element('last').dataset.state, 'done');
+});
+
+test('设置页可保存清理策略、翻页查看任务、重试并显示自检结果', async () => {
+  let days = 30;
+  let retried = false;
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch') return { enabled: true, model: '', outputDirectory: '' };
+    if (name === 'opencode_list_models') return { models: ['fake/a'] };
+    if (name === 'opencode_log_policy') {
+      if (args.days !== undefined) days = args.days;
+      return { days };
+    }
+    if (name === 'opencode_history') return {
+      page: args.page, pages: 2, total: 9, items: [{
+        ticket: retried ? 'new-task' : 'old-task', createdAt: Date.now(), workspace: 'D:\\项目',
+        plan: '测试计划', status: retried ? 'done' : 'failed', canRetry: !retried,
+      }],
+    };
+    if (name === 'opencode_job_retry') {
+      assert.equal(args.ticket, 'old-task');
+      retried = true;
+      return { ticket: 'new-task' };
+    }
+    if (name === 'opencode_self_check') return {
+      checkedAt: Date.now(), checks: [{ title: '模型', status: 'warning', message: '请重新选择' }],
+    };
+    throw new Error(name);
+  });
+  await ui.open({ _meta: { opencodePanel: 'panel' } });
+  const select = ui.element('retention-days');
+  assert.equal(select.value, '30');
+  select.value = '0';
+  await select.listeners.change();
+  assert.equal(days, 0);
+  assert.match(ui.element('retention-feedback').textContent, /关闭/);
+  await ui.click('nav-history');
+  assert.equal(ui.element('status-view').hidden, true);
+  assert.equal(ui.element('history-count').textContent, '本机任务 · 9');
+  await ui.click('history-next');
+  assert.equal(ui.element('history-page').textContent, '第 2 / 2 页');
+  const row = ui.element('history-list').items[0];
+  assert.equal(row.items.length, 1);
+  row.open = true;
+  row.listeners.toggle();
+  const content = row.items[1];
+  const retry = content.items.find((el) => el.className === 'job-actions').items[0];
+  await retry.listeners.click();
+  assert.equal(retried, true);
+  assert.equal(ui.element('history-list').items[0].open, true);
+  await ui.click('nav-diagnostics');
+  await ui.click('run-check');
+  assert.match(ui.element('check-feedback').textContent, /0 \/ 1 项通过/);
+  assert.equal(ui.element('check-list').items[0].items[1].textContent, '请检查');
+  await ui.teardown();
+  assert.equal(ui.timers.size, 0);
+});
+
+test('连续通信失败会退避重试，恢复正常后重新显示停止按钮并在终态停止轮询', async () => {
+  const ui = card([running, ...Array(6).fill(new Error('bridge unavailable')), running, done]);
+  await ui.open();
+  for (const expected of [1000, 2500, 5000, 10000, 20000, 30000]) {
+    assert.equal(await ui.tick(), expected);
+    assert.equal(ui.element('refresh-run').hidden, false);
+    assert.equal(ui.element('stop-run').hidden, true);
+  }
+  assert.equal(await ui.tick(), 30000);
+  assert.equal(ui.element('stop-run').hidden, false);
+  assert.equal(ui.element('refresh-run').hidden, true);
+  assert.equal(await ui.tick(), 1000);
+  assert.equal(ui.element('last').dataset.state, 'done');
+  assert.equal(ui.timers.size, 0);
+});
+
+test('手动刷新会取消旧定时器，关闭卡片停止重试', async () => {
+  const ui = card([new Error('offline'), running, new Error('offline')]);
+  await ui.open();
+  await ui.refresh();
+  assert.equal(ui.calls(), 2);
+  assert.equal(ui.timers.size, 1);
+  assert.equal(ui.element('last').dataset.state, 'running');
+  await ui.tick();
+  await ui.teardown();
+  assert.equal(ui.timers.size, 0);
+});
+
+test('暂时失联和确定的未知终态分别处理，终态仍可手动刷新', async () => {
+  const ui = card([{ status: 'unknown', retry: true }, { status: 'unknown' }, done]);
+  await ui.open();
+  await ui.tick();
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.element('refresh-run').hidden, false);
+  await ui.refresh();
+  assert.equal(ui.element('last').dataset.state, 'done');
+  assert.equal(ui.timers.size, 0);
+});
+
+test('卡片模板包含所有绑定控件，安装包内嵌脚本语法正确', () => {
+  const html = fs.readFileSync(path.join(plugin, packaged ? 'bundle' : 'src', 'card.html'), 'utf8');
+  const source = fs.readFileSync(path.join(project, 'src/card.mjs'), 'utf8');
+  for (const [, id] of source.matchAll(/getElementById\('([^']+)'\)/g)) {
+    assert.equal(html.split('id="' + id + '"').length, 2, id);
+  }
+  if (packaged) {
+    const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
+    assert.doesNotMatch(script, /EMBED_BUNDLE/);
+    assert.match(script, /refresh-run/);
+    new vm.Script(script);
+  }
+});

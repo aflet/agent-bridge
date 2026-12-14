@@ -1,0 +1,23 @@
+node_modules/
+/bundle/
+
+# Local settings, logs and generated task output
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.log
+*.zip
+opencode-output/
+.opencode-handoff-*
+/plugin_data/
+/jobs/
+/coverage/
+
+# Editors and OS metadata
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

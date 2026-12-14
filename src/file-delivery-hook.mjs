@@ -1,0 +1,203 @@
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { deliveryRequestId, inDeliveryWorkspace, isDeliveryRequestId, isFileDelivery } from './file-delivery.mjs';
+import { readJson, writeWorkerJson } from './jobs.mjs';
+import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan)$/;
+const routeLifetime = 2 * 60 * 60 * 1000;
+const transcriptLimit = 192 * 1024;
+
+function hash(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function localWorkspace(input) {
+  const directory = (value) => {
+    if (typeof value !== 'string' || !path.isAbsolute(value) || /^[\\/]{2}/.test(value)) return '';
+    try {
+      const resolved = realpathSync(value);
+      return !/^[\\/]{2}/.test(resolved) && statSync(resolved).isDirectory() ? resolved : '';
+    } catch { return ''; }
+  };
+  const roots = Array.isArray(input.workspacePaths) ? [...new Set(input.workspacePaths.map(directory).filter(Boolean))] : [];
+  const cwd = directory(input.cwd);
+  if (cwd && (!roots.length || roots.some((root) => inDeliveryWorkspace(root, cwd)))) return cwd;
+  if (!cwd && roots.length === 1) return roots[0];
+  return '';
+}
+
+function transcript(input) {
+  if (typeof input.transcriptPath !== 'string' || !path.isAbsolute(input.transcriptPath) || /^[\\/]{2}/.test(input.transcriptPath)) return;
+  const file = path.normalize(input.transcriptPath);
+  const logs = path.dirname(file);
+  const generated = path.dirname(logs);
+  const conversation = path.dirname(generated);
+  const brain = path.dirname(conversation);
+  if (path.basename(file) !== 'transcript.jsonl' || path.basename(logs) !== 'logs' ||
+      path.basename(generated) !== '.system_generated' || path.basename(conversation).toLowerCase() !== input.conversationId.toLowerCase() ||
+      path.basename(brain) !== 'brain') return;
+  return { file, appData: path.dirname(brain), conversation };
+}
+
+function dataDirectory(info) {
+  if (process.env.PLUGIN_DATA && path.isAbsolute(process.env.PLUGIN_DATA)) return path.resolve(process.env.PLUGIN_DATA);
+  const appData = info?.appData || path.join(homedir(), '.gemini', 'antigravity');
+  return path.join(appData, 'plugin_data', 'opencode-executor');
+}
+
+function enabled(dataRoot, workspace) {
+  try {
+    const global = readJson(path.join(dataRoot, 'preferences.json'));
+    if (global.autoExecute !== true) return false;
+    const project = path.join(dataRoot, 'projects', hash(workspace.toLowerCase()) + '.json');
+    return !existsSync(project) || readJson(project).overrides?.paused === false;
+  } catch { return false; }
+}
+
+function userText(content) {
+  if (typeof content !== 'string') return '';
+  const wrapped = content.match(/^<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+  return (wrapped ? wrapped[1] : content).trim();
+}
+
+function readRecentSteps(info) {
+  if (!info || !existsSync(info.file)) return [];
+  let fd;
+  try {
+    const actual = realpathSync(info.file);
+    if (!inDeliveryWorkspace(info.conversation, actual)) return [];
+    fd = openSync(actual, 'r');
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return [];
+    const size = Math.min(stat.size, transcriptLimit);
+    const buffer = Buffer.alloc(size);
+    const start = stat.size - size;
+    const count = readSync(fd, buffer, 0, size, start);
+    const lines = buffer.subarray(0, count).toString('utf8').split(/\r?\n/);
+    if (start) lines.shift();
+    return lines.flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    }).filter((step) => step && typeof step === 'object');
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function delegateArgs(tool) {
+  const direct = delegate.exec(tool?.name ?? '');
+  if (direct) return { args: tool.args ?? {}, planned: direct[1] === 'execute_plan' };
+  if (tool?.name !== 'call_mcp_tool' ||
+      !/^opencode[-_]executor_runner$/.test(tool.args?.ServerName ?? '') ||
+      !['opencode_delegate', 'opencode_execute_plan'].includes(tool.args?.ToolName)) return;
+  const encoded = typeof tool.args.Arguments === 'string';
+  const args = encoded ? JSON.parse(tool.args.Arguments) : tool.args.Arguments;
+  return { args: args ?? {}, wrapped: true, encoded, planned: tool.args.ToolName === 'opencode_execute_plan' };
+}
+
+function requestStep(info, prompt) {
+  const user = readRecentSteps(info).findLast((step) => step.type === 'USER_INPUT');
+  return userText(user?.content) === prompt && Number.isSafeInteger(user?.step_index) ? user.step_index : undefined;
+}
+
+function preInvocation(input, options) {
+  const { file, workspace, promptHash, userStep } = options;
+  if (input.invocationNum !== 0 || !Number.isSafeInteger(input.initialNumSteps) || input.initialNumSteps < 0) return {};
+  const previous = existsSync(file) ? readJson(file) : null;
+  // The native completion notification can start another invocation of the
+  // same user turn. Keep the plan and delegation associated with that turn.
+  if (previous && userStep !== undefined && previous.userStep === userStep &&
+      previous.promptHash === promptHash && previous.workspace === workspace) return {};
+  const requestId = deliveryRequestId(hash(JSON.stringify([input.conversationId.toLowerCase(), input.initialNumSteps,
+    workspace.toLowerCase(), promptHash])));
+  if (previous?.requestId === requestId) return {};
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeWorkerJson(file, { requestId, promptHash, workspace, userStep, createdAt: Date.now() });
+  // Affected Antigravity hosts discard the entire injection when its optional
+  // metadata map is populated (google-antigravity/antigravity-cli#1394).
+  return {
+    injectSteps: [{
+      systemMessage: {
+        systemMessage: '本轮是本地文件交付。请先完成规划和设计决策，调用一次 opencode-executor_runner 的 opencode_execute_plan。' +
+          '保留原文件名、交付目录、格式、限制和验收条件。让 OpenCode 把实际文件保存到工作区。' +
+          '不要在聊天里生成或粘贴源码。交接返回 accepted 后，用 ticket 调用一次 opencode_await_result。' +
+          '登记后台等待后结束本轮，收到完工结果时由 Antigravity 直接审查。',
+      },
+    }],
+  };
+}
+
+function routeFileDelivery(input) {
+  if (!uuid.test(input?.conversationId ?? '') || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
+  const tool = input.hookEventName === 'PreToolUse' ? delegateArgs(input.toolCall) : null;
+  if (!tool && input.hookEventName !== 'PreInvocation') return {};
+  const prompt = userText(input.lastUserInput);
+  const delivery = isFileDelivery(prompt);
+  const keepTestRestriction = Boolean(tool) && forbidsTestCode(prompt);
+  if (!delivery && !keepTestRestriction && !tool?.planned) return {};
+  const workspace = localWorkspace(input);
+  if (!workspace) return {};
+  const info = transcript(input);
+  const dataRoot = dataDirectory(info);
+  if (!enabled(dataRoot, workspace)) return {};
+  const userStep = requestStep(info, prompt);
+  const promptHash = hash(prompt);
+  const overwrite = {};
+  if (delivery) {
+    const file = path.join(dataRoot, 'file-routes', input.conversationId.toLowerCase() + '.json');
+    if (!tool) return preInvocation(input, { file, promptHash, workspace, userStep });
+    const record = existsSync(file) ? readJson(file) : null;
+    if (record && !record.cancelled && isDeliveryRequestId(record.requestId) && record.promptHash === promptHash &&
+        record.workspace === workspace &&
+        (record.userStep === userStep || record.userStep === undefined || userStep === undefined) &&
+        (record.userStep !== undefined && record.userStep === userStep || Date.now() - record.createdAt <= routeLifetime)) {
+      if (!record.attempted || (record.userStep === undefined && userStep !== undefined)) {
+        writeWorkerJson(file, { ...record, userStep: userStep ?? record.userStep, attempted: true });
+      }
+      Object.assign(overwrite, { workspace, requestId: record.requestId });
+    }
+  }
+  if (!tool) return {};
+  if (tool.planned) {
+    overwrite.workspace = workspace;
+    overwrite.conversationId = input.conversationId.toLowerCase();
+    if (!overwrite.requestId && userStep !== undefined && prompt) {
+      const id = hash(JSON.stringify([input.conversationId.toLowerCase(), userStep, workspace.toLowerCase(), promptHash]));
+      overwrite.requestId = delivery ? deliveryRequestId(id) : 'plan-v1-' + id;
+    }
+  }
+  if (keepTestRestriction && typeof tool.args.plan === 'string' && !forbidsTestCode(tool.args.plan)) {
+    overwrite.plan = tool.args.plan.trimEnd() + '\n\n' + noTestCodeInstruction;
+  }
+  if (keepTestRestriction && tool.planned && tool.args.plan && typeof tool.args.plan === 'object' &&
+      (tool.args.plan.constraints === undefined || Array.isArray(tool.args.plan.constraints))) {
+    const plan = tool.args.plan;
+    const constraints = plan.constraints ?? [];
+    if (!forbidsTestCode([plan.goal, plan.steps, constraints, plan.checks].flat().join('\n'))) {
+      overwrite.plan = { ...plan, constraints: [...constraints, noTestCodeInstruction] };
+    }
+  }
+  if (!Object.keys(overwrite).length) return {};
+  const args = { ...tool.args, ...overwrite };
+  return {
+    decision: 'allow',
+    overwrite: tool.wrapped
+      ? { Arguments: tool.encoded ? JSON.stringify(args) : args }
+      : overwrite,
+  };
+}
+
+let decision = {};
+try {
+  const input = JSON.parse(readFileSync(0, 'utf8'));
+  const defaultDecision = input.hookEventName === 'PreToolUse' ? { decision: 'allow' }
+    : input.hookEventName === 'Stop' ? { decision: 'stop' } : {};
+  decision = defaultDecision;
+  decision = { ...defaultDecision, ...routeFileDelivery(input) };
+} catch { /* Leave incomplete or unsupported events to the host. */ }
+process.stdout.write(JSON.stringify(decision));

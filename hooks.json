@@ -1,0 +1,25 @@
+{
+  "opencode-default-routing": {
+    "PreToolUse": [
+      {
+        "matcher": "^(call_mcp_tool|mcp_codex[-_]executor_codex[-_]executor_codex_(execution_route|execute))$",
+        "hooks": [
+          { "type": "command", "command": "node ./scripts/default-routing.mjs" }
+        ]
+      }
+    ]
+  },
+  "opencode-file-delivery": {
+    "PreInvocation": [
+      { "type": "command", "command": "node ./bundle/file-delivery-hook.mjs", "timeout": 10 }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(call_mcp_tool|mcp_opencode[-_]executor_runner_opencode_(execute_plan|delegate))$",
+        "hooks": [
+          { "type": "command", "command": "node ./bundle/file-delivery-hook.mjs", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

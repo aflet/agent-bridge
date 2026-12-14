@@ -1,0 +1,161 @@
+import { statSync } from 'node:fs';
+import path from 'node:path';
+import { reportLevels, reportPrefix } from './report.mjs';
+import { requirements } from './requirements.mjs';
+import { inDeliveryWorkspace } from './file-delivery.mjs';
+import { checkDelivery, failed as reject, unverified } from './acceptance.mjs';
+
+// A missing receipt for an apparent file delivery is inconclusive. Do not guess
+// a path from explanatory prose, which may mention inputs or example filenames.
+function expectsFile(text) {
+  const action = /交付|生成|导出|输出|创建|写入|保存|deliver|generat\w*|export|creat\w*|sav\w*/i;
+  const artifact = /独立产物|单文件|可直接打开的文件|HTML\b|PDF\b|\.[a-z][a-z0-9]{0,11}(?=$|[\s，。；、,;:）)\]\x60"'])/i;
+  return text.split(/[\r\n。；]/).some((sentence) => action.test(sentence) && artifact.test(sentence));
+}
+
+function conciseReport(lines) {
+  const receipt = [...new Set(lines)].map((line) => line.length > 224 ? line.slice(0, 223) + '…' : line);
+  const report = receipt.join('\n');
+  if (report.length <= 900) return report;
+  const details = '更多执行细节见任务日志。';
+  let remaining = 900 - details.length - 1;
+  const selected = new Set();
+  for (const line of [
+    ...receipt.filter((row) => /^\[(?:ERROR|WARNING)\]/.test(row)),
+    ...receipt.filter((row) => !/^\[(?:ERROR|WARNING)\]/.test(row)),
+  ]) {
+    if (line.length > remaining) continue;
+    selected.add(line);
+    remaining -= line.length + 1;
+  }
+  return [...receipt.filter((line) => selected.has(line)), details].join('\n');
+}
+
+// Only the final reply is authoritative. A failed tool may have been fixed later.
+// File receipts are requested locally, never via another model turn.
+export function evaluateReport(job, summary, observedExecution, commands) {
+  const externalReview = job.reviewOwner === 'antigravity';
+  const spec = externalReview ? [] : job.spec ?? requirements(job.plan);
+  const levels = new Set();
+  const files = new Set();
+  const fileKeys = new Set();
+  const visible = [];
+  const notes = new Map();
+  let standaloneSuccess = false;
+  let unchecked;
+  let fence;
+  const report = () => conciseReport(visible);
+  function problem(acceptance) {
+    const artifacts = [...files].filter((file) => /^[a-z]:[\\/]/i.test(file) && !file.includes('\0'));
+    return {
+      status: acceptance.status === 'failed' ? 'failed' : 'unknown',
+      problem: acceptance.message,
+      ...(!externalReview && { acceptance }),
+      summary: externalReview ? report() : artifacts.map((file) => '[FILE] ' + file).join('\n'),
+      ...(artifacts.length && { artifacts }),
+    };
+  }
+  const unknown = (reason) => problem(unverified(reason));
+  const failed = (reason) => problem(reject(reason));
+  if (!observedExecution) return { status: 'unknown', problem: 'OpenCode 已退出，未收到可确认执行的事件。' };
+  for (const line of summary.split(/\r?\n/)) {
+    if (externalReview) {
+      const delimiter = line.trimStart().match(/^(`{3,}|~{3,})/);
+      if (delimiter && (!fence || delimiter[1].startsWith(fence))) {
+        fence = fence ? undefined : delimiter[1];
+        continue;
+      }
+      if (fence) continue;
+    }
+    const check = line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?\[(?:CHECK|自检)(?:\s+(\d+))?\](?:\*\*)?\s*(.*)$/i);
+    if (check) {
+      if (!externalReview) notes.set(Number(check[1] || 1), check[2].trim());
+      else if (check[2].trim()) visible.push('检查 · ' + check[2].trim());
+      continue;
+    }
+    const note = line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?\[(?:UNCHECKED|未核实)(?:\s+\d+)?\](?:\*\*)?\s*(.*)$/i);
+    if (note) {
+      unchecked = note[1].trim().slice(0, 200) || 'OpenCode 无法核实关键要求。';
+      if (externalReview) visible.push('[WARNING] 未核实 · ' + unchecked);
+      continue;
+    }
+    const file = line.match(/^\s*\[(?:FILE|产物)\]\s*(.*)$/i);
+    if (file) {
+      const name = file[1].trim().replace(/^["\x60]|["\x60]$/g, '');
+      const key = path.win32.normalize(name).toLowerCase();
+      if (!fileKeys.has(key)) files.add(name);
+      fileKeys.add(key);
+      continue;
+    }
+    const marker = line.match(reportPrefix);
+    if (marker) {
+      const level = reportLevels[marker[1].toUpperCase()];
+      // An exact standalone marker reports completion but has no text to display.
+      if (level === 'success' && line.trim().toUpperCase() === '[SUCCESS]') {
+        standaloneSuccess = true;
+        continue;
+      }
+      if (level === 'error' || line.slice(marker[0].length).trim()) levels.add(level);
+    }
+    if (!externalReview) visible.push(line);
+    else if (marker) {
+      const level = reportLevels[marker[1].toUpperCase()];
+      visible.push('[' + level.toUpperCase() + '] ' + line.slice(marker[0].length).trim());
+    }
+  }
+  if (levels.has('error')) {
+    const error = visible.find((line) => reportLevels[line.match(reportPrefix)?.[1]?.toUpperCase()] === 'error');
+    const detail = error?.replace(reportPrefix, '').trim().slice(0, 200);
+    return failed(detail ? 'OpenCode 报告未完成。' + detail : 'OpenCode 最终报告包含错误，请检查结果。');
+  }
+  if (!levels.has('success') && !standaloneSuccess && !unchecked) {
+    return unknown('未收到明确的完成报告，请查看任务记录。');
+  }
+  const brief = job.plan.split(/\r?\n/).filter(line => !/^\s*(?:验收(?:项|条件|要求)?|acceptance)\s*[：:]/i.test(line)).join('\n');
+  if (!files.size && (job.fileDelivery || (!externalReview &&
+      (spec.some((rule) => rule.count > 0 || rule.target === '@') || expectsFile(brief) || expectsFile(visible.join('\n')))))) {
+    if (unchecked) return unknown(unchecked);
+    return unknown('未收到独立产物的文件路径，无法核对交付。');
+  }
+  for (const file of files) {
+    if (!/^[a-z]:[\\/]/i.test(file) || file.includes('\0')) return unknown('交付清单中缺少有效的本机绝对路径。');
+    const target = path.resolve(file);
+    if (job.fileDelivery && !inDeliveryWorkspace(job.workspace, target)) {
+      return failed('交付文件超出工作区，请按任务指定的工作区内路径保存。');
+    }
+    const relative = path.relative(job.directory, target);
+    if (!relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
+      return failed('产物仍在执行器任务目录内，请将文件移至交付位置。');
+    }
+    let info;
+    try { info = statSync(target); } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return failed('未找到交付文件 ' + file);
+      return unknown('无法读取交付文件 ' + file);
+    }
+    if (!info.isFile() || !info.size) return failed('交付文件为空或路径指向目录 ' + file);
+  }
+  if (externalReview) {
+    if (unchecked && !levels.has('success') && !standaloneSuccess) return unknown(unchecked);
+    return {
+      status: 'done',
+      summary: report(),
+      ...(files.size && { artifacts: [...files] }),
+    };
+  }
+  const acceptance = checkDelivery(job, [...files], spec, notes, commands);
+  if (acceptance?.status === 'failed') return problem(acceptance);
+  if (unchecked) return problem({ ...unverified(unchecked), ...(acceptance?.checks && { checks: acceptance.checks }) });
+  if (acceptance?.status === 'unverified') return problem(acceptance);
+  // Legacy records have no acceptance data when the report contains only a marker.
+  if (!acceptance && !levels.has('success')) return unknown('缺少具体的自检依据。');
+  const paths = [...files].map((file) => '[SUCCESS] ' + file);
+  const concise = /不要解释|无需解释|不加解释|no explanation/i.test(job.plan);
+  const details = concise && paths.length ? visible.filter((line) =>
+    reportLevels[line.match(reportPrefix)?.[1]?.toUpperCase()] === 'warning') : visible;
+  return {
+    status: 'done',
+    ...(acceptance && { acceptance }),
+    summary: [...paths, ...details].join('\n').trim(),
+    ...(files.size && { artifacts: [...files] }),
+  };
+}

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "runner": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/bundle/server.mjs"],
+      "env": { "OPENCODE_CONVERSATION_CARDS": "1" },
+      "timeoutSeconds": -1,
+      "disabledTools": ["opencode_delegate"],
+      "tools": {
+        "opencode_execute_plan": { "eager": true, "background": "off" },
+        "opencode_await_result": { "eager": true, "background": "always" }
+      }
+    }
+  }
+}

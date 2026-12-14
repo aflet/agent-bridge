@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCode 执行器</title>
+<style>/* EMBED_STYLES */</style>
+</head>
+<body data-view="conversation">
+<main>
+  <div id="panel-controls" hidden>
+    <header class="masthead">
+      <h1>
+        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 5 5-5 5m8 0h6"/></svg>
+        <span>OpenCode<span class="full-name"> 执行器</span></span>
+        <span id="plugin-version"></span>
+      </h1>
+    </header>
+    <label class="toggle-label" for="auto-execute">
+      <span id="mode-label">Orchestrator模式</span>
+      <input type="checkbox" role="switch" id="auto-execute" aria-describedby="hint" disabled>
+    </label>
+    <p id="hint" class="muted" hidden></p>
+    <p id="switch-feedback" role="status" class="muted" hidden></p>
+    <nav class="sections" aria-label="执行器功能">
+      <button id="nav-settings" type="button" aria-controls="settings-view" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>设置
+      </button>
+      <button id="nav-tasks" type="button" aria-label="任务管理" aria-controls="tasks-view" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h8M3 19h8m4-10 7 5-7 5z"/></svg><span>任务<span class="long">管理</span></span>
+      </button>
+      <button id="nav-history" type="button" aria-label="任务历史" aria-controls="history-view" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v5l3 2"/></svg><span><span class="long">任务</span>历史</span>
+      </button>
+      <button id="nav-diagnostics" type="button" aria-label="环境自检" aria-controls="diagnostics-view" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span><span class="long">环境</span>自检</span>
+      </button>
+    </nav>
+    <section class="settings" id="settings-view" aria-label="设置">
+      <div class="scope-tabs" aria-label="配置范围">
+        <button type="button" id="scope-global" aria-pressed="true">全局默认</button>
+        <button type="button" id="scope-project" aria-pressed="false">项目配置</button>
+      </div>
+      <div id="project-settings" hidden>
+        <label for="project-list">项目工作目录</label>
+        <select class="field" id="project-list" aria-label="最近使用或已配置的项目"></select>
+        <div class="model-controls project-field">
+          <input class="field" id="project-path" placeholder="输入项目的绝对路径" aria-label="项目绝对路径" autocomplete="off" spellcheck="false">
+          <button type="button" id="project-load">读取</button>
+        </div>
+        <p class="muted">按工作目录匹配，子目录可单独配置。</p>
+        <div id="project-editor" hidden>
+          <label class="check-label"><input type="checkbox" id="project-paused">暂停此项目的新委托和重试</label>
+          <div class="project-field">
+            <label for="project-model">项目执行模型</label>
+            <div class="model-picker">
+              <select id="project-model" class="field"></select>
+              <span id="project-selection" class="model-selection" aria-hidden="true" hidden>
+                <span id="project-name"></span>
+                <span class="model-id"><b id="project-provider"></b><span id="project-id"></span></span>
+              </span>
+            </div>
+          </div>
+          <div class="project-field">
+            <label for="project-variant">项目执行等级</label>
+            <select id="project-variant" class="field" disabled></select>
+            <p class="muted" id="project-model-note" role="status" hidden></p>
+          </div>
+          <div class="project-field">
+            <label for="project-output">项目产物目录</label>
+            <label class="check-label" id="project-inherit-label"><input type="checkbox" id="project-inherit">继承全局目录</label>
+            <input id="project-output" class="field" placeholder="opencode-output" maxlength="1024" autocomplete="off" spellcheck="false">
+            <p class="muted">相对路径从项目目录算起。</p>
+          </div>
+          <div class="project-field">
+            <label for="project-verifier">项目检查命令</label>
+            <input id="project-verifier" class="field" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="可留空，例如 npm.cmd test">
+            <p class="muted field-note">方案授权后在项目目录执行一次。Antigravity 审查结果。</p>
+          </div>
+          <div class="project-field">
+            <label for="project-verifier-timeout">检查时限（秒）</label>
+            <input id="project-verifier-timeout" type="number" class="field" min="1" max="300" value="30">
+          </div>
+          <p class="muted" id="project-effective"></p>
+          <div class="job-actions">
+            <button class="utility primary" type="button" id="project-save">保存项目配置</button>
+            <button class="utility" type="button" id="project-reset">恢复继承</button>
+          </div>
+        </div>
+        <p id="project-note" role="status" class="muted" hidden></p>
+      </div>
+      <div id="global-settings">
+      <div class="field-title">
+        <label for="execution-model">执行模型</label>
+        <span id="model-hint" class="muted">下次委托生效</span>
+      </div>
+      <div class="model-controls">
+        <div class="model-picker">
+          <select id="execution-model" aria-describedby="model-hint" disabled>
+            <option value="">跟随 OpenCode 默认</option>
+          </select>
+          <span id="execution-selection" class="model-selection" aria-hidden="true" hidden>
+            <span id="execution-name"></span>
+            <span class="model-id"><b id="execution-provider"></b><span id="execution-id"></span></span>
+          </span>
+        </div>
+        <button id="refresh-models" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+        </button>
+      </div>
+      <div class="project-field">
+        <div class="field-title">
+          <label for="execution-variant">执行等级</label>
+          <span class="muted">随模型切换</span>
+        </div>
+        <select id="execution-variant" class="field" disabled></select>
+        <p id="model-feedback" class="muted" role="status" hidden></p>
+      </div>
+      <div class="output-setting">
+        <div class="field-title">
+          <label for="output-directory">默认产物目录</label>
+          <span class="muted">自动保存</span>
+        </div>
+        <div class="folder-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></svg>
+        <input id="output-directory" type="text" placeholder="opencode-output" maxlength="1024"
+          aria-describedby="output-hint" spellcheck="false" autocomplete="off" disabled>
+        </div>
+        <p id="output-hint" class="muted">相对路径从工作目录算起，留空使用默认目录。</p>
+        <p id="output-feedback" class="muted" role="status" hidden></p>
+      </div>
+      <div class="retention">
+        <label for="retention-days">日志自动清理</label>
+        <select id="retention-days" aria-describedby="retention-hint" disabled>
+          <option value="7">保留 7 天</option>
+          <option value="30" selected>保留 30 天</option>
+          <option value="90">保留 90 天</option>
+          <option value="0">永久保留</option>
+        </select>
+      </div>
+      <p class="muted" id="retention-hint">更改后立即清理过期日志，保留任务记录和产物。</p>
+      <p id="retention-feedback" class="muted" role="status"></p>
+      </div>
+    </section>
+    <section id="tasks-view" aria-label="任务管理" hidden>
+      <div class="task-overview">
+        <div><strong id="task-running">0</strong><span class="muted">执行中</span></div>
+        <div><strong id="task-queued">0</strong><span class="muted">排队中</span></div>
+        <label for="task-limit" class="muted">并发上限<select id="task-limit" class="utility" disabled>
+          <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+        </select></label>
+      </div>
+      <p class="muted">共用工作目录或产物目录的任务依次执行。</p>
+      <select class="field" id="task-filter" aria-label="按项目筛选"></select>
+      <div class="task-select task-actions" id="task-selection" hidden>
+        <label class="check-label"><input id="task-all" type="checkbox">全选当前列表</label>
+        <div class="task-actions">
+          <button type="button" id="task-cancel" class="utility" hidden>取消</button>
+          <button type="button" id="task-stop" class="utility danger" disabled>停止所选</button>
+        </div>
+      </div>
+      <p id="task-feedback" role="status" class="muted" hidden></p>
+      <p id="task-empty" class="task-empty muted" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3z"/></svg>
+        暂无运行或排队中的任务
+      </p>
+      <div id="task-list"></div>
+    </section>
+    <section id="history-view" aria-label="任务历史" hidden>
+      <div class="toolbar">
+        <h2 id="history-count">本机任务</h2>
+        <button id="history-refresh" class="utility" type="button">刷新历史</button>
+      </div>
+      <p class="muted" id="history-feedback" role="status" hidden></p>
+      <div id="history-list"></div>
+      <div id="history-pager" class="pager" hidden>
+        <button id="history-prev" class="utility" type="button">上一页</button>
+        <span class="muted" id="history-page"></span>
+        <button id="history-next" class="utility" type="button">下一页</button>
+      </div>
+    </section>
+    <section id="diagnostics-view" aria-label="环境自检" hidden>
+      <div class="toolbar">
+        <h2>本机环境</h2>
+        <button id="run-check" class="utility primary" type="button">运行自检</button>
+      </div>
+      <label for="check-workspace">自检范围</label>
+      <input class="field" id="check-workspace" list="check-projects" autocomplete="off" spellcheck="false" placeholder="全局，或输入项目绝对路径">
+      <datalist id="check-projects"></datalist>
+      <p class="muted">仅检查本机环境，不发送模型任务。</p>
+      <p id="check-feedback" role="status" class="muted" hidden></p>
+      <div id="check-list"></div>
+    </section>
+  </div>
+  <div id="status-view">
+  <div class="execution">
+    <span id="status-title" class="muted">OpenCode 执行状态</span>
+    <div class="execution-actions">
+      <span id="last" role="status">读取中</span>
+      <button id="refresh-run" type="button" hidden>刷新状态</button>
+      <button id="retry-run" type="button" hidden>重试任务</button>
+      <button id="stop-run" type="button" hidden disabled>停止执行</button>
+    </div>
+  </div>
+  <p id="stop-feedback" class="muted" role="status" hidden></p>
+  <details id="run-activity" class="activity-panel" hidden>
+    <summary><span id="activity-title"></span><span class="muted" id="activity-metrics"></span></summary>
+    <ol class="activity-events" id="activity-events"></ol>
+  </details>
+  <p id="review-status" class="muted" hidden></p>
+  <details id="handoff-plan" hidden>
+    <summary>交接方案</summary>
+    <p id="handoff-plan-text" tabindex="0"></p>
+  </details>
+  <p id="feedback" role="status" hidden></p>
+  <div id="run-result" role="region" aria-label="OpenCode 执行结果" tabindex="0" hidden></div>
+  <p class="muted" id="retry-note" hidden>重试沿用原方案和配置。请先检查上次留下的改动。</p>
+  </div>
+</main>
+<script>/* EMBED_BUNDLE */</script>
+</body>
+</html>
