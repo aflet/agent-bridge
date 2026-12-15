@@ -35,6 +35,9 @@ export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = fal
   const win = process.env.SystemRoot;
   const env = {
     PLUGIN_DATA: data,
+    // Hosted runners have large third-party PowerShell module directories.
+    // The CLI fixtures only use the built-in Windows PowerShell modules.
+    ...(process.env.GITHUB_ACTIONS === 'true' && { PSModulePath: win + '/System32/WindowsPowerShell/v1.0/Modules' }),
     PATH: [bin, win + '\\System32', win + '\\System32\\WindowsPowerShell\\v1.0', win].join(';'),
     PATHEXT: '.COM;.EXE;.BAT;.CMD',
     ComSpec: win + '\\System32\\cmd.exe',
