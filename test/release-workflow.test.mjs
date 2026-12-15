@@ -32,10 +32,13 @@ function fixture(t, version) {
 
 test('Release tags build on Windows using a read-only token, then publish only the tested assets', () => {
   const workflow = parse(fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8'));
-  assert.deepEqual(Object.keys(workflow.on), ['push']);
-  const patterns = workflow.on.push.tags.map((glob) => new RegExp('^' + glob.replaceAll('.', '\\.') + '$'));
+  assert.deepEqual(Object.keys(workflow.on), ['push', 'workflow_dispatch']);
+  assert.equal(workflow.on.workflow_dispatch.inputs.tag.required, true);
+  assert.equal(workflow.env.RELEASE_TAG, '${{ inputs.tag || github.ref_name }}');
+  assert.equal(workflow.concurrency.group, 'release-${{ inputs.tag || github.ref_name }}');
+  const patterns = workflow.on.push.tags.map((glob) => new RegExp('^' + glob.replaceAll('.', '\\.').replaceAll('*', '[^/]*') + '$'));
   for (const tag of ['v4.4.0', 'v10.20.30-beta.12', 'v4.4.0-rc.2']) assert.ok(patterns.some((p) => p.test(tag)));
-  for (const tag of ['main', '4.4.0', 'v4.4.0-dev.1']) assert.ok(!patterns.some((p) => p.test(tag)));
+  for (const tag of ['main', '4.4.0', 'v4.4', 'v4.4.0/extra']) assert.ok(!patterns.some((p) => p.test(tag)));
   const { package: build, publish } = workflow.jobs;
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(build.permissions, { contents: 'read' });
@@ -43,14 +46,18 @@ test('Release tags build on Windows using a read-only token, then publish only t
   assert.match(build.if, /deleted == false/);
   const action = (job, name) => job.steps.find((item) => item.uses?.startsWith('actions/' + name + '@'))?.with;
   assert.equal(action(build, 'checkout')['persist-credentials'], false);
+  assert.equal(action(build, 'checkout').ref, 'refs/tags/${{ env.RELEASE_TAG }}');
+  assert.match(build.steps[0].run, /-cnotmatch.*beta\|rc/);
   assert.equal(action(build, 'setup-node')['node-version'], '24');
   const commands = build.steps.map((step) => step.run).join('\n');
+  assert.equal(commands.split('$env:GITHUB_REF_NAME = $env:RELEASE_TAG').length, 3);
   assert.match(commands, /scripts\/release\.mjs check[^]*npm ci[^]*npm run package[^]*scripts\/release\.mjs stage/);
   assert.equal(action(build, 'upload-artifact').name, action(publish, 'download-artifact').name);
   assert.equal(publish.needs, 'package');
   assert.deepEqual(publish.permissions, { contents: 'write' });
   assert.equal(action(publish, 'checkout'), undefined);
   const release = publish.steps.at(-1).run;
+  assert.ok(release.includes('tag="$RELEASE_TAG"'));
   assert.match(release, /sha256sum[^]*cmp - SHA256SUMS\.txt[^]*\.sha256 == \$sha/);
   assert.match(release, /gh release view[^]*\.isDraft == false[^]*exit 0/);
   assert.match(release, /gh release create[^]*--draft --verify-tag[^]*gh release upload[^]*--clobber[^]*--draft=false/);

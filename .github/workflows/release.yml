@@ -3,32 +3,48 @@ name: Publish Agent Bridge
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish (e.g. v4.4.0)
+        type: string
+        required: true
 
 permissions: {}
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   package:
-    if: github.event.deleted == false
+    if: github.event_name == 'workflow_dispatch' || github.event.deleted == false
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
       contents: read
     steps:
+      - name: Validate the requested version before checkout
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?\z') {
+            throw 'Expected vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N'
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
       - name: Check tag, metadata and release notes
-        run: node scripts/release.mjs check
+        shell: pwsh
+        run: |
+          $env:GITHUB_REF_NAME = $env:RELEASE_TAG
+          node scripts/release.mjs check
       - name: Require a browser for the layout test
         shell: pwsh
         run: |
@@ -41,7 +57,10 @@ jobs:
       - name: Build and test the source and extracted plugin
         run: npm run package
       - name: Stage the tested ZIP and update metadata
-        run: node scripts/release.mjs stage
+        shell: pwsh
+        run: |
+          $env:GITHUB_REF_NAME = $env:RELEASE_TAG
+          node scripts/release.mjs stage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent-bridge-package
@@ -68,8 +87,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          version="${GITHUB_REF_NAME#v}"
+          tag="$RELEASE_TAG"
+          version="${RELEASE_TAG#v}"
           zip="Agent-Bridge-$version.zip"
           digest="$(sha256sum "$zip" | cut -d' ' -f1)"
           printf '%s  %s\n' "$digest" "$zip" | cmp - SHA256SUMS.txt

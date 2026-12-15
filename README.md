@@ -96,6 +96,8 @@ After `npm.cmd ci`, run `npm.cmd run build` and `npm.cmd test`. The tests use te
 
 For a release, update the version and add notes under `docs/releases/`. Push a matching `vX.Y.Z` tag to trigger the [release workflow](.github/workflows/release.yml). It tests the source and the extracted Windows package before publishing the ZIP, checksum and update manifest. Numbered `-beta.N` and `-rc.N` tags publish prereleases.
 
+If a tag push did not start a run, open **Actions → Publish Agent Bridge → Run workflow** on `main` and enter the existing version tag. The workflow checks out that tag and keeps an already published package intact.
+
 | Component | Source |
 | --- | --- |
 | Handoff rules and file delivery | [Rules](rules/opencode-delegation.md) · [Hook](src/file-delivery-hook.mjs) |
