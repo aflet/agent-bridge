@@ -54,14 +54,21 @@ jobs:
             throw 'Chrome or Edge is required for release builds.'
           }
       - run: npm ci --no-audit --no-fund
-      - name: Check Windows PowerShell startup before timed CLI tests
+      - name: Set up isolated Windows test paths
         shell: pwsh
         run: |
-          $timer = [Diagnostics.Stopwatch]::StartNew()
-          powershell.exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
-          if ($LASTEXITCODE) { throw 'Windows PowerShell was unable to start' }
-          Write-Host "Windows PowerShell startup took $($timer.ElapsedMilliseconds) ms"
-          node --test --test-reporter=tap --test-name-pattern='模型列表按引擎和工作区缓存' test/dsh-selection.test.mjs
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          # v4.4.0 predates the hosted-runner fixture. Only supply the test
+          # environment change, keeping the tagged app and all tests intact.
+          if ($env:RELEASE_TAG -eq 'v4.4.0') {
+            $fixture = 'd978f66b8d14bc082495a877c5627d996a05c874'
+            git fetch --no-tags --depth=1 origin $fixture
+            if ($LASTEXITCODE) { throw 'Could not load the pinned test environment' }
+            git restore --source=$fixture --worktree -- test/helpers.mjs
+            if ($LASTEXITCODE) { throw 'Could not prepare the CLI fixture' }
+            git diff -- test/helpers.mjs
+          }
       - name: Build and test the source and extracted plugin
         run: npm run package
       - name: Stage the tested ZIP and update metadata

@@ -51,7 +51,8 @@ test('Release tags build on Windows using a read-only token, then publish only t
   assert.equal(action(build, 'setup-node')['node-version'], '24');
   const commands = build.steps.map((step) => step.run).join('\n');
   assert.equal(commands.split('$env:GITHUB_REF_NAME = $env:RELEASE_TAG').length, 3);
-  assert.match(commands, /powershell\.exe -NoLogo -NoProfile -NonInteractive[^]*npm run package/);
+  assert.match(commands, /TEMP=\$env:RUNNER_TEMP[^]*TMP=\$env:RUNNER_TEMP[^]*npm run package/);
+  assert.match(commands, /RELEASE_TAG -eq 'v4\.4\.0'[^]*--worktree -- test\/helpers.mjs/);
   assert.match(commands, /scripts\/release\.mjs check[^]*npm ci[^]*npm run package[^]*scripts\/release\.mjs stage/);
   assert.equal(action(build, 'upload-artifact').name, action(publish, 'download-artifact').name);
   assert.equal(publish.needs, 'package');
