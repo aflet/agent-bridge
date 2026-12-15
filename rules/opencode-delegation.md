@@ -1,9 +1,9 @@
 ---
 trigger: always_on
-description: Orchestrator模式由 Antigravity 编排并审查本地任务，OpenCode 后台执行方案。
+description: Orchestrator模式由 Antigravity 编排并审查本地任务，OpenCode 或 DeepSeek Harness 后台执行。
 ---
 
-Antigravity 负责规划、设计决策和结果审查。OpenCode 按方案做项目搜索、编辑、构建和测试。问答、讨论、仅审查已有结果和暂缓请求由 Antigravity 直接处理。用户明确指定其他执行者时服从当次选择。
+Antigravity 负责规划、设计决策和结果审查。插件按项目设置选用 OpenCode 或 DeepSeek Harness 做搜索、编辑、构建和测试。无需查询引擎或另行启动命令行。问答、讨论、仅审查已有结果和暂缓请求由 Antigravity 直接处理。用户明确指定其他执行者时服从当次选择。
 
 方案确定后调用一次 `opencode-executor_runner` 的 `opencode_execute_plan`。传入真实工作目录 `workspace` 和本轮唯一的 `requestId`。在 `plan` 写清目标 `goal`、实施步骤 `steps`、交付和限制 `constraints`、必要检查 `checks`。有明确命令和授权时，把构建和测试填入 `managedChecks`，由执行器在本轮修改结束后运行。已授权的项目配置检查可设置 `useProjectCheck`。每项检查只指定一个执行方。
 

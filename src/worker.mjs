@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { constants, copyFileSync, createWriteStream, existsSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, createWriteStream, existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,8 @@ import { applyProjectVerification, projectCommandEvidence, verifyProject } from 
 import { plannedCheckEvidence, plannedCheckSummary, runPlannedChecks } from './planned-checks.mjs';
 import { awaitSlot } from './queue.mjs';
 import { activityTracker } from './progress.mjs';
+import { dshStream, startDsh } from './dsh.mjs';
+import { engineName } from './engines.mjs';
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
 
 const launcher = fileURLToPath(new URL('../skills/opencode-execute/scripts/run-opencode.ps1', import.meta.url));
@@ -33,9 +35,11 @@ function guardedConfig() {
 }
 
 // This process owns one child tree. Reconnecting MCP servers never terminate a PID read from disk.
-function run(job) {
+async function run(job) {
   const active = { status: 'starting', ready: false, session: null, summary: '', problem: '', observedExecution: false };
-  const activity = activityTracker();
+  const harness = job.engine === 'dsh' ? dshStream() : null;
+  const engine = engineName(job.engine);
+  const activity = activityTracker(job.engine);
   const legacy = job.reviewOwner !== 'antigravity';
   const evidence = legacy ? commandEvidence(job.spec) : null;
   const projectEvidence = legacy && job.verifier ? projectCommandEvidence(job.verifier) : null;
@@ -52,15 +56,19 @@ function run(job) {
     });
   }
   persistProgress();
-  copyFileSync(job.planFile, job.attachmentPath, constants.COPYFILE_EXCL);
+  if (!harness) copyFileSync(job.planFile, job.attachmentPath, constants.COPYFILE_EXCL);
   try {
     const temp = createScratch(job);
     const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, OPENCODE_TASK_TEMP: temp };
     if (job.noTestCode) {
-      env.OPENCODE_CONFIG_CONTENT = guardedConfig();
+      if (!harness) env.OPENCODE_CONFIG_CONTENT = guardedConfig();
       guardMarker = path.join(temp, readyFile);
     }
-    child = spawn('powershell.exe', [
+    child = harness ? await startDsh({
+      workspace: job.workspace, env, noTestCode: job.noTestCode,
+      dshEffort: job.dshEffort, dshTeam: job.dshTeam, stopRequested: () => existsSync(job.stopRequest),
+      prompt: readFileSync(job.planFile, 'utf8') + '\n用简体中文简短汇报，只输出约定的逐行标签和交付路径。\n',
+    }) : spawn('powershell.exe', [
       '-NoLogo', '-NoProfile', '-File', launcher,
       '-Workspace', job.workspace, '-PlanFile', job.planFile, '-AttachmentName', job.attachmentName, '-JsonOutput',
       ...(job.model ? ['-Model', job.model] : []),
@@ -72,6 +80,11 @@ function run(job) {
     });
   } catch (error) {
     cleanupJob(job, error);
+    if (harness && existsSync(job.stopRequest)) {
+      writeWorkerJson(job.result, { status: 'stopped', exitCode: null, finishedAt: Date.now(),
+        cancelledBeforeStart: true, cleanupWarning: error.cleanupWarning });
+      return;
+    }
     throw error;
   }
 
@@ -109,7 +122,7 @@ function run(job) {
     }).then(() => ({ stopped: true }), () => {
       if (child.exitCode === null && child.signalCode === null) {
         active.status = active.observedExecution ? 'running' : 'starting';
-        active.stopProblem = '未能停止 OpenCode，任务仍在执行。请稍后重试。';
+        active.stopProblem = '未能停止 ' + engine + '，任务仍在执行。请稍后重试。';
         try {
           rmSync(job.stopRequest, { force: true });
           active.stopTask = undefined;
@@ -135,16 +148,20 @@ function run(job) {
       return;
     }
     if (!event || typeof event !== 'object') return;
+    if (harness) {
+      event = harness.observe(event);
+      if (!event) return;
+    }
     evidence?.observe(event);
     projectEvidence?.observe(event);
     managedEvidence?.observe(event);
     if (activity.observe(event)) dirty = true;
+    active.session ??= event.sessionID ?? event.sessionId ?? event.session_id ?? null;
     if (event.type === 'executor_ready') {
       active.ready = true;
       updateProgress();
       return;
     }
-    active.session ??= event.sessionID ?? event.sessionId ?? event.session_id ?? null;
     if (!active.observedExecution && ['step_start', 'tool_use', 'text', 'step_finish', 'reasoning'].includes(event.type)) {
       active.observedExecution = true;
       active.ready = true;
@@ -173,7 +190,7 @@ function run(job) {
     }
     if (event.type === 'error') {
       modelError = true;
-      active.problem = String(event.error?.data?.message ?? event.error?.message ?? 'OpenCode 报告了执行错误。').slice(0, 1600);
+      active.problem ||= String(event.error?.data?.message ?? event.error?.message ?? engine + ' 报告了执行错误。').slice(0, 1600);
     }
   });
   child.on('error', (error) => {
@@ -183,16 +200,19 @@ function run(job) {
   child.once('close', async (exitCode, signal) => {
     try {
       const stop = await active.stopTask;
+      const harnessError = harness?.failure(exitCode, signal);
       active.exitCode = stop?.stopped ? null : exitCode;
       if (stop?.stopped) {
         active.status = 'stopped';
         active.problem = '';
-      } else if (exitCode !== 0 || signal || modelError) {
+        active.summary = '';
+      } else if (exitCode !== 0 || signal || modelError || harnessError) {
         active.status = active.observedExecution ? 'failed' : 'startup_failed';
-        active.problem ||= stderrTail.trim() || 'OpenCode 进程异常退出。';
+        active.problem ||= harnessError || stderrTail.trim() || engine + ' 进程异常退出。';
+        if (harness) active.summary = '';
       } else if (guardMarker && !existsSync(guardMarker)) {
         active.status = 'failed';
-        active.problem = 'OpenCode 未加载禁写测试代码的工具钩子，无法确认这项限制已生效。';
+        active.problem = engine + ' 未加载禁写测试代码的工具钩子，无法确认这项限制已生效。';
       } else {
         let outcome = reportTooLong
           ? { status: 'unknown', problem: '最终执行报告过长，请查看任务日志。' }
@@ -245,7 +265,7 @@ function run(job) {
 const job = loadJob(process.argv[2]);
 try {
   if (await awaitSlot(job)) {
-    run(job);
+    await run(job);
   } else {
     writeWorkerJson(job.result, { status: 'stopped', exitCode: null, finishedAt: Date.now(), cancelledBeforeStart: true });
   }

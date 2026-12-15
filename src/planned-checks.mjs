@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readJson, writeWorkerJson } from './jobs.mjs';
 import { matchesBaseline, projectFingerprint, verifyProject } from './project-verifier.mjs';
 import { toolExitCode } from './progress.mjs';
+import { engineName } from './engines.mjs';
 
 const shell = new Set(['shell', 'bash', 'powershell']);
 
@@ -89,12 +90,12 @@ export async function runPlannedChecks(job, evidence, artifacts, signal, log) {
         result = prior;
         mode = '复用';
       } else if (observed) {
-        // A matching OpenCode tool event may precede other changes. Do not
+        // A matching engine tool event may precede other changes. Do not
         // run the same command again or claim it verified the final inputs.
         result = {
           status: 'unverified',
           exitCode: observed.exitCode,
-          message: 'OpenCode 已执行，需核对该结果对应的输入版本。',
+          message: engineName(job.engine) + ' 已执行，需核对该结果对应的输入版本。',
         };
         mode = '已执行';
       } else {

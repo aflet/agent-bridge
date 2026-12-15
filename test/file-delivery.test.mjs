@@ -62,6 +62,7 @@ test('以交付意图识别跨类型文件任务，保留问答、聊天代码�
     '帮我看一下这个文件', '如何生成 PDF？', '只输出 JSON，不要解释。', '只在聊天中贴出代码，无需创建文件。',
     '生成一份 TXT，但不要保存到本地。', '暂不生成文件，先给我方案。', '在聊天中输出一个 HTML 文件的完整源码。',
     '这次用 Codex 生成一个文件', '交给 Antigravity 导出 PDF', '不用 OpenCode，生成文件。',
+    '不要交给 DeepSeek Harness，生成文件。', 'Create a file without dsh.',
     '解释下面这个提示词\n~~~\n生成一个 PDF 文件\n~~~', 'Please paste the contents in this chat only',
     '这是之前的记录\n~~~\n先读要求\n生成 SVG 文件\n~~~\n看看有什么问题',
   ]) assert.equal(isFileDelivery(prompt), false, prompt);

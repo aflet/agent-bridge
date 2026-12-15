@@ -37,7 +37,7 @@ const chatOnly = /(?:只在|仅在|直接在|不要写入，?在)[^。！？;\n]
 const pause = /(?:先别|暂不|别急着|暂停|取消)(?:执行|动手|实施|交接|委托|生成|创建|写入|保存|导出|这次任务)|(?:先|只|仅)(?:给|说|讲|看|讨论|列|写)(?:我)?(?:个|一下|一份)?(?:方案|思路|建议|计划)|\b(?:hold off|plan only|just explain|explain only)\b|^\/plan\b/i;
 const question = /^\s*(?:[>“"'「]|(?:我想知道|请问|请(?:帮我)?|帮我)?(?:如何|为什么|怎么|有没(?:有)?|可否解释|解释一下|看一下|查看|分析|评估|检查|审查|比较)|(?:how|why|what|explain|review|compare|check|inspect)\b)/i;
 const explicitOther = /(?:交给|交由|委托给?|改用|让|使用|用|切换到|use\s+|ask\s+|delegate\s+to\s+)\s*(?:本机的?|本地的?)?\s*(?:codex|antigravity|gemini|claude(?:\s*code)?|cursor|你自己|当前(?:助手|会话)|其他执行器)|(?:本轮|这次)?(?:由你|你来|自己)(?:直接|自行|亲自)?(?:执行|完成|生成|写入)|\/codex-execute\b/i;
-const disableOpenCode = /(?:不要|不用|别|无需|禁止|不(?:要)?交给|不委托|不使用)\s*(?:使用|调用|启动|交给|委托给?)?\s*opencode\b|\b(?:do not|don't|without|never)\s+(?:use\s+|call\s+)?opencode\b/i;
+const disableEngine = /(?:不要|不用|别|无需|禁止|不(?:要)?交给|不委托|不使用)\s*(?:使用|调用|启动|交给|委托给?)?\s*(?:opencode|deepseek\s*harness|dsh)\b|\b(?:do not|don't|without|never)\s+(?:use\s+|call\s+)?(?:opencode|deepseek\s*harness|dsh)\b/i;
 const negative = /^\s*(?:(?:我|本轮|这次|请)?\s*(?:不(?:用|要|必)|别|无需|禁止)|(?:do not|don't|never)\b)/i;
 export const bareFileFormat = /^\s*(?:请\s*|帮我\s*)?(?:生成|导出(?:为|成)?|保存为|另存为|转换为)\s*(?:一个|一份|一张)?\s*[a-z][a-z0-9]{1,11}\s*[。.!！]?\s*$/i;
 
@@ -59,7 +59,7 @@ export function unquotedRequest(prompt) {
 export function isFileDelivery(prompt) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 48_000) return false;
   const visible = unquotedRequest(prompt);
-  if (question.test(visible) || chatOnly.test(visible) || pause.test(visible) || disableOpenCode.test(visible) ||
+  if (question.test(visible) || chatOnly.test(visible) || pause.test(visible) || disableEngine.test(visible) ||
       /(?<!不要|不用|禁止|别)在(?:聊天|会话|对话|回复)中(?:直接)?(?:输出|粘贴|贴出|显示|回复)/.test(visible) ||
       /(?:不要|禁止|无需)(?:落盘|写入磁盘|保存到本机|保存到本地)/.test(visible)) return false;
   if (bareFileFormat.test(visible)) return true;

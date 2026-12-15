@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { readJson, writeJson } from './jobs.mjs';
+import { harnessOptions } from './engines.mjs';
 
 export function projectStore(root, schema, defaults) {
   const folder = path.join(root, 'projects');
@@ -14,11 +15,15 @@ export function projectStore(root, schema, defaults) {
     const saved = existsSync(file);
     const overrides = saved ? schema.parse(readJson(file).overrides) : empty;
     const global = defaults();
+    const engine = overrides.engine ?? global.engine;
     return {
       workspace, saved, global, overrides,
       effective: {
         enabled: global.enabled && !overrides.paused,
-        model: overrides.model ?? global.model,
+        engine,
+        // Keep OpenCode's choice for switching back, but don't send it to Harness.
+        model: engine === 'opencode' ? overrides.model ?? global.model : '',
+        ...(engine === 'dsh' && harnessOptions(overrides, global)),
         outputDirectory: overrides.outputDirectory ?? global.outputDirectory,
         ...(overrides.verifier && { verifier: overrides.verifier }),
       },
@@ -27,11 +32,13 @@ export function projectStore(root, schema, defaults) {
 
   function save(workspace, overrides) {
     const file = filename(workspace);
-    if (overrides && overrides.verifier === undefined && existsSync(file)) {
-      const prior = schema.parse(readJson(file).overrides).verifier;
-      if (prior !== undefined) overrides = { ...overrides, verifier: prior };
+    if (overrides && existsSync(file)) {
+      // Older panels omit fields they don't know. Only explicit null clears them.
+      overrides = { ...schema.parse(readJson(file).overrides), ...overrides };
     }
-    if (!overrides || (!overrides.paused && overrides.model === null && overrides.outputDirectory === null && !overrides.verifier)) {
+    if (!overrides || (!overrides.paused && !overrides.engine && !overrides.verifier &&
+        overrides.dshEffort == null && overrides.dshTeam == null &&
+        overrides.model === null && overrides.outputDirectory === null)) {
       rmSync(file, { force: true });
     } else {
       mkdirSync(folder, { recursive: true });

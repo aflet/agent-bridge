@@ -20,14 +20,15 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if (-not $Destination) { $Destination = Split-Path -Parent $root }
 $Destination = (Resolve-Path -LiteralPath $Destination).Path
-$target = Join-Path $Destination "OpenCode执行器-$version-安装包.zip"
-$doc = 'OpenCode 执行器安装与使用.md'
+$target = Join-Path $Destination "Agent-Bridge-$version-安装包.zip"
+$doc = 'Agent Bridge 安装与使用.md'
 $files = @(
     'plugin.json', 'mcp_config.json', 'hooks.json', 'assets/logo.svg',
     'bundle/server.mjs', 'bundle/worker.mjs', 'bundle/card.html', 'bundle/file-delivery-hook.mjs',
     'rules/opencode-delegation.md', 'scripts/default-routing.mjs',
     'skills/opencode-execute/SKILL.md', 'skills/opencode-execute/scripts/run-opencode.ps1',
     'skills/opencode-execute/guard/index.js', 'skills/opencode-execute/guard/test-writes.mjs',
+    'skills/opencode-execute/guard/dsh.mjs',
     $doc, 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt'
 )
 $token = [guid]::NewGuid().ToString('N')

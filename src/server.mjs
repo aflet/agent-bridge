@@ -6,10 +6,13 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
+import { engineName, harnessOptions } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
 import { listModels, modelCatalog, modelChoices, selfCheck } from './diagnostics.mjs';
+import { repairController } from './repair-controller.mjs';
+import { createRepairTools } from './repair-tools.mjs';
 import { historyPage, logMaintenance, retentionSchema } from './maintenance.mjs';
 import { requirements, acceptanceInstructions } from './requirements.mjs';
 import { inDeliveryWorkspace, isDeliveryRequestId } from './file-delivery.mjs';
@@ -20,13 +23,15 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 
-const name = 'OpenCode 执行器';
+const name = 'Agent Bridge';
 const uri = 'ui://opencode-executor/status.html';
-const serverInfo = { name: 'opencode-executor', version: '3.6.1' };
+const serverInfo = { name: 'opencode-executor', version: '4.2.0' };
 const server = new McpServer(serverInfo);
 const dataRoot = process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA) : path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'opencode-executor');
 const jobsRoot = path.join(dataRoot, 'jobs');
 const preferencesFile = path.join(dataRoot, 'preferences.json');
+const engineFile = path.join(dataRoot, 'engine.json');
+const harnessFile = path.join(dataRoot, 'harness.json');
 const modelFile = path.join(dataRoot, 'model.json');
 const outputDirectoryFile = path.join(dataRoot, 'output-directory.json');
 const defaultOutputDirectory = 'opencode-output';
@@ -43,6 +48,11 @@ const plannedRequest = {
   requestId: z.string().trim().min(1).max(128),
 };
 const workerLease = 30_000;
+const engineSchema = z.enum(['opencode', 'dsh']);
+const harnessSchema = z.object({
+  dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
+  dshTeam: z.boolean().nullable().optional(),
+});
 const modelId = /^[\p{L}\p{M}\p{N}._+@:-]+\/[\p{L}\p{M}\p{N}._+@:/-]+(?:#[\p{L}\p{M}\p{N}._+@:-]+)?$/u;
 const modelSchema = z.string().max(512).refine((value) => value === '' || (value === value.trim() && modelId.test(value)), '无效的 OpenCode 模型标识。');
 const outputDirectorySchema = z.string().trim().max(1024).refine((value) => {
@@ -72,14 +82,16 @@ const managedChecksSchema = z.array(z.object({
 }).strict()).max(8);
 const overridesSchema = z.object({
   paused: z.boolean(), model: modelSchema.nullable(), outputDirectory: outputDirectorySchema.nullable(),
+  engine: engineSchema.nullable().optional(),
+  ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
-const projects = projectStore(dataRoot, overridesSchema, () => ({
-  enabled: autoExecute(), model: selectedModel(), outputDirectory: configuredOutputDirectory(),
-}));
+const projects = projectStore(dataRoot, overridesSchema, globalSettings);
+const repairTools = createRepairTools({ dataRoot });
+repairTools.restore();
 
 function requirePanel(panel) {
-  if (!panels.has(panel)) throw new Error('请从侧栏重新打开 OpenCode 执行器。');
+  if (!panels.has(panel)) throw new Error('请从侧栏重新打开 Agent Bridge。');
 }
 
 function respond(text, extra = {}) {
@@ -107,6 +119,19 @@ function autoExecute() {
   return existsSync(preferencesFile) && JSON.parse(readFileSync(preferencesFile, 'utf8')).autoExecute === true;
 }
 
+function selectedEngine() {
+  return existsSync(engineFile) ? engineSchema.parse(readJson(engineFile).engine) : 'opencode';
+}
+
+function selectedHarness() {
+  return existsSync(harnessFile) ? harnessOptions(harnessSchema.parse(readJson(harnessFile))) : {};
+}
+
+function globalSettings() {
+  return { enabled: autoExecute(), engine: selectedEngine(), model: selectedModel(),
+    ...selectedHarness(), outputDirectory: configuredOutputDirectory() };
+}
+
 function selectedModel() {
   return existsSync(modelFile) ? modelSchema.parse(JSON.parse(readFileSync(modelFile, 'utf8')).model) : '';
 }
@@ -118,11 +143,13 @@ function configuredOutputDirectory() {
 }
 
 // Optional client idempotency keys survive MCP reconnects. A new request has its own stop target.
-function jobTicket({ requestId, workspace, plan, model, outputDirectory, reviewOwner }) {
+function jobTicket({ requestId, workspace, plan, model, outputDirectory, reviewOwner, engine }) {
   if (!requestId) return randomUUID();
   if (reviewOwner === 'antigravity') return stableTicket([reviewOwner, requestId, workspace.toLowerCase()]);
   if (isDeliveryRequestId(requestId)) return stableTicket([requestId, workspace.toLowerCase()]);
-  return stableTicket([requestId, workspace.toLowerCase(), plan, model, outputDirectory]);
+  const fields = [requestId, workspace.toLowerCase(), plan, model, outputDirectory];
+  if (engine === 'dsh') fields.push(engine);
+  return stableTicket(fields);
 }
 
 function stableTicket(fields) {
@@ -161,7 +188,7 @@ async function updateRecent(ticket, createdAt) {
   }
 }
 
-function createJob(ticket, { workspace, plan, model, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
+function createJob(ticket, { workspace, plan, engine, model, dshEffort, dshTeam, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
   const directory = path.join(jobsRoot, ticket);
   mkdirSync(jobsRoot, { recursive: true });
   try {
@@ -186,7 +213,7 @@ function createJob(ticket, { workspace, plan, model, outputDirectory, retryOf, v
       '优先使用项目已有构建和测试入口。确认基线覆盖本次目标、配置、工具链及依赖时使用原生增量；基线缺失、变化或无法确认时执行方案允许的完整检查。',
       '工具输出保留退出码、失败位置和简短摘要。长日志写入任务临时目录，验证用现有入口或可机械执行的检查，避免重复读取整份输出。',
       ...(managedChecks?.length ? [
-        '以下检查由本机执行器在实施完成后运行并回传结果，OpenCode 无需运行或为其单独汇报。',
+        '以下检查由本机执行器在实施完成后运行并回传结果，' + engineName(engine) + ' 无需运行或为其单独汇报。',
         ...managedChecks.map((check) => '- ' + check.name),
       ] : []),
     ] : acceptanceInstructions(spec)),
@@ -203,7 +230,8 @@ function createJob(ticket, { workspace, plan, model, outputDirectory, retryOf, v
       : '使用用户明确指定或已确认的保存位置。桌面、项目根目录、带目录的相对路径或绝对路径都优先于默认目录。只有文件名时，使用默认目录。',
     '工程文件按项目结构修改。自行完成实现、允许的检查和必要修正。严格遵守原任务的禁止项和交付格式。',
     ...(noTestCode ? [noTestCodeInstruction + '用成品本身及允许的现有检查完成自检。不要创建用于演练或注入测试逻辑的副本。'] : []),
-    '临时文件只写入本次任务的 OPENCODE_TASK_TEMP 环境变量所指目录，执行器负责回收。保护已有和无关文件，禁止按前缀或通配符批量清理项目或产物目录。',
+    (engine === 'dsh' ? '仅在引擎允许的任务临时目录创建必要的临时文件。' : '临时文件只写入本次任务的 OPENCODE_TASK_TEMP 环境变量所指目录，执行器负责回收。') +
+      '保护已有和无关文件，禁止按前缀或通配符批量清理项目或产物目录。',
     '最终报告每个独立交付文件另起一行写 [FILE] 加本机绝对路径，仅写路径、不加引号或标点。不得把临时文件当作产物。修改现有工程或仅执行命令时无须列工程文件。',
     reviewOwner
       ? '最终报告逐行使用标签：[SUCCESS] 一行概括结果和主要改动路径；[CHECK] 每项一行写简短结果、实际是否增量或复用及可用的退出码；[UNCHECKED] 单列必要但未完成的检查；[ERROR] 写无法完成的原因。保留关键事实，省略源码、长日志、命令全文和过程叙述。'
@@ -213,8 +241,9 @@ function createJob(ticket, { workspace, plan, model, outputDirectory, retryOf, v
   writeFileSync(path.join(directory, 'plan.md'), handoff, { flag: 'wx' });
   const createdAt = Date.now();
   writeJson(path.join(directory, 'task.json'), {
-    workspace, outputDirectory, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
-    ...(model && { model }), ...(verifier && { verifier }),
+    workspace, outputDirectory, engine, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
+    ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
+    ...(engine === 'dsh' && harnessOptions({ dshEffort, dshTeam })),
     ...(reviewOwner && { reviewOwner }),
     ...(managedChecks?.length && { managedChecks }),
     ...(fileDelivery && { fileDelivery, handoffSource }),
@@ -297,12 +326,13 @@ async function recoverInterruptedJobs() {
 
 function jobStatus(job, { includeResult = false } = {}) {
   const state = readState(job);
-  const update = { status: state.status, exitCode: state.exitCode ?? null };
+  const update = { engine: job.engine, status: state.status, exitCode: state.exitCode ?? null };
   if (state.acceptance) {
     const { status, message } = state.acceptance;
     update.acceptance = includeResult ? state.acceptance : { status, message };
   }
   if (!includeResult) return update;
+  if (job.engine === 'dsh') Object.assign(update, harnessOptions(job));
   if (job.handoffSource) update.handoffSource = job.handoffSource;
   if (job.reviewOwner) update.reviewOwner = job.reviewOwner;
   if (state.verifying) update.verifying = true;
@@ -368,7 +398,7 @@ function startWorker(job) {
           }
         }
       } catch (error) {
-        console.error('无法读取 OpenCode 进程退出记录。', error.message);
+        console.error('无法读取执行进程退出记录。', error.message);
       }
     });
     proc.unref();
@@ -380,23 +410,26 @@ function startWorker(job) {
 async function confirmHandoff(ticket) {
   const directory = path.join(jobsRoot, ticket);
   const deadline = Date.now() + 15_000;
+  let job;
   while (Date.now() < deadline) {
     if (existsSync(path.join(directory, 'decision'))) {
-      const state = readState(loadJob(ticket));
+      job ??= loadJob(ticket);
+      const engine = engineName(job.engine);
+      const state = readState(job);
       if (state.status === 'queued') {
-        return handoffResult('已加入 OpenCode 等待队列，当前排在第 ' + state.position + ' 位。请查看任务状态卡。', ticket);
+        return handoffResult('已加入 ' + engine + ' 等待队列，当前排在第 ' + state.position + ' 位。请查看任务状态卡。', ticket);
       }
       if (state.status === 'startup_failed') {
-        return { ...handoffResult('OpenCode 启动失败。' + state.problem, ticket), isError: true };
+        return { ...handoffResult(engine + ' 启动失败。' + state.problem, ticket), isError: true };
       }
       if (!['starting', 'running', 'stopping'].includes(state.status)) {
         return handoffResult('该委托已有结果，请查看任务状态卡。', ticket);
       }
-      if (state.ready || state.status !== 'starting') return handoffResult('本任务已交给 OpenCode。', ticket);
+      if (state.ready || state.status !== 'starting') return handoffResult('本任务已交给 ' + engine + '。', ticket);
     }
     await delay(60);
   }
-  return handoffResult('尚未确认 OpenCode 启动，请查看任务状态卡，避免重复提交。', ticket);
+  return handoffResult('尚未确认执行引擎启动，请查看任务状态卡，避免重复提交。', ticket);
 }
 
 function stopJob(job) {
@@ -418,7 +451,7 @@ registerAppResource(server, name, uri, { mimeType: RESOURCE_MIME_TYPE }, async (
 
 registerAppTool(server, 'opencode_open_panel', {
   title: name,
-  description: '打开 OpenCode 执行器设置。',
+  description: '打开 Agent Bridge 设置。',
   inputSchema: {},
   annotations: { readOnlyHint: true },
   _meta: {
@@ -428,33 +461,42 @@ registerAppTool(server, 'opencode_open_panel', {
 }, handle(() => {
   const panel = randomUUID();
   panels.add(panel);
-  return respond('OpenCode 执行器已打开。', { _meta: { opencodePanel: panel } });
+  return respond('Agent Bridge 已打开。', { _meta: { opencodePanel: panel } });
 }));
 
 registerAppTool(server, 'opencode_switch', {
-  description: '读取或切换 Orchestrator模式，设置执行模型与默认产物目录，并查看最近一次执行状态。',
+  description: '设置执行引擎、OpenCode 模型、Harness 推理等级和团队协作、默认产物目录，查看最近一次执行状态。',
   inputSchema: {
     panel: ticketSchema,
     enabled: z.boolean().optional(),
+    engine: engineSchema.optional(),
+    ...harnessSchema.shape,
     model: modelSchema.optional(),
     outputDirectory: outputDirectorySchema.optional(),
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, enabled, model, outputDirectory }) => {
+}, handle(({ panel, enabled, engine, model, dshEffort, dshTeam, outputDirectory }) => {
   requirePanel(panel);
-  if (enabled !== undefined || model !== undefined || outputDirectory !== undefined) mkdirSync(dataRoot, { recursive: true });
+  if ([enabled, engine, model, dshEffort, dshTeam, outputDirectory].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if (dshEffort !== undefined || dshTeam !== undefined) {
+    const harness = selectedHarness();
+    if (dshEffort !== undefined) harness.dshEffort = dshEffort;
+    if (dshTeam !== undefined) harness.dshTeam = dshTeam;
+    writeJson(harnessFile, harnessOptions(harness));
+  }
   if (enabled !== undefined) writeJson(preferencesFile, { autoExecute: enabled });
+  if (engine !== undefined) writeJson(engineFile, { engine });
   if (model !== undefined) writeJson(modelFile, { model });
   if (outputDirectory !== undefined) writeJson(outputDirectoryFile, { directory: outputDirectory });
   const last = recentStatus();
   return respond('执行器设置', {
-    structuredContent: { enabled: autoExecute(), model: selectedModel(), outputDirectory: configuredOutputDirectory(),
-      pluginVersion: serverInfo.version, last },
+    structuredContent: { ...globalSettings(), pluginVersion: serverInfo.version, last },
   });
 }));
 
-const getModels = modelCatalog((directory) => listModels(launcher, modelSchema, directory));
+const loadCatalog = (directory) => listModels(launcher, modelSchema, directory);
+let getModels = modelCatalog(loadCatalog);
 registerAppTool(server, 'opencode_list_models', {
   description: '查询本机 OpenCode 的模型名称、供应商、模型 ID 和可选执行等级。',
   inputSchema: { panel: ticketSchema, workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
@@ -553,23 +595,79 @@ registerAppTool(server, 'opencode_history', {
   return respond('任务历史', { structuredContent: await historyPage(jobsRoot, page, historyItem) });
 }));
 
+// Resolve exactly the same project as the worker. An invalid directory must never
+// silently change a project inspection into a global installation proposal.
+function environmentScope(workspace) {
+  // An adjacent Antigravity window may have completed a repair since startup.
+  repairTools.restore();
+  let engine;
+  let project = workspace ? { workspace } : undefined;
+  if (workspace) {
+    try {
+      project.workspace = localDirectory(workspace);
+    } catch (error) {
+      const message = ['EPERM', 'EACCES'].includes(error.code) ? '无法访问项目目录。'
+        : error.code === 'ENOENT' ? '项目目录不存在。' : '工作路径应为本机文件夹的绝对路径。';
+      return { project, issue: { id: 'workspace', title: '项目工作目录', status: 'error', message,
+        guide: '请核对路径是否已移动、磁盘是否在线，并选择当前用户可以读写的文件夹。', navigate: 'workspace' } };
+    }
+  }
+  let source = 'engine.json';
+  try {
+    engine = selectedEngine();
+    source = 'harness.json';
+    const harness = selectedHarness();
+    source = 'preferences.json';
+    autoExecute();
+    source = 'model.json';
+    const model = selectedModel();
+    source = 'output-directory.json';
+    configuredOutputDirectory();
+    if (!project) return { engine, harness, model };
+    source = 'projects 下该项目的配置';
+    const config = projects.get(project.workspace).effective;
+    project = { ...project, engine: config.engine, model: config.model, ...harnessOptions(config),
+      outputDirectory: path.resolve(project.workspace, config.outputDirectory || defaultOutputDirectory) };
+    return { engine: project.engine, project, harness: project, model: project.model };
+  } catch {
+    return { engine, project, issue: { id: 'settings', title: '插件配置', status: 'error',
+      message: '无法读取 ' + source + '，原配置已保留。',
+      guide: '请先备份 ' + dataRoot + '，检查相应文件是否可读、JSON 格式是否完整，或从备份恢复该文件。无需删除任务记录。' } };
+  }
+}
+
+const environment = repairController({
+  tools: repairTools,
+  context: environmentScope,
+  inspect({ engine, project, harness, model, issue }) {
+    const pluginVersion = serverInfo.version;
+    if (issue) return { engine, project, checks: [issue], checkedAt: Date.now(), pluginVersion };
+    return selfCheck({ launcher, worker, dataRoot, modelSchema, selectedModel: () => model,
+      project, harness, engine, pluginVersion });
+  },
+  invalidate() { getModels = modelCatalog(loadCatalog); },
+});
+
+const checkScope = { panel: ticketSchema, workspace: z.string().trim().min(1).optional() };
 registerAppTool(server, 'opencode_self_check', {
-  description: '检查本机环境，可按项目核对实际模型和工作目录、产物目录，不执行模型任务。',
-  inputSchema: { panel: ticketSchema, workspace: z.string().trim().min(1).optional() },
+  description: '检查全局或项目执行引擎及本机环境，按项目核对工作目录、产物目录，不执行模型任务。',
+  inputSchema: checkScope,
   annotations: { destructiveHint: false, openWorldHint: false },
   _meta: appOnly,
 }, handle(async ({ panel, workspace }) => {
   requirePanel(panel);
-  let project;
-  if (workspace) {
-    const directory = localDirectory(workspace);
-    const config = projects.get(directory).effective;
-    project = { workspace: directory, model: config.model, outputDirectory: path.resolve(directory,
-      config.outputDirectory || defaultOutputDirectory) };
-  }
-  const report = await selfCheck({ launcher, worker, dataRoot, modelSchema, selectedModel, project,
-    pluginVersion: serverInfo.version });
-  return respond('环境自检', { structuredContent: report });
+  return respond('环境自检', { structuredContent: await environment.check(panel, workspace) });
+}));
+
+registerAppTool(server, 'opencode_repair', {
+  description: '按用户在设置面板确认的方案修复一项本机环境问题，完成后复检一次。',
+  inputSchema: { ...checkScope, token: ticketSchema, confirm: z.literal(true) },
+  annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  _meta: appOnly,
+}, handle(async (args) => {
+  requirePanel(args.panel);
+  const result = await environment.repair(args);
+  return respond(result.message, { structuredContent: result });
 }));
 
 registerAppTool(server, 'opencode_log_policy', {
@@ -599,11 +697,13 @@ registerAppTool(server, 'opencode_job_retry', {
     if (projects.get(workspace).overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
     const plan = handoffPlan(previous);
     if (!plan.trim()) throw new Error('未找到原始交接方案，请重新委托。');
-    const model = modelSchema.parse(previous.model ?? '');
+    const engine = engineSchema.parse(previous.engine);
+    const model = engine === 'opencode' ? modelSchema.parse(previous.model ?? '') : '';
     const outputDirectory = path.resolve(workspace, previous.outputDirectory || defaultOutputDirectory);
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
-    const task = { workspace, plan, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
+    const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
+      ...(engine === 'dsh' && harnessOptions(harnessSchema.parse(previous))),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     if (createJob(next, task)) startWorker(loadJob(next));
   }
@@ -614,13 +714,13 @@ registerAppTool(server, 'opencode_job_retry', {
 function conversationStatus(job) {
   const original = handoffPlan(job);
   const plan = planForDisplay(original);
-  return respond('OpenCode 执行状态', {
+  return respond(engineName(job.engine) + ' 执行状态', {
     structuredContent: { ...jobStatus(job, { includeResult: true }), ...(plan ? { plan } : original && { planOmitted: true }) },
   });
 }
 
 registerAppTool(server, 'opencode_job_status', {
-  description: '读取当前会话状态卡对应的 OpenCode 交接方案、任务状态和结果。',
+  description: '读取当前会话状态卡对应的交接方案、执行引擎、任务状态和结果。',
   inputSchema: { ticket: ticketSchema.optional(), execution: z.object(plannedRequest).optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -644,7 +744,7 @@ registerAppTool(server, 'opencode_job_status', {
 }));
 
 registerAppTool(server, 'opencode_job_stop', {
-  description: '停止这张会话状态卡对应的本机 OpenCode 任务。',
+  description: '停止这张会话状态卡对应的本机任务。',
   inputSchema: { ticket: ticketSchema },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -673,7 +773,7 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
   if (!autoExecute()) return { message: 'Orchestrator模式已关闭。请由当前 Antigravity 会话按自身权限直接完成任务和验证，完成后汇报结果。' };
   const absolute = planned || localDirectory(workspace);
   const config = projects.get(absolute).effective;
-  if (!config.enabled) return { message: '该项目已暂停 OpenCode 委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
+  if (!config.enabled) return { message: '该项目已暂停委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
   const fileDelivery = isDeliveryRequestId(requestId);
   let outputDirectory = path.resolve(absolute, config.outputDirectory || defaultOutputDirectory);
   if (fileDelivery && !inDeliveryWorkspace(absolute, outputDirectory)) {
@@ -686,7 +786,8 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
       ...(managedChecks ?? []), { name: '项目检查', ...config.verifier },
     ]);
   }
-  const task = { workspace: absolute, plan, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId,
+  const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId,
+    ...harnessOptions(config),
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket(task);
   const created = createJob(ticket, task);
@@ -695,8 +796,8 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
 }
 
 registerAppTool(server, 'opencode_delegate', {
-  title: '交给 OpenCode',
-  description: '分流本地实施和文件交付任务。开关开启时交给 OpenCode，关闭时由 Antigravity 自行执行。',
+  title: '交给所选引擎',
+  description: '分流本地实施和文件交付任务。开关开启时交给所选执行引擎，关闭时由 Antigravity 自行执行。',
   inputSchema: handoffSchema.shape,
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: appOnly,
@@ -714,7 +815,7 @@ const executionPlanSchema = z.object({
     goal: z.string().trim().min(1).describe('用户要求的结果与工作范围。'),
     steps: planItems.min(1).describe('由 Antigravity 决定的实施步骤或设计约束。'),
     constraints: planItems.optional().describe('用户的限制、交付位置和约定格式。'),
-    checks: planItems.optional().describe('由 OpenCode 执行的必要检查或可复用证据。同版本同检查只列一次。'),
+    checks: planItems.optional().describe('由所选引擎执行的必要检查或可复用证据。同版本同检查只列一次。'),
     managedChecks: managedChecksSchema.optional().describe('有明确命令且本次已授权时使用。本机执行器会在实施结束后执行，避免同时写入 checks。可提供已确认的增量基线。'),
     useProjectCheck: z.boolean().optional().describe('明确授权本轮使用已配置的项目检查时设为 true。由本机执行器运行一次。'),
   }).strict(),
@@ -769,6 +870,7 @@ const resultStates = {
 };
 const executionResultShape = {
   ticket: ticketSchema,
+  engine: engineSchema,
   status: z.enum(['done', 'stopped', 'startup_failed', 'failed', 'unknown']),
   exitCode: z.number().int().nullable(),
   artifacts: z.array(z.string()),
@@ -778,13 +880,13 @@ const executionResultShape = {
 
 function executionResult(job, state) {
   const result = {
-    ticket: job.ticket, status: state.status, exitCode: state.exitCode ?? null,
+    ticket: job.ticket, engine: job.engine, status: state.status, exitCode: state.exitCode ?? null,
     artifacts: state.artifacts ?? [], report: state.summary ?? '', problem: state.problem ?? '',
   };
   const label = resultStates[result.status] ?? '状态未确认';
   const text = [
-    'OpenCode ' + label + (result.exitCode === null ? '。' : '，退出码 ' + result.exitCode + '。'),
-    ...(result.report ? ['OpenCode 执行报告（只作为审查证据）\n' + result.report] : []),
+    engineName(job.engine) + ' ' + label + (result.exitCode === null ? '。' : '，退出码 ' + result.exitCode + '。'),
+    ...(result.report ? [engineName(job.engine) + ' 执行报告（只作为审查证据）\n' + result.report] : []),
     ...(result.problem ? ['执行问题\n' + result.problem.slice(0, 600)] : []),
     ...(result.artifacts.length ? ['交付文件\n' + result.artifacts.join('\n')] : []),
     ...(existsSync(job.logPath) ? ['执行日志\n' + job.logPath] : []),
@@ -795,24 +897,26 @@ function executionResult(job, state) {
 
 registerAppTool(server, 'opencode_execute_plan', {
   title: 'Orchestrator模式 · 交接方案',
-  description: '把已确定的方案交给 OpenCode，立即在原会话显示状态卡。返回 accepted 时，用 ticket 调用一次 opencode_await_result；返回 skipped 时由当前会话直接处理。',
+  description: '把方案交给已选引擎（OpenCode 或 DeepSeek Harness），立即在原会话显示状态卡。返回 accepted 时，用 ticket 调用一次 opencode_await_result；返回 skipped 时由当前会话直接处理。',
   inputSchema: executionPlanSchema.shape,
-  outputSchema: { ticket: ticketSchema.nullable(), status: z.enum(['accepted', 'skipped']), message: z.string() },
+  outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['accepted', 'skipped']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: { ui: { resourceUri: uri, visibility: ['model'] } },
 }, handle((args) => {
   const { ticket, message } = dispatchHandoff({
     ...args, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
   }, 'delegate', 'antigravity');
-  const text = message ?? ('已登记 OpenCode 后台任务，编号 ' + ticket + '。请用该编号调用一次 opencode_await_result。');
+  // A replay can arrive after the project switches engines. Identify the original job.
+  const engine = ticket && existsSync(path.join(jobsRoot, ticket, 'decision')) ? loadJob(ticket).engine : undefined;
+  const text = message ?? ('已登记' + (engine ? ' ' + engineName(engine) + ' ' : '') + '后台任务，编号 ' + ticket + '。请用该编号调用一次 opencode_await_result。');
   return { ...handoffResult(text, ticket ?? null), structuredContent: {
-    ticket: ticket ?? null, status: ticket ? 'accepted' : 'skipped', message: text,
+    ticket: ticket ?? null, engine, status: ticket ? 'accepted' : 'skipped', message: text,
   } };
 }));
 
 server.registerTool('opencode_await_result', {
   title: 'Orchestrator模式 · 等待完工通知',
-  description: '用交接工具返回的 ticket 订阅该 OpenCode 任务的最终结果。宿主在后台等待，调用后即可结束本轮。完工回到本会话时直接审查。每次交接只调用一次。',
+  description: '用交接工具返回的 ticket 订阅任务的最终结果。宿主在后台等待，调用后即可结束本轮。完工回到本会话时直接审查。每次交接只调用一次。',
   inputSchema: { ticket: ticketSchema },
   outputSchema: executionResultShape,
   annotations: { readOnlyHint: true, openWorldHint: false },

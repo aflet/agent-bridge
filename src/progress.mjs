@@ -1,3 +1,5 @@
+import { engineName } from './engines.mjs';
+
 const actions = {
   read: '读取文件', edit: '编辑文件', write: '写入文件', apply_patch: '应用修改',
   glob: '查找文件', grep: '搜索内容', list: '查看目录', bash: '运行命令',
@@ -21,7 +23,7 @@ export function toolFailed(part) {
 }
 
 // Progress is derived from event types only. Never send reasoning text, tool arguments or raw output to the card.
-export function activityTracker() {
+export function activityTracker(engine) {
   const startedAt = Date.now();
   const state = { startedAt, steps: 0, tools: 0, events: [] };
   const calls = new Set();
@@ -30,7 +32,7 @@ export function activityTracker() {
     let label;
     let distinct = false;
     switch (event.type) {
-      case 'executor_ready': label = '等待 OpenCode 响应'; break;
+      case 'executor_ready': label = '等待 ' + engineName(engine) + ' 响应'; break;
       case 'step_start':
         if (!stepOpen) state.steps++;
         stepOpen = true;

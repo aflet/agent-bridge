@@ -1,8 +1,9 @@
 import { projectEditor } from './project-view.mjs';
 import { taskCenter } from './tasks-view.mjs';
+import { engineName, describeHarness } from './engines.mjs';
 import { live as active, formatDuration, metrics, phase, eventRows, setText, statusLabel } from './activity-view.mjs';
 import { visiblePoll } from './poll.mjs';
-const checkLabels = { ok: '通过', error: '异常', warning: '请检查' };
+import { diagnosticsView } from './diagnostics-view.mjs';
 
 function date(value) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false });
@@ -33,7 +34,7 @@ function statusLevel(status) {
   return active.has(status) ? 'active' : '';
 }
 
-export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel }) {
+export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel, openLink, refreshModels }) {
   const byId = (id) => document.getElementById(id);
   const sections = ['settings', 'tasks', 'history', 'diagnostics'];
   // Reuse the names already loaded by settings, without querying every job's workspace.
@@ -44,15 +45,12 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     if (projectNames.size >= 16) projectNames.delete(projectNames.keys().next().value);
     projectNames.set(key, names);
   });
-  const jobModel = (item) => describeModel(item.model, projectNames.get(item.workspace?.toLowerCase()));
+  const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
+    : describeModel(item.model, projectNames.get(item.workspace?.toLowerCase()));
   const tasks = taskCenter(request, labels, feedback, jobModel);
   const retention = byId('retention-days');
   const retentionNote = byId('retention-feedback');
-  const check = byId('run-check');
-  const checkWorkspace = byId('check-workspace');
-  const suggestions = byId('check-projects');
-  const checkNote = byId('check-feedback');
-  const checkList = byId('check-list');
+  const diagnostics = diagnosticsView({ request, openLink, feedback, navigate, node, badge, date });
   const list = byId('history-list');
   const historyNote = byId('history-feedback');
   const refresh = byId('history-refresh');
@@ -93,44 +91,21 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     }
   }
 
-  async function loadCheckProjects() {
+  async function navigate(target, workspace) {
     const current = generation;
-    try {
-      const data = await request('opencode_project', { panel, action: 'list' });
-      if (current === generation) suggestions.replaceChildren(...data.projects.map((p) => new Option(p.workspace, p.workspace)));
-    } catch { /* A path can also be typed manually. */ }
-  }
-
-  async function runCheck() {
-    if (check.disabled) return;
-    const current = generation;
-    const workspace = checkWorkspace.value.trim();
-    check.disabled = checkWorkspace.disabled = true;
-    checkList.replaceChildren();
-    feedback(checkNote, '正在检查本机环境…');
-    try {
-      const report = await request('opencode_self_check', { panel, ...(workspace && { workspace }) });
-      if (current !== generation) return;
-      const passed = report.checks.filter((item) => item.status === 'ok').length;
-      feedback(checkNote, (report.project ? '项目' : '全局') + ' · ' + passed + ' / ' + report.checks.length + ' 项通过 · ' + date(report.checkedAt),
-        passed === report.checks.length ? 'ok' : 'warning');
-      for (const item of report.checks) {
-        const row = node('div', 'check-item');
-        row.append(node('strong', '', item.title), badge(checkLabels[item.status], item.status), node('p', 'muted', item.message));
-        checkList.append(row);
-      }
-    } catch (error) {
-      if (current === generation) feedback(checkNote, '自检失败。' + error.message, 'error');
-    } finally {
-      if (current === generation) {
-        check.disabled = checkWorkspace.disabled = false;
-        check.textContent = '重新检查';
-      }
-    }
+    const active = () => current === generation && section === 'settings';
+    await select('settings');
+    if (!active()) return;
+    if (workspace) return projects.navigate(workspace, target, active);
+    projects.showGlobal();
+    if (target === 'models') await refreshModels();
+    if (!active() || byId('global-settings').hidden) return;
+    const field = byId(target === 'models' ? 'execution-model' : 'output-directory');
+    (field.disabled ? byId('execution-engine') : field).focus();
   }
 
   function rowMeta(item) {
-    return [date(item.createdAt), duration(item), item.workspace?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
+    return [engineName(item.engine), date(item.createdAt), duration(item), item.workspace?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
   }
 
   function renderRow(item, open = false) {
@@ -232,8 +207,8 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
         try {
           const state = await request('opencode_job_status', { ticket: item.ticket });
           if (current !== historyRequest) return;
-          const { ticket, createdAt, workspace, outputDirectory, model, logAvailable } = item;
-          const update = { ticket, createdAt, workspace, outputDirectory, model, logAvailable, ...state };
+          const { ticket, createdAt, workspace, outputDirectory, engine, model, logAvailable } = item;
+          const update = { ticket, createdAt, workspace, outputDirectory, engine, model, logAvailable, ...state };
           if (item.status === update.status && item.canStop === update.canStop &&
               item.stopProblem === update.stopProblem && item.retry === update.retry &&
               (!row.open || JSON.stringify(item.activity) === JSON.stringify(update.activity)) &&
@@ -286,6 +261,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   function select(value, reset = false) {
     if (!reset && section === value) return;
     const leavingTasks = section === 'tasks';
+    if (reset || section === 'diagnostics') diagnostics.close(reset);
     section = value;
     for (const key of sections) {
       byId('nav-' + key).setAttribute('aria-pressed', String(key === section));
@@ -294,20 +270,15 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     byId('status-view').hidden = section !== 'settings';
     ++historyRequest;
     historyPoll.cancel();
-    if (!reset) onSection(section);
+    const ready = !reset && onSection(section);
     if (section === 'tasks' || leavingTasks) tasks(section === 'tasks' ? panel : undefined);
     if (section === 'history') void loadHistory(page);
-    if (section === 'diagnostics') void loadCheckProjects();
+    if (section === 'diagnostics') void diagnostics.open(panel);
+    return ready;
   }
 
   for (const key of sections) byId('nav-' + key).addEventListener('click', () => select(key));
   retention.addEventListener('change', () => loadPolicy(Number(retention.value)));
-  check.addEventListener('click', runCheck);
-  checkWorkspace.addEventListener('input', () => {
-    checkList.replaceChildren();
-    feedback(checkNote, '');
-    check.textContent = '运行自检';
-  });
   refresh.addEventListener('click', () => loadHistory(page));
   prev.addEventListener('click', () => loadHistory(page - 1));
   next.addEventListener('click', () => loadHistory(page + 1));
@@ -316,19 +287,13 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     projectNames.clear();
     ++generation;
     panel = id;
-    projects(panel);
+    projects.reset(panel);
     select('settings', true);
     savedDays = undefined;
     page = pages = 1;
     rows.clear();
     list.replaceChildren();
-    checkList.replaceChildren();
-    check.disabled = checkWorkspace.disabled = false;
-    checkWorkspace.value = '';
-    suggestions.replaceChildren();
-    check.textContent = '运行自检';
-    feedback(checkNote, '');
     if (panel) void loadPolicy();
   }
-  return { reset };
+  return { reset, setGlobalSelection: projects.setGlobalSelection };
 }

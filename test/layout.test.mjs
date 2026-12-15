@@ -19,7 +19,7 @@ const browser = [
 function simulate(html, version, keepOpen) {
   const workspace = 'D:\\projects\\示例工程';
   const job = {
-    ticket: 'local-demo', plan: '检查项目构建并整理运行结果', workspace, status: 'done',
+    ticket: 'local-demo', engine: 'dsh', plan: '检查项目构建并整理运行结果', workspace, status: 'done',
     summary: '[SUCCESS] 已完成项目检查。\n[WARNING] 本次未连接外部服务。',
     reviewOwner: 'antigravity',
     createdAt: Date.now() - 78_000, finishedAt: Date.now(), exitCode: 0, pluginVersion: version,
@@ -39,12 +39,16 @@ function simulate(html, version, keepOpen) {
       variants: { 'studio/auto/flash-preview-v1.0': ['low', 'high', 'max', 'long-level-name'.repeat(8)] } },
     opencode_project: { projects: [{ workspace }] },
     opencode_tasks: { items: [{ ...job, status: 'running', finishedAt: null, canStop: true }], limit: 3 },
-    opencode_history: { items: [job, { ...job, ticket: 'b', status: 'failed', plan: '长标题'.repeat(30) }], page: 1, pages: 1, total: 2 },
+    opencode_history: { items: [job, { ...job, engine: 'opencode', ticket: 'b', status: 'failed', plan: '长标题'.repeat(30) }], page: 1, pages: 1, total: 2 },
     opencode_job_status: job,
-    opencode_self_check: { checkedAt: Date.now(), checks: [
+    opencode_self_check: { checkedAt: Date.now(), engine: 'dsh', checks: [
       { title: '插件文件', status: 'ok', message: '运行版本 v' + version },
-      { title: '执行模型', status: 'warning', message: '请刷新模型列表。' },
+      { title: '产物目录', status: 'error', message: '目录不存在。', navigate: 'output',
+        guide: '确认目录位置再创建，或选择其他目录。', link: { url: 'https://nodejs.org/en/download' },
+        repair: { token: 'layout', label: '创建产物目录', detail: '仅创建目录\n' + workspace + '\\' + 'example'.repeat(12) } },
     ] },
+    opencode_repair: { ok: true, message: '目录已创建。', report: { checkedAt: Date.now(), engine: 'dsh',
+      checks: [{ title: '产物目录', status: 'ok', message: '目录可用。' }] } },
   };
   const frames = new Map();
   const errors = [];
@@ -68,6 +72,24 @@ function simulate(html, version, keepOpen) {
       } });
       else send({ method: 'ui/notifications/tool-result', params: { content: [], _meta: { opencodePanel: 'test' } } });
     } else if (msg.method === 'tools/call') {
+      if (msg.params.name === 'opencode_switch') {
+        info.engine = msg.params.arguments.engine ?? info.engine ?? 'opencode';
+        for (const key of ['dshEffort', 'dshTeam']) {
+          if (Object.hasOwn(msg.params.arguments, key)) info[key] = msg.params.arguments[key];
+        }
+        send({ id: msg.id, result: { content: [], structuredContent: { ...data.opencode_switch, engine: info.engine,
+          dshEffort: info.dshEffort, dshTeam: info.dshTeam } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_project' && msg.params.arguments.action === 'read') {
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          workspace, global: { engine: info.engine, outputDirectory: '', dshEffort: info.dshEffort, dshTeam: info.dshTeam },
+          overrides: { outputDirectory: null, model: null },
+          effective: { engine: info.engine, enabled: true },
+        } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_list_models' && info.engine === 'dsh') errors.push('unexpected model lookup');
       if (msg.params.name === 'opencode_job_stop') {
         stopRequested = msg.params.arguments.ticket === job.ticket;
         send({ id: msg.id, result: { content: [], structuredContent: { ...job, status: 'stopping',
@@ -155,6 +177,7 @@ function simulate(html, version, keepOpen) {
     for (let n = 0; n < 25 && (!panels.every((el) => byId(el, 'plugin-version').textContent) ||
         byId(chatFrame, 'last').dataset.state !== 'running'); n++) await wait();
     verify(chatFrame, 'stop-run');
+    if (!byId(chatFrame, 'status-title').textContent.includes('DeepSeek Harness')) errors.push('inline engine');
     if (byId(chatFrame, 'last').dataset.state !== 'running') errors.push('inline running status');
     byId(chatFrame, 'stop-run').click();
     for (let n = 0; n < 25 && byId(chatFrame, 'last').dataset.state !== 'stopping'; n++) await wait();
@@ -167,6 +190,7 @@ function simulate(html, version, keepOpen) {
       if (!chat && byId(el, 'plugin-version').textContent !== 'v' + version) errors.push('version');
       if (!chat) {
         verify(el, 'auto-execute');
+        verify(el, 'execution-engine');
         verify(el, 'execution-selection');
         const model = byId(el, 'execution-model');
         const label = byId(el, 'execution-selection');
@@ -180,7 +204,46 @@ function simulate(html, version, keepOpen) {
     }
     if (requests.length) errors.push('unexpected automatic review');
     if (byId(chatFrame, 'review-send') || byId(chatFrame, 'review-text')) errors.push('summary forwarding control');
-    for (const [id, expected] of [['scope-project', 'project-path'], ['nav-tasks', 'task-list'],
+    for (const el of panels) {
+      const engine = byId(el, 'execution-engine');
+      engine.value = 'dsh';
+      engine.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'execution-dsh-note');
+      verify(el, 'execution-dsh-effort');
+      verify(el, 'execution-dsh-team-default');
+      if (byId(el, 'execution-model').getClientRects().length) errors.push('visible OpenCode controls');
+      const effort = byId(el, 'execution-dsh-effort');
+      effort.value = 'max';
+      effort.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) byId(el, 'execution-dsh-team-on').click();
+    await wait();
+    for (const el of panels) {
+      if (byId(el, 'execution-dsh-team-on').getAttribute('aria-pressed') !== 'true') errors.push('team enable');
+      byId(el, 'scope-project').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'project-path');
+      byId(el, 'project-path').value = workspace;
+      byId(el, 'project-load').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'project-engine');
+      verify(el, 'project-dsh-note');
+      verify(el, 'project-dsh-effort');
+      verify(el, 'project-dsh-team-default');
+      if (!byId(el, 'project-dsh-effort').selectedOptions[0].textContent.includes('Max') ||
+          !byId(el, 'project-dsh-team-default').textContent.includes('开启')) errors.push('project Harness inheritance');
+      if (!byId(el, 'project-engine').selectedOptions[0].textContent.includes('DeepSeek Harness'))
+        errors.push('project inheritance');
+    }
+    for (const [id, expected] of [['nav-tasks', 'task-list'],
       ['nav-history', 'history-list'], ['nav-diagnostics', 'run-check']]) {
       for (const el of panels) byId(el, id).click();
       await wait();
@@ -188,12 +251,36 @@ function simulate(html, version, keepOpen) {
     }
     for (const el of panels) byId(el, 'run-check').click();
     await wait();
-    for (const el of panels) verify(el, 'check-list');
+    for (const el of panels) {
+      const list = byId(el, 'check-list');
+      list.querySelector('.check-guide').open = true;
+      byId(el, 'check-help').open = true;
+      list.querySelector('.check-actions button.primary').click();
+      verify(el, 'check-list');
+      if (!list.querySelector('.check-confirm').getClientRects().length) errors.push('missing confirmation');
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'check-guides');
+      byId(el, 'check-list').querySelector('.check-confirm button.primary').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'repair-feedback');
+      if (!byId(el, 'check-list').textContent.includes('目录可用')) errors.push('missing repair report');
+    }
     for (const [i, el] of panels.entries()) {
       byId(el, ['nav-settings', 'nav-settings', 'nav-history'][i]).click();
       byId(el, 'scope-global').click();
     }
     await wait();
+    const engine = byId(panels[0], 'execution-engine');
+    engine.value = 'opencode';
+    engine.dispatchEvent(new Event('change'));
+    await wait();
+    verify(panels[0], 'execution-selection');
+    if (byId(panels[0], 'execution-dsh-effort').getClientRects().length) errors.push('visible Harness controls');
+    verify(panels[1], 'execution-dsh-note');
     for (const el of panels) verify(el, 'plugin-version');
     await hostCollapse;
     document.body.dataset.layout = errors.length ? errors.join(', ') : 'passed';

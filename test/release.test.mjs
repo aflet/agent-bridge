@@ -24,11 +24,20 @@ test('插件、依赖锁、文档、服务与卡片版本一致，入口配置�
   assert.equal(lock.packages[''].version, version);
   const manifest = read(path.join(plugin, 'plugin.json'));
   assert.equal(manifest.version, version);
+  assert.equal(manifest.name, 'opencode-executor');
+  assert.equal(manifest.displayName, 'Agent Bridge');
+  const card = fs.readFileSync(path.join(plugin, 'bundle/card.html'), 'utf8');
+  assert.match(card, /<title>Agent Bridge<\/title>/);
+  assert.match(card, /<h1>[^]*?<span>Agent Bridge<\/span>[^]*?<\/h1>/);
+  assert.match(manifest.description, /DeepSeek Harness/);
+  for (const file of ['dsh.mjs', 'test-writes.mjs', 'index.js']) {
+    assert.ok(fs.statSync(path.join(plugin, 'skills/opencode-execute/guard', file)).isFile());
+  }
   assert.equal(manifest.logo, 'assets/logo.svg');
   const logo = fs.readFileSync(path.join(plugin, manifest.logo), 'utf8');
   assert.match(logo, /<svg[^>]*viewBox="0 0 64 64"/);
   assert.doesNotMatch(logo, /<script|<image|href=/i);
-  const doc = fs.readFileSync(path.join(plugin, 'OpenCode 执行器安装与使用.md'), 'utf8');
+  const doc = fs.readFileSync(path.join(plugin, 'Agent Bridge 安装与使用.md'), 'utf8');
   assert.ok(doc.includes('当前版本 **' + version + '**'));
   assert.ok(doc.includes('## 版本记录\n\n- **' + version + '**') ||
             doc.includes('## 版本记录\r\n\r\n- **' + version + '**'));

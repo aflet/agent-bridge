@@ -83,9 +83,11 @@ export function loadJob(directory) {
   const taskFile = path.join(directory, 'task.json');
   if (!existsSync(taskFile)) throw new Error('这张执行卡片的任务记录找不到。');
   const task = readJson(taskFile);
+  const engine = task.engine === undefined ? 'opencode' : task.engine;
+  if (engine !== 'opencode' && engine !== 'dsh') throw new Error('任务记录中的执行引擎不可用。');
   const attachmentName = '.opencode-handoff-' + ticket.replaceAll('-', '') + '.md';
   return {
-    ...task, ticket, directory, attachmentName,
+    ...task, engine, ticket, directory, attachmentName,
     attachmentPath: path.join(task.workspace, attachmentName),
     planFile: path.join(directory, 'plan.md'),
     decision: path.join(directory, 'decision'),
@@ -148,6 +150,8 @@ export function cleanupJob(job, record, options) {
 
 // A user may have edited or replaced the file during execution. Only remove our own copy.
 export function cleanupAttachment(job) {
+  // Harness receives its plan on stdin and never owns a workspace attachment.
+  if (job.engine === 'dsh') return;
   if (!existsSync(job.attachmentPath)) return;
   const file = lstatSync(job.attachmentPath);
   if (file.isFile() && file.size === lstatSync(job.planFile).size

@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { toolExitCode } from './progress.mjs';
+import { engineName } from './engines.mjs';
 
 export const failed = (message) => ({ status: 'failed', message });
 export const unverified = (message) => ({ status: 'unverified', message });
@@ -8,7 +9,7 @@ const passed = (message) => ({ status: 'passed', message });
 const reported = (message) => ({ status: 'reported', message });
 const maxFile = 4 * 1024 * 1024;
 
-// Observe only matching commands that OpenCode actually ran. Never invoke a
+// Observe only matching commands that the engine actually ran. Never invoke a
 // shell here. A later completed rerun supersedes a previous failure.
 export function commandEvidence(checks = []) {
   const wanted = new Set(checks.filter((check) => check.kind === 'command').map((check) => check.target));
@@ -115,6 +116,6 @@ export function checkDelivery(job, files, spec, notes, commands = new Map()) {
   const verified = checks.filter((check) => check.status === 'passed').length;
   const verdict = verified === checks.length
     ? passed('本机核对 ' + verified + ' 项，全部通过。')
-    : reported((verified ? '本机通过 ' + verified + ' 项，' : '') + 'OpenCode 自检 ' + (checks.length - verified) + ' 项，未独立验证。');
+    : reported((verified ? '本机通过 ' + verified + ' 项，' : '') + engineName(job.engine) + ' 自检 ' + (checks.length - verified) + ' 项，未独立验证。');
   return { ...verdict, checks };
 }

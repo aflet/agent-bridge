@@ -1,10 +1,10 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "opencode-executor",
-  "displayName": "OpenCode 执行器",
+  "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "3.6.1",
-  "description": "Orchestrator模式由 Antigravity 编排与审查，OpenCode 后台执行已确定的方案。",
+  "version": "4.2.0",
+  "description": "Orchestrator模式由 Antigravity 编排与审查，按项目选择 OpenCode 或 DeepSeek Harness 后台执行。",
   "suggestedPrompts": [
     "/opencode-execute 用 Orchestrator模式执行当前方案"
   ]

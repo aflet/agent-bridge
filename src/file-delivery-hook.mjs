@@ -124,7 +124,7 @@ function preInvocation(input, options) {
     injectSteps: [{
       systemMessage: {
         systemMessage: '本轮是本地文件交付。请先完成规划和设计决策，调用一次 opencode-executor_runner 的 opencode_execute_plan。' +
-          '保留原文件名、交付目录、格式、限制和验收条件。让 OpenCode 把实际文件保存到工作区。' +
+          '保留原文件名、交付目录、格式、限制和验收条件。让所选执行引擎把实际文件保存到工作区。' +
           '不要在聊天里生成或粘贴源码。交接返回 accepted 后，用 ticket 调用一次 opencode_await_result。' +
           '登记后台等待后结束本轮，收到完工结果时由 Antigravity 直接审查。',
       },

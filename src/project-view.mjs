@@ -1,4 +1,6 @@
 import { inheritedModel, modelPicker } from './model-view.mjs';
+import { engineName } from './engines.mjs';
+import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 
 const byId = (id) => document.getElementById(id);
 
@@ -10,6 +12,9 @@ export function projectEditor(request, feedback, rememberNames) {
   const load = byId('project-load');
   const editor = byId('project-editor');
   const paused = byId('project-paused');
+  const engine = byId('project-engine');
+  const harness = dshPicker('project', showEffective);
+  const opencode = byId('project-opencode');
   const modelChoice = modelPicker({ project: true });
   const modelNote = byId('project-model-note');
   const inherit = byId('project-inherit');
@@ -22,16 +27,25 @@ export function projectEditor(request, feedback, rememberNames) {
   let panel;
   let workspace;
   let inheritedDirectory = '';
+  let globalEngine = 'opencode';
+  let globalModel;
+  let globalDsh = dshSelection();
+  let savedEngine;
+  let savedModel;
+  let savedDsh = dshSelection();
   let effective;
   let revision = 0;
   let catalogId = 0;
   let loading = false;
+  let catalogRequested = false;
+  let modelRequest;
   let editing = false;
 
   function setBusy(busy) {
     editing = busy;
-    for (const el of [list, input, load, save, reset, paused, inherit, verifier, verifierTimeout]) el.disabled = busy;
-    modelChoice.setDisabled(busy || loading);
+    for (const el of [list, input, load, save, reset, paused, engine, inherit, verifier, verifierTimeout]) el.disabled = busy;
+    modelChoice.setDisabled(busy || loading || opencode.hidden);
+    harness.display(opencode.hidden && !editor.hidden, busy);
     output.disabled = busy || inherit.checked;
   }
 
@@ -53,6 +67,7 @@ export function projectEditor(request, feedback, rememberNames) {
   async function open() {
     if (!byId('project-settings').hidden) return;
     mode(true);
+    if (workspace && !editor.hidden) showEngine();
     const current = ++revision;
     setBusy(true);
     try {
@@ -65,12 +80,37 @@ export function projectEditor(request, feedback, rememberNames) {
   }
 
   function showEffective() {
-    byId('project-effective').textContent = (effective.enabled ? '当前生效' : '当前已暂停') + ' · '
-      + modelChoice.describe(effective.model) + ' · ' + (effective.outputDirectory || 'opencode-output');
+    const selected = engine.value || globalEngine;
+    const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh);
+    const text = pending ? '待保存' : effective.enabled ? '当前生效' : '当前已暂停';
+    const fields = [text, engineName(selected)];
+    if (selected === 'opencode' && engine.value === savedEngine) fields.push(modelChoice.describe(savedModel ?? globalModel));
+    if (selected === 'dsh') fields.push(harness.describe(globalDsh));
+    fields.push(effective.outputDirectory || 'opencode-output');
+    byId('project-effective').textContent = fields.join(' · ');
+  }
+
+  function showEngine(refresh = false) {
+    byId('project-engine-inherit').textContent = '继承全局 · ' + engineName(globalEngine);
+    opencode.hidden = (engine.value || globalEngine) === 'dsh';
+    harness.inherit(globalDsh);
+    harness.display(opencode.hidden, editing);
+    if (!opencode.hidden && !catalogRequested) modelRequest = loadModels(refresh);
+    modelChoice.setDisabled(editing || loading || opencode.hidden);
+    showEffective();
+  }
+
+  function setGlobalSelection(value, model, defaults) {
+    if (value === globalEngine && model === globalModel && sameDsh(defaults, globalDsh)) return;
+    globalEngine = value;
+    globalModel = model;
+    globalDsh = defaults;
+    if (workspace && !editor.hidden && !byId('project-settings').hidden) showEngine();
   }
 
   async function loadModels(refresh) {
     const id = ++catalogId;
+    catalogRequested = true;
     loading = true;
     feedback(modelNote, '正在读取项目模型…');
     try {
@@ -85,18 +125,19 @@ export function projectEditor(request, feedback, rememberNames) {
     } finally {
       if (id === catalogId) {
         loading = false;
-        modelChoice.setDisabled(editing);
+        modelChoice.setDisabled(editing || opencode.hidden);
       }
     }
   }
 
-  async function edit(action) {
+  async function edit(action, refreshModels = false) {
     const path = action === 'read' ? input.value.trim() : workspace;
     if (!path) return feedback(note, '请先选择项目或输入绝对路径。', 'error');
     const current = ++revision;
-    const refresh = action === 'read' && workspace === path;
+    const refresh = action === 'read' && (refreshModels || workspace === path);
     if (action === 'read') {
       ++catalogId;
+      catalogRequested = false;
       loading = false;
       editor.hidden = true;
     }
@@ -107,7 +148,8 @@ export function projectEditor(request, feedback, rememberNames) {
     }
     const selection = modelChoice.value();
     const overrides = action === 'save' ? {
-      paused: paused.checked, model: selection === inheritedModel ? null : selection,
+      paused: paused.checked, engine: engine.value || null, model: selection === inheritedModel ? null : selection,
+      ...harness.value(),
       outputDirectory: inherit.checked ? null : output.value.trim(),
       verifier: command ? { command, timeoutSeconds } : null,
     } : undefined;
@@ -116,10 +158,20 @@ export function projectEditor(request, feedback, rememberNames) {
     try {
       const state = await request('opencode_project', { panel, workspace: path, action, overrides });
       if (current !== revision) return;
+      if (overrides && (state.overrides.engine ?? null) !== overrides.engine) throw new Error('引擎未保存，重载窗口后重试。');
+      const settings = dshSelection(state.overrides);
+      if (overrides && !sameDsh(settings, overrides)) throw new Error('Harness 设置未保存，重载窗口后重试。');
       input.value = workspace = state.workspace;
       const message = action === 'read' ? '' : state.saved ? '已保存，下次委托生效。' : '已恢复全局设置。';
       modelChoice.render(state.overrides.model ?? inheritedModel, action === 'read' ? { models: [] } : undefined);
       paused.checked = state.overrides.paused;
+      globalEngine = state.global.engine ?? 'opencode';
+      globalModel = state.global.model ?? state.effective.model;
+      savedDsh = settings;
+      globalDsh = dshSelection(state.global);
+      harness.render(savedDsh);
+      savedEngine = engine.value = state.overrides.engine ?? '';
+      savedModel = state.overrides.model;
       inherit.checked = state.overrides.outputDirectory === null;
       output.value = state.overrides.outputDirectory ?? '';
       verifier.value = state.overrides.verifier?.command ?? '';
@@ -127,22 +179,47 @@ export function projectEditor(request, feedback, rememberNames) {
       inheritedDirectory = state.global.outputDirectory;
       output.placeholder = (inherit.checked && inheritedDirectory) || 'opencode-output';
       effective = state.effective;
-      showEffective();
+      showEngine(refresh);
       editor.hidden = false;
       feedback(note, message);
-      if (action === 'read') void loadModels(refresh);
-      else await options(current);
+      if (action !== 'read') await options(current);
     } catch (error) {
       if (current !== revision) return;
       if (action === 'read') editor.hidden = true;
+      if (action === 'save') {
+        harness.render(savedDsh);
+        showEffective();
+      }
       feedback(note, error.message, 'error');
     } finally {
       if (current === revision) setBusy(false);
     }
   }
 
-  defaults.addEventListener('click', () => mode(false));
+  async function navigate(path, target, active) {
+    mode(true);
+    const models = target === 'models';
+    if (workspace !== path || editor.hidden) {
+      input.value = path;
+      const read = edit('read', models);
+      void options(revision).catch(() => { /* The requested path can still be read directly. */ });
+      await read;
+    } else {
+      // Preserve unsaved project fields when a diagnostic points back to the same editor.
+      showEngine();
+      if (models && !opencode.hidden && !loading) modelRequest = loadModels(true);
+    }
+    if (models && !opencode.hidden) await modelRequest;
+    if (!active() || byId('project-settings').hidden || input.value !== path) return;
+    if (editor.hidden) input.focus();
+    else if (models) (opencode.hidden ? engine : byId('project-model')).focus();
+    else (inherit.checked ? inherit : output).focus();
+  }
+
+  function showGlobal() { mode(false); }
+  defaults.addEventListener('click', showGlobal);
   scope.addEventListener('click', open);
+  engine.addEventListener('change', () => showEngine());
   input.addEventListener('input', () => {
     ++catalogId;
     loading = false;
@@ -166,7 +243,7 @@ export function projectEditor(request, feedback, rememberNames) {
     output.disabled = inherit.checked;
     output.placeholder = (inherit.checked && inheritedDirectory) || 'opencode-output';
   });
-  return (id) => {
+  function resetEditor(id) {
     ++revision;
     ++catalogId;
     loading = false;
@@ -177,5 +254,6 @@ export function projectEditor(request, feedback, rememberNames) {
     editor.hidden = true;
     feedback(note, '');
     setBusy(false);
-  };
+  }
+  return { reset: resetEditor, setGlobalSelection, navigate, showGlobal };
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenCode 执行器</title>
+<title>Agent Bridge</title>
 <style>/* EMBED_STYLES */</style>
 </head>
 <body data-view="conversation">
@@ -12,7 +12,7 @@
     <header class="masthead">
       <h1>
         <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 5 5-5 5m8 0h6"/></svg>
-        <span>OpenCode<span class="full-name"> 执行器</span></span>
+        <span>Agent Bridge</span>
         <span id="plugin-version"></span>
       </h1>
     </header>
@@ -52,19 +52,39 @@
         <div id="project-editor" hidden>
           <label class="check-label"><input type="checkbox" id="project-paused">暂停此项目的新委托和重试</label>
           <div class="project-field">
-            <label for="project-model">项目执行模型</label>
-            <div class="model-picker">
-              <select id="project-model" class="field"></select>
-              <span id="project-selection" class="model-selection" aria-hidden="true" hidden>
-                <span id="project-name"></span>
-                <span class="model-id"><b id="project-provider"></b><span id="project-id"></span></span>
-              </span>
+            <label for="project-engine">项目执行引擎</label>
+            <select id="project-engine" class="field">
+              <option value="" id="project-engine-inherit">继承全局引擎</option>
+              <option value="opencode">OpenCode</option>
+              <option value="dsh">DeepSeek Harness</option>
+            </select>
+          </div>
+          <div id="project-dsh-note" class="project-field" hidden>
+            <label for="project-dsh-effort">推理等级</label>
+            <select id="project-dsh-effort" class="field" disabled></select>
+            <div id="project-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
+            <div class="dsh-team" id="project-dsh-team" role="group" aria-labelledby="project-dsh-team-label">
+              <button id="project-dsh-team-default" type="button" aria-pressed="true" disabled>继承全局</button>
+              <button id="project-dsh-team-on" type="button" aria-pressed="false" disabled>开启</button>
+              <button id="project-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
             </div>
           </div>
-          <div class="project-field">
-            <label for="project-variant">项目执行等级</label>
-            <select id="project-variant" class="field" disabled></select>
-            <p class="muted" id="project-model-note" role="status" hidden></p>
+          <div id="project-opencode">
+            <div class="project-field">
+              <label for="project-model">项目执行模型</label>
+              <div class="model-picker">
+                <select id="project-model" class="field"></select>
+                <span id="project-selection" class="model-selection" aria-hidden="true" hidden>
+                  <span id="project-name"></span>
+                  <span class="model-id"><b id="project-provider"></b><span id="project-id"></span></span>
+                </span>
+              </div>
+            </div>
+            <div class="project-field">
+              <label for="project-variant">项目执行等级</label>
+              <select id="project-variant" class="field" disabled></select>
+              <p class="muted" id="project-model-note" role="status" hidden></p>
+            </div>
           </div>
           <div class="project-field">
             <label for="project-output">项目产物目录</label>
@@ -90,32 +110,57 @@
         <p id="project-note" role="status" class="muted" hidden></p>
       </div>
       <div id="global-settings">
-      <div class="field-title">
-        <label for="execution-model">执行模型</label>
-        <span id="model-hint" class="muted">下次委托生效</span>
-      </div>
-      <div class="model-controls">
-        <div class="model-picker">
-          <select id="execution-model" aria-describedby="model-hint" disabled>
-            <option value="">跟随 OpenCode 默认</option>
-          </select>
-          <span id="execution-selection" class="model-selection" aria-hidden="true" hidden>
-            <span id="execution-name"></span>
-            <span class="model-id"><b id="execution-provider"></b><span id="execution-id"></span></span>
-          </span>
-        </div>
-        <button id="refresh-models" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
-        </button>
-      </div>
-      <div class="project-field">
         <div class="field-title">
-          <label for="execution-variant">执行等级</label>
-          <span class="muted">随模型切换</span>
+          <label for="execution-engine">执行引擎</label>
+          <span id="engine-hint" class="muted">下次委托生效</span>
         </div>
-        <select id="execution-variant" class="field" disabled></select>
-        <p id="model-feedback" class="muted" role="status" hidden></p>
-      </div>
+        <select id="execution-engine" aria-describedby="engine-hint" class="field" disabled>
+          <option value="opencode">OpenCode</option>
+          <option value="dsh">DeepSeek Harness</option>
+        </select>
+        <p id="engine-feedback" class="muted" role="status" hidden></p>
+        <div id="execution-dsh-note" class="project-field" hidden>
+          <div class="field-title">
+            <label for="execution-dsh-effort">推理等级</label>
+            <span class="muted">模型跟随 Harness</span>
+          </div>
+          <select id="execution-dsh-effort" class="field" disabled></select>
+          <div id="execution-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
+          <div class="dsh-team" id="execution-dsh-team" role="group" aria-labelledby="execution-dsh-team-label">
+            <button id="execution-dsh-team-default" type="button" aria-pressed="true" disabled>跟随 Harness</button>
+            <button id="execution-dsh-team-on" type="button" aria-pressed="false" disabled>开启</button>
+            <button id="execution-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
+          </div>
+          <p class="muted">开启后可由 Harness 分派子任务，可能增加模型用量。</p>
+        </div>
+        <div id="execution-opencode" class="project-field" hidden>
+          <div class="field-title">
+            <label for="execution-model">执行模型</label>
+            <span id="model-hint" class="muted">随引擎保存</span>
+          </div>
+          <div class="model-controls">
+            <div class="model-picker">
+              <select id="execution-model" aria-describedby="model-hint" disabled>
+                <option value="">跟随 OpenCode 默认</option>
+              </select>
+              <span id="execution-selection" class="model-selection" aria-hidden="true" hidden>
+                <span id="execution-name"></span>
+                <span class="model-id"><b id="execution-provider"></b><span id="execution-id"></span></span>
+              </span>
+            </div>
+            <button id="refresh-models" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+            </button>
+          </div>
+          <div class="project-field">
+            <div class="field-title">
+              <label for="execution-variant">执行等级</label>
+              <span class="muted">随模型切换</span>
+            </div>
+            <select id="execution-variant" class="field" disabled></select>
+            <p id="model-feedback" class="muted" role="status" hidden></p>
+          </div>
+        </div>
       <div class="output-setting">
         <div class="field-title">
           <label for="output-directory">默认产物目录</label>
@@ -189,12 +234,17 @@
       <datalist id="check-projects"></datalist>
       <p class="muted">仅检查本机环境，不发送模型任务。</p>
       <p id="check-feedback" role="status" class="muted" hidden></p>
+      <p id="repair-feedback" role="status" class="muted" hidden></p>
       <div id="check-list"></div>
+      <details id="check-help">
+        <summary>配置与帮助</summary>
+        <div id="check-guides"></div>
+      </details>
     </section>
   </div>
   <div id="status-view">
   <div class="execution">
-    <span id="status-title" class="muted">OpenCode 执行状态</span>
+    <span id="status-title" class="muted">执行状态</span>
     <div class="execution-actions">
       <span id="last" role="status">读取中</span>
       <button id="refresh-run" type="button" hidden>刷新状态</button>
@@ -213,7 +263,7 @@
     <p id="handoff-plan-text" tabindex="0"></p>
   </details>
   <p id="feedback" role="status" hidden></p>
-  <div id="run-result" role="region" aria-label="OpenCode 执行结果" tabindex="0" hidden></div>
+  <div id="run-result" role="region" aria-label="执行结果" tabindex="0" hidden></div>
   <p class="muted" id="retry-note" hidden>重试沿用原方案和配置。请先检查上次留下的改动。</p>
   </div>
 </main>

@@ -1,3 +1,5 @@
+import { engineName } from './engines.mjs';
+
 export const live = new Set(['queued', 'starting', 'running', 'stopping']);
 export const labels = {
   queued: '排队中', pending: '未执行', skipped: '未执行', starting: '启动中', running: '执行中',
@@ -50,9 +52,9 @@ export function phase(job) {
   if (job.status === 'running' && job.verifying) return job.reviewOwner === 'antigravity' ? '正在运行计划检查' : '正在执行项目验收';
   const idle = inactivity(job);
   if (idle) return idle + ' · ' + (job.activity.current || '等待响应');
-  if (job.status === 'starting') return job.activity?.current || '正在启动 OpenCode';
+  if (job.status === 'starting') return job.activity?.current || '正在启动 ' + engineName(job.engine);
   if (job.status === 'running') return job.activity?.current || '执行中';
-  if (job.cancelledBeforeStart) return '已取消排队，未启动 OpenCode';
+  if (job.cancelledBeforeStart) return '已取消排队，未启动 ' + engineName(job.engine);
   return '执行记录';
 }
 

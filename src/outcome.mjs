@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { engineName } from './engines.mjs';
 import path from 'node:path';
 import { reportLevels, reportPrefix } from './report.mjs';
 import { requirements } from './requirements.mjs';
@@ -57,7 +58,8 @@ export function evaluateReport(job, summary, observedExecution, commands) {
   }
   const unknown = (reason) => problem(unverified(reason));
   const failed = (reason) => problem(reject(reason));
-  if (!observedExecution) return { status: 'unknown', problem: 'OpenCode 已退出，未收到可确认执行的事件。' };
+  const engine = engineName(job.engine);
+  if (!observedExecution) return { status: 'unknown', problem: engine + ' 已退出，未收到可确认执行的事件。' };
   for (const line of summary.split(/\r?\n/)) {
     if (externalReview) {
       const delimiter = line.trimStart().match(/^(`{3,}|~{3,})/);
@@ -75,7 +77,7 @@ export function evaluateReport(job, summary, observedExecution, commands) {
     }
     const note = line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?\[(?:UNCHECKED|未核实)(?:\s+\d+)?\](?:\*\*)?\s*(.*)$/i);
     if (note) {
-      unchecked = note[1].trim().slice(0, 200) || 'OpenCode 无法核实关键要求。';
+      unchecked = note[1].trim().slice(0, 200) || engine + ' 无法核实关键要求。';
       if (externalReview) visible.push('[WARNING] 未核实 · ' + unchecked);
       continue;
     }
@@ -106,7 +108,7 @@ export function evaluateReport(job, summary, observedExecution, commands) {
   if (levels.has('error')) {
     const error = visible.find((line) => reportLevels[line.match(reportPrefix)?.[1]?.toUpperCase()] === 'error');
     const detail = error?.replace(reportPrefix, '').trim().slice(0, 200);
-    return failed(detail ? 'OpenCode 报告未完成。' + detail : 'OpenCode 最终报告包含错误，请检查结果。');
+    return failed(detail ? engine + ' 报告未完成。' + detail : engine + ' 最终报告包含错误，请检查结果。');
   }
   if (!levels.has('success') && !standaloneSuccess && !unchecked) {
     return unknown('未收到明确的完成报告，请查看任务记录。');

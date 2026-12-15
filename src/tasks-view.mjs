@@ -1,5 +1,6 @@
 import { phase, metrics, updateEvents, inactivity, setText } from './activity-view.mjs';
 import { retryDelay, visiblePoll } from './poll.mjs';
+import { engineName } from './engines.mjs';
 
 const byId = (id) => document.getElementById(id);
 
@@ -111,7 +112,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
       setText(view.status, labels[item.status] || labels.unknown);
       view.status.dataset.level = inactivity(item) || ['queued', 'stopping', 'unknown'].includes(item.status) ? 'warning' : 'active';
       setText(view.current, phase(item) + (item.stopProblem ? ' · ' + item.stopProblem : ''));
-      setText(view.meta, [item.workspace.split(/[\\/]/).pop(), metrics(item)].filter(Boolean).join(' · '));
+      setText(view.meta, [engineName(item.engine), item.workspace.split(/[\\/]/).pop(), metrics(item)].filter(Boolean).join(' · '));
       updateEvents(view.events, item);
       view.single.hidden = !item.canStop;
       setText(view.single, item.status === 'queued' ? '取消排队' : '停止执行');

@@ -4,10 +4,15 @@ import { retryDelay, visiblePoll } from './poll.mjs';
 import { createPanelTools } from './panel.mjs';
 import { modelPicker } from './model-view.mjs';
 import { reportLevels, reportPrefix } from './report.mjs';
+import { engineName } from './engines.mjs';
+import { dshPicker, dshSelection } from './dsh-view.mjs';
 
-const app = new App({ name: 'OpenCode 执行器', version: '3.6.1' });
+const app = new App({ name: 'Agent Bridge', version: '4.2.0' });
 const toggle = document.getElementById('auto-execute');
 const modeHint = document.getElementById('hint');
+const engineChoice = document.getElementById('execution-engine');
+const engineFeedback = document.getElementById('engine-feedback');
+const harness = dshPicker('execution', refreshPanel);
 const modelChoice = modelPicker({
   onChange: (model) => refreshPanel({ model }),
 });
@@ -42,6 +47,8 @@ let renderedResult;
 let generation = 0;
 let catalogGeneration = 0;
 let confirmedEnabled = false;
+let confirmedEngine = 'opencode';
+let confirmedDsh = dshSelection();
 let confirmedModel = '';
 let confirmedOutputDirectory = '';
 let outputDirectorySupported = false;
@@ -68,10 +75,10 @@ function resultLine(text, level) {
   return row;
 }
 
-function showPlan({ plan, planOmitted } = {}) {
+function showPlan({ plan, planOmitted, engine } = {}) {
   let text = '';
   if (planOmitted === true) {
-    text = '已把任务要求交给 OpenCode。';
+    text = '已把任务要求交给 ' + engineName(engine) + '。';
   } else if (typeof plan === 'string') {
     text = plan.trim();
   }
@@ -79,13 +86,13 @@ function showPlan({ plan, planOmitted } = {}) {
   planView.hidden = !text;
 }
 
-function resultLines({ status, summary, problem, cleanupWarning, logError, acceptance, reviewOwner, artifacts }) {
+function resultLines({ engine, status, summary, problem, cleanupWarning, logError, acceptance, reviewOwner, artifacts }) {
   const lines = summary?.split(/\r?\n/).map((line) => {
     const marker = line.match(reportPrefix);
     if (!marker) return resultLine(line);
     const level = reportLevels[marker[1].toUpperCase()];
     const text = line.slice(marker[0].length);
-    if (level === 'success' && (reviewOwner || status !== 'done' || acceptance?.status === 'reported')) return resultLine('OpenCode 报告 · ' + text);
+    if (level === 'success' && (reviewOwner || status !== 'done' || acceptance?.status === 'reported')) return resultLine(engineName(engine) + ' 报告 · ' + text);
     return resultLine(text, level);
   }) ?? [];
   if (reviewOwner && artifacts?.length) {
@@ -109,7 +116,7 @@ function showStatus(job) {
   setText(last, text);
   reviewStatus.hidden = Boolean(panel) || status !== 'done' || job.reviewOwner !== 'antigravity';
   setText(reviewStatus, reviewStatus.hidden ? '' : '由 Antigravity 在本会话审查');
-  const fields = [status, job.summary, job.problem, job.cleanupWarning, job.logError,
+  const fields = [status, job.engine, job.summary, job.problem, job.cleanupWarning, job.logError,
     job.acceptance?.message, job.reviewOwner, job.artifacts?.join('\n')];
   if (!renderedResult || fields.some((value, i) => value !== renderedResult[i])) {
     renderedResult = fields;
@@ -127,8 +134,8 @@ function showError(message, status = 'unknown') {
   feedback.hidden = false;
 }
 
-async function request(name, args) {
-  const result = await app.callServerTool({ name, arguments: args });
+async function request(name, args, options) {
+  const result = await app.callServerTool({ name, arguments: args }, options);
   if (result.isError || !result.structuredContent) {
     throw new Error(result.content?.find((item) => item.type === 'text')?.text ?? '无法读取执行状态。');
   }
@@ -138,9 +145,13 @@ async function request(name, args) {
 function updatePanelControls() {
   toggle.disabled = !panelReady || saving;
   modeHint.hidden = !panelReady;
-  setText(modeHint, confirmedEnabled ? 'Antigravity 编排和审查，OpenCode 后台执行。' : '新任务由 Antigravity 直接处理。');
-  modelChoice.setDisabled(!panelReady || saving || loadingModels);
-  refreshModelsButton.disabled = saving || loadingModels;
+  setText(modeHint, confirmedEnabled ? 'Antigravity 编排和审查，所选引擎后台执行。' : '新任务由 Antigravity 直接处理。');
+  engineChoice.disabled = !panelReady || saving;
+  const opencode = panelReady && engineChoice.value === 'opencode';
+  document.getElementById('execution-opencode').hidden = !opencode;
+  harness.display(panelReady && engineChoice.value === 'dsh', saving);
+  modelChoice.setDisabled(!opencode || saving || loadingModels);
+  refreshModelsButton.disabled = !opencode || saving || loadingModels;
   outputDirectoryInput.disabled = !panelReady || saving || !outputDirectorySupported;
   refreshModelsButton.setAttribute('aria-busy', String(loadingModels));
 }
@@ -152,7 +163,7 @@ function showSettingsFeedback(element, message, level = '') {
 }
 
 async function refreshModelCatalog(force = false) {
-  if (loadingModels) return;
+  if (loadingModels || confirmedEngine !== 'opencode' || !panelReady) return;
   const current = ++catalogGeneration;
   loadingModels = true;
   showSettingsFeedback(modelFeedback, force ? '正在刷新模型…' : '');
@@ -181,15 +192,20 @@ async function refreshPanel(changes = {}) {
   poll.cancel();
   readingPanel = true;
   let wait = 15_000;
-  const { enabled, model, outputDirectory } = changes;
-  saving = enabled !== undefined || model !== undefined || outputDirectory !== undefined;
+  const { enabled, engine, model, outputDirectory, dshEffort, dshTeam } = changes;
+  const savingDsh = dshEffort !== undefined || dshTeam !== undefined;
+  saving = savingDsh || enabled !== undefined || engine !== undefined || model !== undefined || outputDirectory !== undefined;
   updatePanelControls();
+  if (engine !== undefined || savingDsh) showSettingsFeedback(engineFeedback, '正在保存…');
   if (model !== undefined) showSettingsFeedback(modelFeedback, '正在保存…');
   if (outputDirectory !== undefined) showSettingsFeedback(outputFeedback, '正在保存…');
   try {
     const state = await request('opencode_switch', { panel, ...changes });
     if (current !== generation) return;
-    if ((model !== undefined && state.model !== model)
+    if ((engine !== undefined && state.engine !== engine)
+      || (dshEffort !== undefined && (state.dshEffort ?? null) !== dshEffort)
+      || (dshTeam !== undefined && (state.dshTeam ?? null) !== dshTeam)
+      || (model !== undefined && state.model !== model)
       || (outputDirectory !== undefined && state.outputDirectory !== outputDirectory)) {
       throw new Error('请重载窗口后重试保存。');
     }
@@ -198,7 +214,13 @@ async function refreshPanel(changes = {}) {
     confirmedEnabled = toggle.checked = state.enabled;
     showSettingsFeedback(document.getElementById('switch-feedback'), '');
     setText(document.getElementById('plugin-version'), state.pluginVersion ? 'v' + state.pluginVersion : '版本未报告');
+    const nextEngine = state.engine ?? 'opencode';
+    const loadCatalog = nextEngine === 'opencode' && (!panelReady || confirmedEngine !== nextEngine);
+    confirmedEngine = engineChoice.value = nextEngine;
     confirmedModel = state.model ?? confirmedModel;
+    confirmedDsh = dshSelection(state);
+    harness.render(confirmedDsh);
+    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     outputDirectorySupported = typeof state.outputDirectory === 'string';
     if (outputDirectorySupported) {
@@ -211,19 +233,26 @@ async function refreshPanel(changes = {}) {
       showSettingsFeedback(outputFeedback, '重载窗口后可设置默认产物目录。');
     }
     panelReady = true;
+    if (loadCatalog) void refreshModelCatalog();
+    if (engine !== undefined || savingDsh) showSettingsFeedback(engineFeedback, '');
     if (model !== undefined) showSettingsFeedback(modelFeedback, '');
     if (outputDirectory !== undefined) showSettingsFeedback(outputFeedback, '');
+    setText(title, '最近一次执行' + (state.last ? ' · ' + engineName(state.last.engine) : ''));
     showStatus(state.last ?? { status: 'pending' });
   } catch (error) {
     if (current !== generation) return;
     wait = retryDelay(++panelFailures);
     toggle.checked = confirmedEnabled;
+    engineChoice.value = confirmedEngine;
+    harness.render(confirmedDsh);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     const message = error.message || String(error);
     if (outputDirectory !== undefined) {
       outputDirectoryInput.value = confirmedOutputDirectory;
       showSettingsFeedback(outputFeedback, '保存失败。' + message, 'error');
-    } else if (model !== undefined) showSettingsFeedback(modelFeedback, '保存失败。' + message, 'error');
+    } else if (engine !== undefined) showSettingsFeedback(engineFeedback, '引擎切换失败。' + message, 'error');
+    else if (savingDsh) showSettingsFeedback(engineFeedback, 'Harness 设置未保存。' + message, 'error');
+    else if (model !== undefined) showSettingsFeedback(modelFeedback, '保存失败。' + message, 'error');
     else if (enabled !== undefined) showSettingsFeedback(document.getElementById('switch-feedback'), '模式切换失败。' + message, 'error');
     else showError(message);
   } finally {
@@ -250,7 +279,7 @@ function showRun(job) {
   retryButton.disabled = false;
   setText(retryButton, successor ? '查看重试' : '重试任务');
   retryNote.hidden = !job.canRetry;
-  setText(title, (job.retryOf ? 'OpenCode 重试状态' : 'OpenCode 执行状态') +
+  setText(title, engineName(job.engine) + (job.retryOf ? ' 重试状态' : ' 执行状态') +
     (job.pluginVersion ? ' · v' + job.pluginVersion : ''));
   const canStop = job.canStop === true && live.has(job.status) && job.status !== 'stopping';
   setStopAvailable(canStop, job.status === 'queued');
@@ -349,16 +378,19 @@ refreshRunButton.addEventListener('click', () => {
 });
 const panelTools = createPanelTools({
   request, labels, feedback: showSettingsFeedback, resultLines,
+  openLink: (url) => app.openLink({ url }),
+  refreshModels: () => refreshModelCatalog(true),
   describeModel: modelChoice.describe,
   onSection(section) {
     settingsVisible = section === 'settings';
     poll.cancel();
-    if (settingsVisible && !readingPanel) poll.schedule(() => refreshPanel());
+    if (settingsVisible && !readingPanel) return poll.schedule(() => refreshPanel());
   },
 });
 stopButton.addEventListener('click', stopRun);
 retryButton.addEventListener('click', retryRun);
 toggle.addEventListener('change', () => refreshPanel({ enabled: toggle.checked }));
+engineChoice.addEventListener('change', () => refreshPanel({ engine: engineChoice.value }));
 refreshModelsButton.addEventListener('click', () => refreshModelCatalog(true));
 outputDirectoryInput.addEventListener('change', () => {
   const outputDirectory = outputDirectoryInput.value.trim();
@@ -414,9 +446,12 @@ app.ontoolresult = (result) => {
   panelTools.reset(panel);
   controls.hidden = !panel;
   document.body.dataset.view = panel ? 'panel' : 'conversation';
-  title.textContent = panel ? '最近一次执行' : 'OpenCode 执行状态';
+  if (!sameRun) title.textContent = panel ? '最近一次执行' : '执行状态';
   if (panel) {
     panelReady = false;
+    confirmedEngine = engineChoice.value = 'opencode';
+    confirmedDsh = dshSelection();
+    harness.render(confirmedDsh);
     confirmedModel = '';
     confirmedEnabled = false;
     confirmedOutputDirectory = '';
@@ -425,12 +460,12 @@ app.ontoolresult = (result) => {
     document.getElementById('plugin-version').textContent = '';
     showStatus({ status: 'pending' });
     outputDirectoryInput.value = '';
+    showSettingsFeedback(engineFeedback, '');
     showSettingsFeedback(outputFeedback, '');
     modelChoice.render('', { models: [] });
     void refreshPanel();
-    void refreshModelCatalog();
   } else if (result.isError && !receipt?.ticket) {
-    const message = result.content?.find((item) => item.type === 'text')?.text ?? 'OpenCode 启动失败。';
+    const message = result.content?.find((item) => item.type === 'text')?.text ?? '执行引擎启动失败。';
     showError(message, 'startup_failed');
   } else if (receipt) {
     runTicket = receipt.ticket;
