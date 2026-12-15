@@ -30,8 +30,8 @@ Use Windows with PowerShell, Git, Node.js 22 or newer and npm. Sign in to Antigr
 Run in PowerShell from the directory where you want to clone the repository.
 
 ```powershell
-git clone https://github.com/aflet/antigravity-opencode-executor.git
-Set-Location antigravity-opencode-executor
+git clone https://github.com/aflet/agent-bridge.git
+Set-Location agent-bridge
 npm.cmd ci
 npm.cmd run package
 ```

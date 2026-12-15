@@ -219,7 +219,7 @@ Windows 版 Antigravity App 已启用本地调试连接时，执行器会保持�
 
 ## 开发和发布
 
-在插件仓库根目录运行以下命令。构建会根据 `src/` 重新生成 `bundle/server.mjs`、`bundle/worker.mjs` 和 `bundle/card.html`。
+在 [Agent Bridge 源码仓库](https://github.com/aflet/agent-bridge) 的根目录运行以下命令。构建会根据 `src/` 重新生成 `bundle/server.mjs`、`bundle/worker.mjs` 和 `bundle/card.html`。
 
 ```powershell
 npm ci
