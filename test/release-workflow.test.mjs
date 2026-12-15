@@ -42,7 +42,7 @@ test('Release tags build on Windows using a read-only token, then publish only t
   const { package: build, publish } = workflow.jobs;
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(build.permissions, { contents: 'read' });
-  assert.equal(build['runs-on'], 'windows-latest');
+  assert.equal(build['runs-on'], 'windows-2022');
   assert.match(build.if, /deleted == false/);
   const action = (job, name) => job.steps.find((item) => item.uses?.startsWith('actions/' + name + '@'))?.with;
   assert.equal(action(build, 'checkout')['persist-credentials'], false);
@@ -51,6 +51,7 @@ test('Release tags build on Windows using a read-only token, then publish only t
   assert.equal(action(build, 'setup-node')['node-version'], '24');
   const commands = build.steps.map((step) => step.run).join('\n');
   assert.equal(commands.split('$env:GITHUB_REF_NAME = $env:RELEASE_TAG').length, 3);
+  assert.match(commands, /powershell\.exe -NoLogo -NoProfile -NonInteractive[^]*npm run package/);
   assert.match(commands, /scripts\/release\.mjs check[^]*npm ci[^]*npm run package[^]*scripts\/release\.mjs stage/);
   assert.equal(action(build, 'upload-artifact').name, action(publish, 'download-artifact').name);
   assert.equal(publish.needs, 'package');

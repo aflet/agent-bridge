@@ -21,7 +21,7 @@ concurrency:
 jobs:
   package:
     if: github.event_name == 'workflow_dispatch' || github.event.deleted == false
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 60
     permissions:
       contents: read
@@ -54,6 +54,14 @@ jobs:
             throw 'Chrome or Edge is required for release builds.'
           }
       - run: npm ci --no-audit --no-fund
+      - name: Check Windows PowerShell startup before timed CLI tests
+        shell: pwsh
+        run: |
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          powershell.exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+          if ($LASTEXITCODE) { throw 'Windows PowerShell was unable to start' }
+          Write-Host "Windows PowerShell startup took $($timer.ElapsedMilliseconds) ms"
+          node --test --test-reporter=tap --test-name-pattern='模型列表按引擎和工作区缓存' test/dsh-selection.test.mjs
       - name: Build and test the source and extracted plugin
         run: npm run package
       - name: Stage the tested ZIP and update metadata
