@@ -1,0 +1,47 @@
+name: Windows CLI smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-smoke.yml
+      - .github/workflows/release.yml
+      - test/helpers.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Check PowerShell startup and mock CLI handoff
+        shell: pwsh
+        run: |
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          @'
+          import { execFileSync } from 'node:child_process';
+          import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
+          const minimal = getDefaultEnvironment();
+          const system = process.env.SystemRoot + '/System32';
+          const modules = system + '/WindowsPowerShell/v1.0/Modules';
+          const env = { ...minimal, PATH: [system, system + '/WindowsPowerShell/v1.0', process.env.SystemRoot].join(';'), PATHEXT: '.COM;.EXE;.BAT;.CMD', ComSpec: system + '/cmd.exe' };
+          for (const [name, extra] of [['system modules', {PSModulePath:modules}], ['host defaults', {}]]) {
+            console.time(name);
+            const result = execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Item . | Out-Null; ConvertFrom-Json "{}" | Out-Null; $PSVersionTable.PSVersion.ToString()'], { env:{...env,...extra}, encoding:'utf8',timeout:60000 });
+            console.log(result.trim());
+            console.timeEnd(name);
+          }
+          '@ | node --input-type=module
+          if ($LASTEXITCODE) { throw 'PowerShell launch failed' }
+          node --test --test-reporter=tap --test-name-pattern='真实交接只执行一次|模型列表按引擎和工作区缓存' test/acceptance.test.mjs test/dsh-selection.test.mjs
