@@ -4,7 +4,7 @@ import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { probeDsh } from './dsh.mjs';
+import { probeDsh, probeDshCredential } from './dsh.mjs';
 import { describeHarness } from './engines.mjs';
 import { helpLinks } from './help-links.mjs';
 
@@ -51,14 +51,15 @@ export function modelCatalog(load, now = Date.now) {
     const key = workspace || '';
     if (pending.has(key)) return pending.get(key);
     const entry = cache.get(key);
-    if (!refresh && entry && entry.until > now()) return Promise.resolve(entry.models);
+    if (!refresh && entry && entry.until > now()) return Promise.resolve(entry.catalog);
     cache.delete(key);
-    const request = Promise.resolve().then(() => load(workspace)).then((models) => {
-      if (models.length) {
+    const request = Promise.resolve().then(() => load(workspace)).then((catalog) => {
+      // Support both the legacy entry arrays and structured model catalogs.
+      if ((catalog.models ?? catalog).length) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value);
-        cache.set(key, { models, until: now() + 60_000 });
+        cache.set(key, { catalog, until: now() + 60_000 });
       }
-      return models;
+      return catalog;
     }).finally(() => pending.delete(key));
     pending.set(key, request);
     return request;
@@ -161,6 +162,33 @@ function versionLine(stdout) {
   return stdout.match(/(?:^|\s)v?(\d+\.\d+(?:\.\d+){0,2})(?=$|[\s+-])/i)?.[1];
 }
 
+async function checkHarnessModel(add, project, dshModel) {
+  let credential;
+  try {
+    credential = await probeDshCredential({ workspace: project?.workspace, dshModel });
+  } catch {
+    credential = dshModel
+      ? { status: 'error', invalidModel: true, message: '无法核对所选 Harness 模型，请检查 Headless 配置后重试。' }
+      : { status: 'warning', message: '读取 Headless 配置失败，无法确认凭据。' };
+  }
+  if (credential.invalidModel) {
+    add('models', '执行模型', 'error', credential.message, {
+      guide: '请核对当前工作目录的 Harness Headless 配置，刷新模型列表并重新选择可用模型。',
+      link: helpLinks.harness, navigate: 'models',
+    });
+    return;
+  }
+  const advice = credential.thirdParty
+    ? '请在本机配置当前供应商的 apiKeyEnv 所引用的凭据。使用 Magpie 时可以重新接入并同步配置。重启宿主后复检。'
+    : '请在本机为 DeepSeek 官方接口设置 DEEPSEEK_API_KEY，重启宿主后复检。';
+  const guide = credential.status === 'error'
+    ? advice +
+      (project ? '' : '如仅在项目中配置，请填写项目工作目录后复检。') + '不要在对话中粘贴密钥。'
+    : '请在 Harness 中核对当前供应商、认证方式和 Headless 配置。此提示不会阻止执行。';
+  add('credential', 'Harness 模型凭据', credential.status, credential.message,
+    { ...(credential.thirdParty && { thirdParty: true }), ...(credential.status !== 'ok' && { guide, link: helpLinks.harness }) });
+}
+
 export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selectedModel, project, engine, harness = {}, pluginVersion }) {
   const checks = [];
   const add = (id, title, status, message, extra) => checks.push({ id, title, status, message, ...extra });
@@ -212,6 +240,9 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
           harnessNode + reload,
         link: helpLinks.harness,
       });
+    }
+    if (checks.some((item) => item.id === 'cli' && item.status === 'ok')) {
+      await checkHarnessModel(add, project, harness.dshModel);
     }
     return { checks, checkedAt: Date.now(), pluginVersion, project, engine };
   }

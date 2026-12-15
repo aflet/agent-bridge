@@ -4,9 +4,11 @@
 
 Antigravity plans a change and reviews the result. Choose **OpenCode** or **DeepSeek Harness** to edit files, run the agreed checks and report back to the same conversation. This independent Windows plugin connects both engines through a local MCP server.
 
-![Harness reasoning effort and team controls beside a live task card showing the handoff plan and three execution events](docs/orchestrator.png)
+![Agent Bridge in dark and light themes, showing the Harness and OpenCode model selectors, provider IDs and effort levels](docs/agent-bridge-4.3.0.png)
 
-*The settings panel and conversation card use Simplified Chinese. This simulated example shows DeepSeek Harness with Max reasoning and team mode enabled for an export fix. OpenCode remains the default on installation.*
+*The example shows the Chinese Harness settings and English OpenCode settings with sample data. A fresh install defaults to OpenCode.*
+
+Choose **English** in the language menu next to the plugin name. The preference is saved locally. Switching languages uses no model tokens. Task instructions, model reports and raw logs keep their original text. Existing cards pick up the change on their next refresh.
 
 ## What happens during a task
 
@@ -17,6 +19,16 @@ Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, t
 3. **Review.** Antigravity receives the reported changes, checks, exit status and outstanding questions. If the tests only check encoding, preserving the file names still needs evidence. A successful process exit alone can't settle that question.
 
 Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an OpenCode provider, model and effort level globally or per project. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
+
+## Download and update
+
+Download the **Agent-Bridge-4.4.0.zip** asset from [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest). Extract it and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. For upgrades from 4.3.x or earlier, wait for active tasks to finish and install the complete ZIP once. The automatically generated source archives require a build.
+
+Starting with 4.4.0, click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. By default the first settings visit each day checks this repository's public releases. A purple dot signals an available update. You can turn off automatic checks. No model is called and no project or task data is sent.
+
+![Example of the update panel in Chinese and the activation notice in English after reloading](docs/agent-bridge-4.4.0.png)
+
+Confirm the version to download the ZIP. The updater verifies the published SHA-256, contents and plugin identity, backs up the installed plugin and its data under `%USERPROFILE%\.gemini\plugin_backups`, and attempts rollback on failure. Protect backups like your local task history. Queued and running tasks block installation. The app stays open until you reload it. After an in-app upgrade, open Settings again. The sidebar confirms the change once the running version matches the installed package. Use manual installation for source checkouts and custom plugin locations.
 
 ## Install from source
 
@@ -52,7 +64,9 @@ Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge
 
 > /opencode-execute Create a UTF-8 file called greeting.txt in the workspace containing exactly 你好世界. Read it back once and report the path and observed text.
 
-When you select **DeepSeek Harness**, choose **推理等级** (Off, Low, High, Max or follow Harness) and **智能体团队协作** (on, off or follow Harness). You can override either setting per project. Each task keeps the choices it had at handoff, including on retry. Selecting an override triggers a local configuration read and a task-specific patch. It does not change the desktop profile. Team mode makes collaboration tools available and may increase model usage.
+When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local headless profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
+
+Each task keeps its explicit model selection on retry. A missing selection stops execution before the prompt is sent. If you choose **Harness default**, the current headless model applies at launch. A task-specific patch leaves the desktop profile and OpenCode choices unchanged. Team mode can increase token usage.
 
 ## Fix a failed environment check
 
@@ -62,7 +76,13 @@ Open **环境自检** and check the global settings or enter a project path. Exp
 
 If necessary, Agent Bridge can install a private copy of [OpenCode CLI](https://opencode.ai/terminal) 2.5.1 or [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.3.0-rc.2 using npm. Local tools and path selections live in the plugin data directory under `repair`. The system PATH, global npm installations, model choices and project files stay unchanged. For Node.js upgrades, account setup or reinstalling a damaged plugin, follow the instructions in the panel. If the panel cannot start, check the runtime requirements above and reinstall the full package.
 
-Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, data directory and slash command stay the same for existing conversations. Each task keeps its selected engine through queueing and retries. If that engine fails, the plugin reports the failure without resubmitting to the other engine. Harness uses its own headless provider and model. A task-local overlay disables the extra title generation request. The plugin keeps your OpenCode model and effort choices for the next time you switch back.
+For the default Harness headless profile, Agent Bridge checks for `DEEPSEEK_API_KEY` in the launch environment, the selected project's `.env` and the Harness home `.env`, in that order. For pi-ai providers such as Magpie, the check uses the active provider's explicit `apiKeyEnv` setting. A blank value masks later entries. A global check skips the project file. A known missing key stops the task before any prompt is sent. Dynamic routes and managed credentials may show an inconclusive check and can still run. The check makes no inference request and cannot validate a key or an account balance.
+
+**AI repair** is optional and uses Antigravity tokens. Preview the redacted issue and any proposed local action before selecting **Send to Antigravity**. The current chat can use a single-use authorization for the displayed path fix or CLI installation, followed by one local recheck. It expires within five minutes. Other issues receive guidance only. Hosts without chat messaging offer a copyable request with no permission to make local changes. Neither engine receives a task.
+
+**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose **改用 OpenCode 重试** or **改用 DeepSeek Harness 重试**, and confirm. This sends the same plan to the selected engine using its current project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
+
+Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, data directory and slash command stay the same for existing conversations. Harness uses a task-local overlay to disable the extra title generation request.
 
 ## Local data and permissions
 
@@ -73,6 +93,8 @@ Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, 
 ## Development
 
 After `npm.cmd ci`, run `npm.cmd run build` and `npm.cmd test`. The tests use temporary workspaces and simulated OpenCode and Harness CLIs. Chrome or Edge enables the layout test. No model account is needed for the suite.
+
+For a release, update the version and add notes under `docs/releases/`. Push a matching `vX.Y.Z` tag to trigger the [release workflow](.github/workflows/release.yml). It tests the source and the extracted Windows package before publishing the ZIP, checksum and update manifest. Numbered `-beta.N` and `-rc.N` tags publish prereleases.
 
 | Component | Source |
 | --- | --- |

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { repairPreview, repairRequest, repairOutcome } from './ai-repair.mjs';
 
 // The panel receives a short-lived reference, never a command or an executable path to submit.
 const lifetime = 5 * 60_000;
@@ -16,17 +17,19 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
   async function check(panel, workspace) {
     for (const [key, entry] of sessions) if (!current(key, entry)) sessions.delete(key);
     // A new inspection supersedes even an older inspection that is still running.
-    const session = { workspace, expires: now() + lifetime, actions: new Map() };
+    const session = { workspace, expires: now() + lifetime, actions: new Map(), aiActions: new Map() };
     sessions.set(panel, session);
     if (sessions.size > 64) sessions.delete(sessions.keys().next().value);
     const scope = context(workspace);
     const report = await inspect(scope);
-    if (scope.issue || !current(panel, session)) return report;
+    if (!current(panel, session)) return report;
     session.engine = scope.engine;
     session.directory = scope.project?.workspace;
+    session.issue = scope.issue?.id;
+    session.language = scope.language;
     const failed = (id) => report.checks.some((item) => item.id === id && item.status === 'error');
     for (const item of report.checks) {
-      if (item.status !== 'error' || !['cli', 'shell'].includes(item.id)) continue;
+      if (scope.issue || item.status !== 'error' || !['cli', 'shell'].includes(item.id)) continue;
       // Avoid offering installation for a failure caused by a missing prerequisite.
       if (item.id === 'cli' && (failed('runtime') || failed('workspace') ||
         (scope.engine === 'opencode' && (failed('shell') || failed('files'))))) continue;
@@ -44,21 +47,60 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
         item.guide = [item.guide, '未能生成自动修复方案，请按说明手动处理后复检。'].filter(Boolean).join(' ');
       }
     }
+    if (current(panel, session)) for (const item of report.checks) {
+      const plan = session.actions.get(item.repair?.token)?.plan;
+      const preview = repairPreview(scope, item, plan);
+      if (!preview) continue;
+      const token = randomUUID();
+      session.aiActions.set(token, { id: item.id, preview, plan });
+      item.aiRepair = { token, preview, ...(plan && { detail: plan.detail }) };
+    }
     return report;
   }
 
-  async function repair({ panel, token, workspace, confirm }) {
-    const session = sessions.get(panel);
-    const action = session?.actions.get(token);
-    if (confirm !== true || !action || !current(panel, session)) throw new Error(expired);
+  function consume(panel, session, action, workspace) {
+    if (!action || !current(panel, session)) throw new Error(expired);
     if (busy) throw new Error('正在修复环境，请等待完成后再检查。');
     // Consume before any await. A retry requires a fresh report and a new confirmation.
     sessions.delete(panel);
     if (workspace !== session.workspace) throw new Error(changed);
     const scope = context(workspace);
-    if (scope.issue || scope.engine !== session.engine || scope.project?.workspace !== session.directory) {
+    if (scope.issue?.id !== session.issue || scope.engine !== session.engine || scope.project?.workspace !== session.directory) {
       throw new Error(changed);
     }
+  }
+
+  function prepare({ panel, token, workspace, confirm }) {
+    const session = sessions.get(panel);
+    const action = confirm === true && session?.aiActions.get(token);
+    consume(panel, session, action, workspace);
+    if (!action.plan) return { text: action.preview };
+    // Only a confirmed path restoration or CLI installation gets a model-facing ID.
+    const requestId = randomUUID();
+    session.actions.clear();
+    session.aiActions.clear();
+    session.pending = { requestId, action };
+    sessions.set(panel, session);
+    return { text: repairRequest(action.preview, requestId) };
+  }
+
+  async function modelRepair(requestId) {
+    for (const [panel, session] of sessions) {
+      if (!session.pending || session.pending.requestId !== requestId) continue;
+      const { action } = session.pending;
+      const result = await apply(panel, session, action, session.workspace);
+      return repairOutcome(result, action.id, session.language);
+    }
+    throw new Error(expired);
+  }
+
+  async function repair({ panel, token, workspace, confirm }) {
+    const session = sessions.get(panel);
+    return apply(panel, session, confirm === true && session?.actions.get(token), workspace);
+  }
+
+  async function apply(panel, session, action, workspace) {
+    consume(panel, session, action, workspace);
     busy = true;
     sessions.clear();
     try {
@@ -84,5 +126,5 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
       busy = false;
     }
   }
-  return { check, repair };
+  return { check, repair, prepare, modelRepair };
 }

@@ -1,17 +1,32 @@
 import { engineName } from './engines.mjs';
 import { helpLinks } from './help-links.mjs';
+import { repairRequest } from './ai-repair.mjs';
+import { isEnglish, t } from './i18n.mjs';
 
 const byId = (id) => document.getElementById(id);
-const labels = { ok: '通过', error: '异常', warning: '请检查' };
-const targets = { models: '刷新并选择模型', output: '调整产物目录', workspace: '更改工作目录' };
+const labels = { ok: ['通过', 'Passed'], error: ['异常', 'Failed'], warning: ['请检查', 'Review'] };
+const targets = {
+  models: ['刷新并选择模型', 'Refresh and select a model'],
+  output: ['调整产物目录', 'Change output folder'],
+  workspace: ['更改工作目录', 'Change workspace'],
+};
+const linkLabels = {
+  node: 'Download Node.js', opencode: 'Install OpenCode', harness: 'Headless configuration',
+  providers: 'Configure providers', models: 'Models and effort levels', plugins: 'Install Agent Bridge',
+  powershell: 'Windows PowerShell help',
+};
 const help = [
-  ['providers', '在 OpenCode 中配置供应商，回到设置刷新模型列表。'],
-  ['harness', '使用官方 API 时，在本机设置 DEEPSEEK_API_KEY 并重启宿主。请勿在此粘贴密钥。'],
-  ['node', '按所选引擎的要求安装 Node.js，重启宿主后重新自检。'],
-  ['plugins', '重装时先结束任务，解压完整安装包，再从包含 plugin.json 的目录安装。'],
+  ['providers', '在 OpenCode 中配置供应商，回到设置刷新模型列表。',
+    'Configure a provider in OpenCode, then refresh the model list in Settings.'],
+  ['harness', '使用官方 API 时，在本机设置 DEEPSEEK_API_KEY 并重启宿主。请勿在此粘贴密钥。',
+    'For the official API, set DEEPSEEK_API_KEY locally and restart the host. Never paste your key here.'],
+  ['node', '按所选引擎的要求安装 Node.js，重启宿主后重新自检。',
+    'Install a Node.js version supported by your engine, restart the host, then run the check again.'],
+  ['plugins', '重装时先结束任务，解压完整安装包，再从包含 plugin.json 的目录安装。',
+    'Before reinstalling, finish any active tasks, extract the full package and install from the folder containing plugin.json.'],
 ];
 
-export function diagnosticsView({ request, openLink, feedback, navigate, node, badge, date }) {
+export function diagnosticsView({ request, openLink, chat, feedback, navigate, node, badge, date }) {
   const check = byId('run-check');
   const input = byId('check-workspace');
   const suggestions = byId('check-projects');
@@ -31,11 +46,12 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
 
   function officialLink(parent, link) {
     // Match the complete destination and use the trusted label, never a URL from CLI output.
-    const target = link && Object.values(helpLinks).find((item) => item.url === link.url);
+    const key = link && Object.keys(helpLinks).find((id) => helpLinks[id].url === link.url);
+    const target = key && helpLinks[key];
     if (!target || !target.url.startsWith('https://')) return;
     const fallback = node('p', 'muted');
     fallback.hidden = true;
-    const open = button(target.label, 'check-link', async () => {
+    const open = button(t(target.label, linkLabels[key]), 'check-link', async () => {
       if (open.disabled) return;
       open.disabled = true;
       try {
@@ -43,7 +59,7 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
         if (result?.isError) throw new Error();
         fallback.hidden = true;
       } catch {
-        fallback.textContent = '请在浏览器打开 ' + target.url;
+        fallback.textContent = t('请在浏览器打开 ', 'Open this link in your browser ') + target.url;
         fallback.hidden = false;
       } finally { open.disabled = false; }
     });
@@ -51,14 +67,93 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
     parent.append(open, fallback);
   }
 
+  // The server's preview is the only text offered for manual copying. Never
+  // include local repair details, a prepared grant or a host error in the UI copy.
+  function preview(text) {
+    const field = node('textarea', 'ai-preview');
+    field.setAttribute('aria-label', t('脱敏请求预览', 'Redacted request preview'));
+    field.readOnly = true;
+    field.rows = 6;
+    field.value = text;
+    return field;
+  }
+
+  function manualRequest(prompt, text, reason) {
+    if (reason) prompt.append(node('p', '', reason));
+    const field = preview(text);
+    const actions = node('div', 'check-actions');
+    const note = node('p', 'muted');
+    note.setAttribute('role', 'status');
+    actions.append(button(t('复制请求', 'Copy request'), 'utility', async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        note.textContent = t('已复制脱敏请求。', 'Redacted request copied.');
+      } catch {
+        field.focus();
+        field.select();
+        note.textContent = t('已选中，请按 Ctrl+C 复制。', 'Text selected. Press Ctrl+C to copy.');
+      }
+    }));
+    prompt.append(node('p', 'muted', t('可复制下方脱敏请求到当前 Antigravity 会话。手动发送会消耗模型用量，不附带本机操作授权。',
+      'Copy the redacted request into this Antigravity chat. Sending it uses model tokens and grants no permission to make local changes.')),
+      field, actions, note);
+  }
+
+  async function sendRepair(ai, args, valid) {
+    function fallback(reason, guidance) {
+      feedback(note, reason + t('不会自动重发。', ' No automatic retry.'), 'warning');
+      const prompt = node('div', 'check-confirm');
+      manualRequest(prompt, ai.preview, guidance);
+      list.append(prompt);
+    }
+    const unsupported = t('当前宿主不支持发送消息。', 'This host cannot send messages.');
+    if (!chat.supported()) return fallback(unsupported);
+    let prepared;
+    try {
+      const result = await request('opencode_prepare_ai_repair',
+        { ...args, token: ai.token, confirm: true }, { timeout: 15_000 });
+      if (!valid()) return;
+      // Only an explicitly disclosed local authorization may add instructions.
+      const id = ai.detail && result.text?.slice(ai.preview.length).match(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/i)?.[0];
+      if ((ai.detail && !id) || result.text !== repairRequest(ai.preview, id)) throw new Error();
+      prepared = result.text;
+    } catch {
+      if (valid()) feedback(note, t('未能确认修复方案，未发送。请重新检查。',
+        'Could not confirm the repair plan. No message was sent. Run the check again.'), 'error');
+      return;
+    }
+
+    const wait = ai.detail ? t('等会话处理完成后再复检。提前复检会使未使用的授权失效。',
+      'Wait for the chat to finish. Checking again now cancels any unused authorization.')
+      : t('处理完成后请点击「重新检查」。', 'Select Check again when finished.');
+    if (!chat.supported()) return fallback(unsupported);
+    feedback(note, t('正在发送给当前 Antigravity 会话…', 'Sending to this Antigravity chat…'));
+    let response;
+    try {
+      response = await chat.send(prepared);
+      if (!response || typeof response !== 'object') throw new Error();
+    } catch {
+      if (valid()) fallback(t('未确认发送结果。请先核对会话，避免重复发送。',
+        'Delivery is uncertain. Check the chat first to avoid duplicates.'), ai.detail ? wait : '');
+      return;
+    }
+    if (!valid()) return;
+    if (response.isError) return fallback(t('宿主拒绝了发送请求。', 'The host declined the message.'));
+    feedback(note, t('已发送给当前 Antigravity 会话，尚未确认修复结果。', 'Sent to this Antigravity chat. Repair has not been verified. ') + wait);
+  }
+
   function showActions(row, item, workspace, valid) {
     const controls = node('div', 'check-actions');
-    const { repair, navigate: name } = item;
-    const repairable = repair && [repair.token, repair.label, repair.detail].every((value) => typeof value === 'string' && value.trim());
-    if (repairable) {
-      const prompt = node('div', 'check-confirm');
-      prompt.hidden = true;
-      const start = button(repair.label, 'utility primary', () => {
+    const { repair, aiRepair: ai, navigate: name } = item;
+    const filled = (value) => typeof value === 'string' && value.trim();
+    const repairable = repair && [repair.token, repair.label, repair.detail].every(filled);
+    const assisted = ['warning', 'error'].includes(item.status) && ai && filled(ai.token) &&
+      filled(ai.preview) && (ai.detail === undefined || filled(ai.detail));
+    const prompt = node('div', 'check-confirm');
+    prompt.hidden = true;
+
+    function offer(label, style, viaChat) {
+      const start = button(label, style, () => {
         if (!valid() || busy || !prompt.hidden) return;
         dismiss?.();
         const cancel = () => {
@@ -72,20 +167,37 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
         controls.hidden = true;
         prompt.hidden = false;
         const actions = node('div', 'check-actions');
-        const confirm = button('确认修复', 'utility primary', () => {
-          if (dismiss !== cancel || !valid() || busy) return;
-          return run(repair.token);
-        });
-        const back = button('取消', 'utility', () => { cancel(); start.focus(); });
-        actions.append(confirm, back);
-        prompt.append(node('strong', '', repair.label), node('p', '', repair.detail), actions);
+        const manual = viaChat && !chat.supported();
+        prompt.append(node('strong', '', label));
+        if (manual) manualRequest(prompt, ai.preview, t('当前宿主不支持发送消息，尚未发送。',
+          'This host does not support chat messages. Nothing was sent.'));
+        else {
+          if (viaChat) {
+            prompt.append(node('p', '', t('将下方脱敏请求发送给当前 Antigravity 会话，会消耗模型用量。',
+              'Sending the redacted request below to this Antigravity chat uses model tokens.')),
+              preview(ai.preview));
+            if (ai.detail) prompt.append(node('strong', '', t('本次授权范围（仅本机显示）', 'Authorized action (shown locally only)')),
+              node('p', '', ai.detail), node('p', 'muted', t('将附加一次性授权编号和调用说明，授权最长有效 5 分钟。',
+                'The request includes instructions and a single-use authorization ID valid for up to 5 minutes.')));
+          } else prompt.append(node('p', '', repair.detail));
+          const send = viaChat ? t('发送给 Antigravity', 'Send to Antigravity') : t('确认修复', 'Confirm repair');
+          actions.append(button(send, 'utility primary', () => {
+            if (dismiss !== cancel || !valid() || busy) return;
+            return run(viaChat ? { ai } : { token: repair.token });
+          }));
+        }
+        const back = button(manual ? t('关闭', 'Close') : t('取消', 'Cancel'), 'utility', () => { cancel(); start.focus(); });
+        actions.append(back);
+        prompt.append(actions);
         back.focus();
       });
       controls.append(start);
-      row.append(prompt);
     }
+    if (repairable) offer(repair.label, 'utility primary', false);
+    if (assisted) offer(t('AI 修复', 'AI repair'), 'utility', true);
+    if (repairable || assisted) row.append(prompt);
     if (Object.hasOwn(targets, name)) {
-      controls.append(button(targets[name], 'utility', () => {
+      controls.append(button(t(...targets[name]), 'utility', () => {
         if (!valid() || busy) return;
         dismiss?.();
         if (name !== 'workspace') return navigate(name, workspace);
@@ -93,10 +205,10 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
         input.select();
       }));
     }
-    if (repairable || Object.hasOwn(targets, name)) row.append(controls);
+    if (controls.childElementCount) row.append(controls);
     if (item.guide) {
       const guide = node('details', 'check-guide');
-      guide.append(node('summary', '', '解决步骤'), node('p', 'muted', item.guide));
+      guide.append(node('summary', '', t('解决步骤', 'How to fix')), node('p', 'muted', item.guide));
       officialLink(guide, item.link);
       row.append(guide);
     } else officialLink(row, item.link);
@@ -104,13 +216,14 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
 
   function render(report, workspace, valid) {
     const passed = report.checks.filter((item) => item.status === 'ok').length;
-    const engine = report.engine ? engineName(report.engine) : '引擎未确定';
-    feedback(note, (workspace ? '项目' : '全局') + ' · ' + engine + ' · '
-      + passed + ' / ' + report.checks.length + ' 项通过 · ' + date(report.checkedAt),
+    const engine = report.engine ? engineName(report.engine) : t('引擎未确定', 'Unknown engine');
+    feedback(note, (workspace ? t('项目', 'Project') : t('全局', 'Global')) + ' · ' + engine + ' · '
+      + passed + ' / ' + report.checks.length + t(' 项通过 · ', ' passed · ') + date(report.checkedAt),
       passed === report.checks.length ? 'ok' : 'warning');
     for (const item of report.checks) {
       const row = node('div', 'check-item');
-      row.append(node('strong', '', item.title), badge(labels[item.status], item.status), node('p', 'muted', item.message));
+      const label = Object.hasOwn(labels, item.status) ? labels[item.status] : labels.warning;
+      row.append(node('strong', '', item.title), badge(t(...label), item.status), node('p', 'muted', item.message));
       if (item.status !== 'ok') showActions(row, item, workspace, valid);
       list.append(row);
     }
@@ -120,13 +233,13 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
     ++version;
     dismiss?.();
     list.replaceChildren();
-    check.textContent = '运行自检';
+    check.textContent = t('运行自检', 'Run check');
     feedback(note, '');
     feedback(outcome, '');
   }
 
   // A new scope, panel or check invalidates all buttons from the old report.
-  async function run(token) {
+  async function run({ token, ai } = {}) {
     if (!panel || busy) return;
     clear();
     const workspace = input.value.trim();
@@ -134,26 +247,30 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
     const current = busy = version;
     const valid = () => version === current && input.value.trim() === workspace;
     check.disabled = input.disabled = true;
-    feedback(note, token ? '正在修复并复检…' : '正在检查本机环境…');
+    feedback(note, ai ? t('正在确认修复方案…', 'Confirming the repair plan…')
+      : token ? t('正在修复并复检…', 'Repairing and checking again…') : t('正在检查本机环境…', 'Checking the local environment…'));
     try {
-      if (token) {
+      if (ai) await sendRepair(ai, args, valid);
+      else if (token) {
         const result = await request('opencode_repair', { ...args, token, confirm: true }, { timeout: 660_000 });
         if (!valid()) return;
-        feedback(outcome, result.message || (result.ok ? '修复完成。' : '修复未完成。'), result.ok ? 'ok' : 'error');
+        feedback(outcome, result.message || (result.ok ? t('修复完成。', 'Repair complete.') : t('修复未完成。', 'Repair incomplete.')),
+          result.ok ? 'ok' : 'error');
         if (result.report) render(result.report, workspace, valid);
-        else feedback(note, '没有复检结果，请重新检查。', 'warning');
+        else feedback(note, t('没有复检结果，请重新检查。', 'No verification result. Run the check again.'), 'warning');
       } else {
         const report = await request('opencode_self_check', args);
         if (valid()) render(report, workspace, valid);
       }
     } catch (error) {
-      if (valid()) feedback(note, (token ? '修复未确认，请重新检查。' : '自检失败。') + error.message, 'error');
+      if (valid()) feedback(note, (token ? t('修复未确认，请重新检查。', 'Repair unconfirmed. Run the check again. ')
+        : t('自检失败。', 'Check failed. ')) + error.message, 'error');
     } finally {
       if (busy === current) {
         busy = undefined;
         check.disabled = input.disabled = false;
-        if (valid()) check.textContent = '重新检查';
-        else if (panel) feedback(note, '上次操作已结束，请重新检查。');
+        if (valid()) check.textContent = t('重新检查', 'Check again');
+        else if (panel) feedback(note, t('上次操作已结束，请重新检查。', 'The previous operation ended. Run the check again.'));
       }
     }
   }
@@ -161,7 +278,7 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
   async function open(id) {
     panel = id;
     const current = version;
-    if (busy) feedback(note, '上次操作仍在进行，请稍候。');
+    if (busy) feedback(note, t('上次操作仍在进行，请稍候。', 'Waiting for the previous operation to finish…'));
     try {
       const data = await request('opencode_project', { panel, action: 'list' });
       if (current === version) suggestions.replaceChildren(...data.projects.map((p) => new Option(p.workspace, p.workspace)));
@@ -177,13 +294,14 @@ export function diagnosticsView({ request, openLink, feedback, navigate, node, b
     check.disabled = input.disabled = false;
     suggestions.replaceChildren();
     byId('check-help').open = false;
+    guides.replaceChildren();
   }
 
   byId('check-help').addEventListener('toggle', () => {
     if (!byId('check-help').open || guides.childElementCount) return;
-    for (const [key, text] of help) {
+    for (const [key, zh, en] of help) {
       const row = node('div');
-      row.append(node('p', 'muted', text));
+      row.append(node('p', 'muted', isEnglish() ? en : zh));
       officialLink(row, helpLinks[key]);
       guides.append(row);
     }

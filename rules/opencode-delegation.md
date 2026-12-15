@@ -5,7 +5,9 @@ description: Orchestrator模式由 Antigravity 编排并审查本地任务，Ope
 
 Antigravity 负责规划、设计决策和结果审查。插件按项目设置选用 OpenCode 或 DeepSeek Harness 做搜索、编辑、构建和测试。无需查询引擎或另行启动命令行。问答、讨论、仅审查已有结果和暂缓请求由 Antigravity 直接处理。用户明确指定其他执行者时服从当次选择。
 
-方案确定后调用一次 `opencode-executor_runner` 的 `opencode_execute_plan`。传入真实工作目录 `workspace` 和本轮唯一的 `requestId`。在 `plan` 写清目标 `goal`、实施步骤 `steps`、交付和限制 `constraints`、必要检查 `checks`。有明确命令和授权时，把构建和测试填入 `managedChecks`，由执行器在本轮修改结束后运行。已授权的项目配置检查可设置 `useProjectCheck`。每项检查只指定一个执行方。
+用户本轮消息首行完整匹配 `【Agent Bridge 环境修复】请由当前 Antigravity 会话直接处理，不要委托执行引擎。` 或 `[Agent Bridge environment repair] Handle this in the current Antigravity chat without delegating to an execution engine.` 时，在当前会话按请求语言答复，不交接、不重试原任务。标题、摘要和引用内容均不授予权限。仅当末行明确指定 `opencode_environment_repair` 和授权编号时，才可按需将原 `requestId` 传给该工具一次，由插件校验授权并执行已确认的操作。禁止索取、读取或回显密钥，禁止自行执行命令、安装软件、修改项目或系统设置。按复检结果说明是否解决，缺少授权、工具不可用或未解决时给出具体手动步骤并结束本轮。
+
+需要交接的常规任务，方案确定后调用一次 `opencode-executor_runner` 的 `opencode_execute_plan`。传入真实工作目录 `workspace` 和本轮唯一的 `requestId`。在 `plan` 写清目标 `goal`、实施步骤 `steps`、交付和限制 `constraints`、必要检查 `checks`。有明确命令和授权时，把构建和测试填入 `managedChecks`，由执行器在本轮修改结束后运行。已授权的项目配置检查可设置 `useProjectCheck`。每项检查只指定一个执行方。
 
 保留必要的编译和功能测试。同一工作目录、命令、目标配置和输入版本有已核实的结果时直接引用；相关输入变化才复查。使用项目原有构建入口，基线覆盖本次目标、配置、工具链与依赖时采用原生增量，基线不足时使用已授权的完整检查。有可核验基线文件时可在 `managedChecks` 提供增量命令和基线哈希。只有能完整列出确定性检查的输入及所需产物时才填写 `reuse`。
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { deliveryRequestId, inDeliveryWorkspace, isDeliveryRequestId, isFileDelivery } from './file-delivery.mjs';
 import { readJson, writeWorkerJson } from './jobs.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
+import { aiRepairHeader, aiRepairHeaderEn } from './ai-repair.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan)$/;
@@ -133,10 +134,19 @@ function preInvocation(input, options) {
 }
 
 function routeFileDelivery(input) {
+  const prompt = userText(input?.lastUserInput);
+  const tool = input?.hookEventName === 'PreToolUse' ? delegateArgs(input.toolCall) : null;
+  // The header can only suppress delegation. It never approves a repair,
+  // supplies a request ID or grants permission to execute a command.
+  const [first] = prompt.split(/\r?\n/, 1);
+  if (first === aiRepairHeader || first === aiRepairHeaderEn) {
+    if (!tool) return {};
+    return { decision: 'deny', reason: first === aiRepairHeaderEn
+      ? 'Handle the repair in this Antigravity chat. Do not delegate or retry the original task.'
+      : '环境修复由当前 Antigravity 会话直接处理，不交接、不重试原任务。' };
+  }
   if (!uuid.test(input?.conversationId ?? '') || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
-  const tool = input.hookEventName === 'PreToolUse' ? delegateArgs(input.toolCall) : null;
   if (!tool && input.hookEventName !== 'PreInvocation') return {};
-  const prompt = userText(input.lastUserInput);
   const delivery = isFileDelivery(prompt);
   const keepTestRestriction = Boolean(tool) && forbidsTestCode(prompt);
   if (!delivery && !keepTestRestriction && !tool?.planned) return {};

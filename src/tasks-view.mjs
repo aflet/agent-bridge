@@ -1,6 +1,7 @@
-import { phase, metrics, updateEvents, inactivity, setText } from './activity-view.mjs';
+import { phase, metrics, updateEvents, inactivity, setText, statusLabel } from './activity-view.mjs';
 import { retryDelay, visiblePoll } from './poll.mjs';
 import { engineName } from './engines.mjs';
+import { t } from './i18n.mjs';
 
 const byId = (id) => document.getElementById(id);
 
@@ -27,6 +28,12 @@ export function taskCenter(request, labels, feedback, jobModel) {
   let epoch = 0;
   let busy = false;
   let items = [];
+  let notice;
+
+  function notify(zh, en, level) {
+    notice = { zh, en, level };
+    feedback(note, t(zh, en), level);
+  }
 
   function visible() {
     return items.filter((item) => !filter.value || item.workspace === filter.value);
@@ -48,7 +55,9 @@ export function taskCenter(request, labels, feedback, jobModel) {
     all.indeterminate = selected.size > 0 && selected.size < available.length;
     all.checked = selected.size > 0 && selected.size === available.length;
     stop.disabled = busy || selected.size === 0;
-    setText(stop, confirmed ? '确认停止 ' + confirmed.length + ' 项' : '停止所选' + (selected.size ? ' (' + selected.size + ')' : ''));
+    setText(stop, confirmed
+      ? t('确认停止 ' + confirmed.length + ' 项', 'Confirm stop (' + confirmed.length + ')')
+      : t('停止所选', 'Stop selected') + (selected.size ? ' (' + selected.size + ')' : ''));
     byId('task-selection').hidden = !available.length;
     cancel.hidden = !confirmed;
     filter.disabled = busy;
@@ -58,9 +67,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
   function makeRow(item) {
     const row = node('div', 'task-item');
     const box = node('input', 'task-box');
-    const title = item.plan?.split('\n')[0] || '任务 ' + item.ticket.slice(0, 8);
     box.type = 'checkbox';
-    box.setAttribute('aria-label', '选择任务 ' + title);
     box.addEventListener('change', () => {
       if (box.checked) selected.add(item.ticket);
       else selected.delete(item.ticket);
@@ -71,15 +78,27 @@ export function taskCenter(request, labels, feedback, jobModel) {
     const summary = node('summary');
     const heading = node('span', 'job-heading');
     const status = node('span', 'badge');
-    heading.append(node('strong', '', title), status);
+    const title = node('strong');
+    heading.append(title, status);
     const current = node('span', 'task-phase');
     const meta = node('span', 'muted job-meta');
     summary.append(heading, current, meta);
     const body = node('div', 'job-content');
-    body.append(node('p', '', item.plan || title), node('p', 'muted', item.workspace),
-      node('p', 'muted', '模型 · ' + jobModel(item)),
-      node('p', 'muted', '产物目录 · ' + (item.outputDirectory || 'opencode-output')),
-      node('p', 'muted', '编号 · ' + item.ticket));
+    const plan = node('p');
+    const model = node('p', 'muted');
+    const output = node('p', 'muted');
+    const ticket = node('p', 'muted');
+    body.append(plan, node('p', 'muted', item.workspace), model, output, ticket);
+    function relocalize() {
+      const text = item.plan?.split('\n')[0] || t('任务 ', 'Task ') + item.ticket.slice(0, 8);
+      box.setAttribute('aria-label', t('选择任务 ', 'Select task ') + text);
+      setText(title, text);
+      setText(plan, item.plan || text);
+      setText(model, t('模型 · ', 'Model · ') + jobModel(item));
+      setText(output, t('产物目录 · ', 'Output · ') + (item.outputDirectory || 'opencode-output'));
+      setText(ticket, t('编号 · ', 'ID · ') + item.ticket);
+    }
+    relocalize();
     const events = node('ol', 'activity-events');
     const single = node('button', 'utility danger job-actions');
     single.type = 'button';
@@ -87,7 +106,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
     body.append(events, single);
     details.append(summary, body);
     row.append(box, details);
-    return { row, box, status, current, meta, events, single };
+    return { row, box, status, current, meta, events, single, relocalize };
   }
 
   function render() {
@@ -99,7 +118,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
     if (filterKey !== JSON.stringify(projects)) {
       const chosen = filter.value;
       filterKey = JSON.stringify(projects);
-      filter.replaceChildren(new Option('全部项目', ''), ...projects.map((path) => new Option(path, path)));
+      filter.replaceChildren(new Option(t('全部项目', 'All projects'), ''), ...projects.map((path) => new Option(path, path)));
       filter.value = projects.includes(chosen) ? chosen : '';
     }
     const shown = visible();
@@ -109,13 +128,16 @@ export function taskCenter(request, labels, feedback, jobModel) {
     const nodes = shown.map((item) => {
       const view = rows.get(item.ticket) || makeRow(item);
       rows.set(item.ticket, view);
-      setText(view.status, labels[item.status] || labels.unknown);
+      setText(view.status, statusLabel(item, labels));
       view.status.dataset.level = inactivity(item) || ['queued', 'stopping', 'unknown'].includes(item.status) ? 'warning' : 'active';
-      setText(view.current, phase(item) + (item.stopProblem ? ' · ' + item.stopProblem : ''));
+      const problem = item.stopProblem === '未能停止 ' + engineName(item.engine) + '，任务仍在执行。请稍后重试。'
+        ? t(item.stopProblem, 'Could not stop ' + engineName(item.engine) + '. The task is still running. Try again later.')
+        : item.stopProblem;
+      setText(view.current, phase(item) + (problem ? ' · ' + problem : ''));
       setText(view.meta, [engineName(item.engine), item.workspace.split(/[\\/]/).pop(), metrics(item)].filter(Boolean).join(' · '));
       updateEvents(view.events, item);
       view.single.hidden = !item.canStop;
-      setText(view.single, item.status === 'queued' ? '取消排队' : '停止执行');
+      setText(view.single, item.status === 'queued' ? t('取消排队', 'Cancel queued task') : t('停止执行', 'Stop task'));
       return view.row;
     });
     if (shown.length !== previous.length || shown.some((item, i) => item.ticket !== previous[i])) {
@@ -128,7 +150,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
     byId('task-empty').hidden = !savedLimit || shown.length > 0;
   }
 
-  async function refresh(newLimit, message = '') {
+  async function refresh(newLimit, [zh = '', en = ''] = []) {
     const current = ++epoch;
     poll.cancel();
     if (newLimit !== undefined) {
@@ -145,12 +167,14 @@ export function taskCenter(request, labels, feedback, jobModel) {
       items = state.items;
       wait = items.length ? 1000 : 10_000;
       render();
-      feedback(note, message + (state.unreadable ? '有 ' + state.unreadable + ' 条记录暂时无法读取。' : ''));
+      const count = state.unreadable;
+      notify(zh + (count ? '有 ' + count + ' 条记录暂时无法读取。' : ''),
+        en + (count ? 'Could not read ' + count + (count === 1 ? ' record.' : ' records.') : ''));
     } catch (error) {
       if (current !== epoch) return;
       wait = retryDelay(++failures);
       if (savedLimit) limit.value = String(savedLimit);
-      feedback(note, '暂时无法更新任务，将自动重试。' + error.message, 'error');
+      notify('暂时无法更新任务，将自动重试。' + error.message, 'Unable to update tasks. Retrying automatically. ' + error.message, 'error');
     } finally {
       if (current === epoch) {
         busy = false;
@@ -176,17 +200,21 @@ export function taskCenter(request, labels, feedback, jobModel) {
       if (current !== epoch) return;
       const count = results.filter((item) => item.requested).length;
       for (const id of ids) selected.delete(id);
-      await refresh(undefined, '已请求停止 ' + count + ' 项。' + (count < ids.length ? '其余任务已结束或暂不可停止。' : ''));
+      await refresh(undefined, [
+        '已请求停止 ' + count + ' 项。' + (count < ids.length ? '其余任务已结束或暂不可停止。' : ''),
+        'Stop requested for ' + count + (count === 1 ? ' task. ' : ' tasks. ') +
+          (count < ids.length ? 'Other tasks have finished or cannot be stopped now. ' : ''),
+      ]);
     } catch (error) {
       if (current !== epoch) return;
       busy = false;
       selection();
-      feedback(note, error.message, 'error');
+      notify(error.message, error.message, 'error');
       poll.schedule(() => refresh(), 3000);
     }
   }
 
-  limit.addEventListener('change', () => refresh(Number(limit.value), '并发上限已保存。'));
+  limit.addEventListener('change', () => refresh(Number(limit.value), ['并发上限已保存。', 'Concurrency limit saved. ']));
   filter.addEventListener('change', () => { selected.clear(); confirmed = undefined; render(); selection(); });
   all.addEventListener('change', () => {
     selected.clear();
@@ -202,7 +230,7 @@ export function taskCenter(request, labels, feedback, jobModel) {
     selection();
   });
 
-  return (id) => {
+  function activate(id) {
     ++epoch;
     poll.cancel();
     panel = id;
@@ -215,10 +243,19 @@ export function taskCenter(request, labels, feedback, jobModel) {
     busy = false;
     failures = 0;
     if (panel) {
-      feedback(note, '正在读取任务…');
+      notify('正在读取任务…', 'Loading tasks…');
       render();
       selection();
       poll.schedule(() => refresh());
     }
+  }
+  activate.relocalize = () => {
+    if (!panel) return;
+    filterKey = undefined;
+    for (const row of rows.values()) row.relocalize();
+    render();
+    selection();
+    if (notice) feedback(note, t(notice.zh, notice.en), notice.level);
   };
+  return activate;
 }

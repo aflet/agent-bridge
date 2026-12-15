@@ -12,7 +12,8 @@ import { plannedCheckEvidence, plannedCheckSummary, runPlannedChecks } from './p
 import { awaitSlot } from './queue.mjs';
 import { activityTracker } from './progress.mjs';
 import { dshStream, startDsh } from './dsh.mjs';
-import { engineName } from './engines.mjs';
+import { dshIssue, dshLogLine } from './dsh-errors.mjs';
+import { engineName, harnessOptions } from './engines.mjs';
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
 
 const launcher = fileURLToPath(new URL('../skills/opencode-execute/scripts/run-opencode.ps1', import.meta.url));
@@ -66,7 +67,7 @@ async function run(job) {
     }
     child = harness ? await startDsh({
       workspace: job.workspace, env, noTestCode: job.noTestCode,
-      dshEffort: job.dshEffort, dshTeam: job.dshTeam, stopRequested: () => existsSync(job.stopRequest),
+      ...harnessOptions(job), stopRequested: () => existsSync(job.stopRequest),
       prompt: readFileSync(job.planFile, 'utf8') + '\n用简体中文简短汇报，只输出约定的逐行标签和交付路径。\n',
     }) : spawn('powershell.exe', [
       '-NoLogo', '-NoProfile', '-File', launcher,
@@ -135,9 +136,9 @@ async function run(job) {
     });
   }, 250);
 
-  child.stdout.on('data', (chunk) => log.write(chunk));
+  if (!harness) child.stdout.on('data', (chunk) => log.write(chunk));
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
-    log.write(chunk);
+    if (!harness) log.write(chunk);
     stderrTail = (stderrTail + chunk).slice(-1600);
   });
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -149,6 +150,7 @@ async function run(job) {
     }
     if (!event || typeof event !== 'object') return;
     if (harness) {
+      log.write(dshLogLine(event, line) + '\n');
       event = harness.observe(event);
       if (!event) return;
     }
@@ -190,7 +192,8 @@ async function run(job) {
     }
     if (event.type === 'error') {
       modelError = true;
-      active.problem ||= String(event.error?.data?.message ?? event.error?.message ?? engine + ' 报告了执行错误。').slice(0, 1600);
+      // Harness can emit a generic error before the final provider code.
+      if (!harness) active.problem ||= String(event.error?.data?.message ?? event.error?.message ?? engine + ' 报告了执行错误。').slice(0, 1600);
     }
   });
   child.on('error', (error) => {
@@ -200,7 +203,10 @@ async function run(job) {
   child.once('close', async (exitCode, signal) => {
     try {
       const stop = await active.stopTask;
-      const harnessError = harness?.failure(exitCode, signal);
+      const harnessError = harness?.failure(exitCode, signal, stderrTail);
+      if (harness && stderrTail.trim()) {
+        log.write(JSON.stringify({ type: 'stderr', message: dshIssue(stderrTail) || '已省略 Harness 诊断原文。' }) + '\n');
+      }
       active.exitCode = stop?.stopped ? null : exitCode;
       if (stop?.stopped) {
         active.status = 'stopped';
@@ -208,7 +214,7 @@ async function run(job) {
         active.summary = '';
       } else if (exitCode !== 0 || signal || modelError || harnessError) {
         active.status = active.observedExecution ? 'failed' : 'startup_failed';
-        active.problem ||= harnessError || stderrTail.trim() || engine + ' 进程异常退出。';
+        active.problem ||= harnessError || (!harness && stderrTail.trim()) || engine + ' 进程异常退出。';
         if (harness) active.summary = '';
       } else if (guardMarker && !existsSync(guardMarker)) {
         active.status = 'failed';

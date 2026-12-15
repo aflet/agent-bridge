@@ -1,10 +1,22 @@
 import { inheritedModel, modelPicker } from './model-view.mjs';
 import { engineName } from './engines.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
+import { t } from './i18n.mjs';
 
 const byId = (id) => document.getElementById(id);
+const messages = new Map([
+  ['正在读取项目模型…', 'Loading project models…'],
+  ['模型列表暂不可用，点击「读取」重试。', 'Model list unavailable. Select Load to try again.'],
+  ['请先选择项目或输入绝对路径。', 'Select a project or enter an absolute path.'],
+  ['检查时限须为 1 到 300 秒的整数。', 'Enter a whole number from 1 to 300 seconds.'],
+  ['正在读取项目…', 'Loading project…'], ['正在保存…', 'Saving…'],
+  ['引擎未保存，重载窗口后重试。', 'Engine not saved. Reload the window and try again.'],
+  ['Harness 设置未保存，重载窗口后重试。', 'Harness settings not saved. Reload the window and try again.'],
+  ['已保存，下次委托生效。', 'Saved. Applies to the next task.'],
+  ['已恢复全局设置。', 'Restored global settings.'],
+]);
 
-export function projectEditor(request, feedback, rememberNames) {
+export function projectEditor(request, showFeedback, rememberNames) {
   const scope = byId('scope-project');
   const defaults = byId('scope-global');
   const list = byId('project-list');
@@ -13,7 +25,7 @@ export function projectEditor(request, feedback, rememberNames) {
   const editor = byId('project-editor');
   const paused = byId('project-paused');
   const engine = byId('project-engine');
-  const harness = dshPicker('project', showEffective);
+  const harness = dshPicker('project', showEffective, request);
   const opencode = byId('project-opencode');
   const modelChoice = modelPicker({ project: true });
   const modelNote = byId('project-model-note');
@@ -39,7 +51,15 @@ export function projectEditor(request, feedback, rememberNames) {
   let loading = false;
   let catalogRequested = false;
   let modelRequest;
+  let harnessRequest;
   let editing = false;
+  let projects;
+  const notes = new Map();
+
+  function feedback(element, message, level) {
+    notes.set(element, { message, level });
+    showFeedback(element, t(message, messages.get(message) ?? message), level);
+  }
 
   function setBusy(busy) {
     editing = busy;
@@ -56,12 +76,17 @@ export function projectEditor(request, feedback, rememberNames) {
     byId('project-settings').hidden = !project;
   }
 
+  function renderOptions(value) {
+    list.replaceChildren(new Option(t('选择最近或已配置的项目', 'Select a recent or configured project'), ''),
+      ...projects.map((item) => new Option((item.saved ? t('已配置 · ', 'Configured · ') : '') + item.workspace, item.workspace)));
+    list.value = value;
+  }
+
   async function options(current) {
     const data = await request('opencode_project', { panel, action: 'list' });
     if (current !== revision) return;
-    list.replaceChildren(new Option('选择最近或已配置的项目', ''),
-      ...data.projects.map((item) => new Option((item.saved ? '已配置 · ' : '') + item.workspace, item.workspace)));
-    list.value = workspace || '';
+    projects = data.projects;
+    renderOptions(workspace || '');
   }
 
   async function open() {
@@ -82,7 +107,7 @@ export function projectEditor(request, feedback, rememberNames) {
   function showEffective() {
     const selected = engine.value || globalEngine;
     const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh);
-    const text = pending ? '待保存' : effective.enabled ? '当前生效' : '当前已暂停';
+    const text = pending ? t('待保存', 'Unsaved') : effective.enabled ? t('当前生效', 'Active') : t('当前已暂停', 'Paused');
     const fields = [text, engineName(selected)];
     if (selected === 'opencode' && engine.value === savedEngine) fields.push(modelChoice.describe(savedModel ?? globalModel));
     if (selected === 'dsh') fields.push(harness.describe(globalDsh));
@@ -90,12 +115,17 @@ export function projectEditor(request, feedback, rememberNames) {
     byId('project-effective').textContent = fields.join(' · ');
   }
 
+  function inheritedEngine() {
+    byId('project-engine-inherit').textContent = t('继承全局 · ', 'Inherit · ') + engineName(globalEngine);
+  }
+
   function showEngine(refresh = false) {
-    byId('project-engine-inherit').textContent = '继承全局 · ' + engineName(globalEngine);
+    inheritedEngine();
     opencode.hidden = (engine.value || globalEngine) === 'dsh';
     harness.inherit(globalDsh);
     harness.display(opencode.hidden, editing);
-    if (!opencode.hidden && !catalogRequested) modelRequest = loadModels(refresh);
+    if (opencode.hidden) harnessRequest = harness.load(panel, workspace, refresh);
+    else if (!catalogRequested || (refresh && !loading)) modelRequest = loadModels(refresh);
     modelChoice.setDisabled(editing || loading || opencode.hidden);
     showEffective();
   }
@@ -137,6 +167,7 @@ export function projectEditor(request, feedback, rememberNames) {
     const refresh = action === 'read' && (refreshModels || workspace === path);
     if (action === 'read') {
       ++catalogId;
+      harness.reset();
       catalogRequested = false;
       loading = false;
       editor.hidden = true;
@@ -206,13 +237,12 @@ export function projectEditor(request, feedback, rememberNames) {
       await read;
     } else {
       // Preserve unsaved project fields when a diagnostic points back to the same editor.
-      showEngine();
-      if (models && !opencode.hidden && !loading) modelRequest = loadModels(true);
+      showEngine(models);
     }
-    if (models && !opencode.hidden) await modelRequest;
+    if (models && !editor.hidden) await (opencode.hidden ? harnessRequest : modelRequest);
     if (!active() || byId('project-settings').hidden || input.value !== path) return;
     if (editor.hidden) input.focus();
-    else if (models) (opencode.hidden ? engine : byId('project-model')).focus();
+    else if (models) byId(opencode.hidden ? 'project-dsh-model' : 'project-model').focus();
     else (inherit.checked ? inherit : output).focus();
   }
 
@@ -222,6 +252,7 @@ export function projectEditor(request, feedback, rememberNames) {
   engine.addEventListener('change', () => showEngine());
   input.addEventListener('input', () => {
     ++catalogId;
+    harness.reset();
     loading = false;
     editor.hidden = true;
     workspace = undefined;
@@ -246,14 +277,27 @@ export function projectEditor(request, feedback, rememberNames) {
   function resetEditor(id) {
     ++revision;
     ++catalogId;
+    harness.reset();
     loading = false;
     panel = id;
     workspace = undefined;
+    projects = undefined;
+    notes.clear();
     mode(false);
     input.value = '';
     editor.hidden = true;
     feedback(note, '');
     setBusy(false);
   }
-  return { reset: resetEditor, setGlobalSelection, navigate, showGlobal };
+  // A language change must not re-read the project or replace draft values with
+  // the last saved settings, even while the model catalog is loading.
+  function relocalize() {
+    if (projects) renderOptions(list.value);
+    harness.relocalize();
+    modelChoice.relocalize();
+    inheritedEngine();
+    if (workspace && !editor.hidden) showEffective();
+    for (const [element, { message, level }] of notes) feedback(element, message, level);
+  }
+  return { reset: resetEditor, setGlobalSelection, navigate, showGlobal, relocalize };
 }

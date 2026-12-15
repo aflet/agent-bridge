@@ -41,10 +41,24 @@ test('插件、依赖锁、文档、服务与卡片版本一致，入口配置�
   assert.ok(doc.includes('当前版本 **' + version + '**'));
   assert.ok(doc.includes('## 版本记录\n\n- **' + version + '**') ||
             doc.includes('## 版本记录\r\n\r\n- **' + version + '**'));
-  if (packaged) assert.equal(fs.readFileSync(path.join(plugin, 'README.md'), 'utf8'), doc);
-  for (const file of ['src/card.mjs', 'src/server.mjs']) {
-    assert.ok(fs.readFileSync(path.join(project, file), 'utf8').includes("version: '" + version + "'"));
-  }
+  const overview = fs.readFileSync(path.join(project, 'docs/plugin-overview.md'), 'utf8');
+  if (packaged) assert.equal(fs.readFileSync(path.join(plugin, 'README.md'), 'utf8'), overview);
+  assert.ok(overview.length < 1200 && overview.length < doc.length / 3);
+  assert.ok(overview.startsWith('## Agent Bridge v' + version + '\n') ||
+            overview.startsWith('## Agent Bridge v' + version + '\r\n'));
+  assert.match(overview, /三步上手[\s\S]+Quick start[\s\S]+English guide/);
+  assert.match(overview, /侧栏版本号[\s\S]+check for updates/);
+  assert.match(manifest.description, /规划.*plans and reviews/);
+  assert.ok(manifest.suggestedPrompts.some(item => !/\p{Script=Han}/u.test(item)));
+  assert.match(overview, /OpenCode/);
+  assert.match(overview, /DeepSeek Harness/);
+  assert.doesNotMatch(overview, /opencode_(?:execute|await|delegate)|## 版本记录|安装与使用\s*\n/);
+  assert.equal(manifest.author.name, 'aflet');
+  assert.equal(manifest.license, 'MIT');
+  assert.equal(manifest.repository, 'https://github.com/aflet/agent-bridge');
+  assert.ok(manifest.suggestedPrompts.length > 0 && manifest.suggestedPrompts.length <= 3);
+  assert.ok(card.includes(version));
+  assert.ok(fs.readFileSync(path.join(plugin, 'bundle/server.mjs'), 'utf8').includes(version));
   const { runner } = read(path.join(plugin, 'mcp_config.json')).mcpServers;
   assert.ok(runner.args[0].endsWith('/bundle/server.mjs'));
   assert.deepEqual(runner.tools.opencode_execute_plan, { eager: true, background: 'off' });

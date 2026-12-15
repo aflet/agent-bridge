@@ -76,10 +76,15 @@ test('自检保留原有项目和全局检查项，仅探测所选引擎并说�
   for (const engine of ['dsh', 'opencode']) {
     for (const scope of [undefined, project]) {
       const report = await check({ engine, project: scope });
-      assert.equal(Object.keys(report).length, (engine === 'dsh' ? 5 : 6) + (scope ? 2 : 0));
+      assert.equal(Object.keys(report).length, 6 + (scope ? 2 : 0));
       assert.deepEqual(calls, engine === 'dsh' ? ['shell', 'dsh'] : ['shell', 'cli', 'models']);
       assert.match((report.models || report.cli).message, /未验证模型连接/);
       for (const item of Object.values(report)) {
+        if (item.id === 'credential') {
+          assert.equal(item.status, 'warning');
+          assert.match(item.message, /无法.*确认凭据/);
+          continue;
+        }
         if (item.id !== 'runtime' || process.platform === 'win32') assert.equal(item.status, 'ok', item.message);
       }
     }

@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import { setLanguage } from '../src/i18n.mjs';
+import { describeHarness } from '../src/dsh-view.mjs';
+import { dshModelPicker } from '../src/dsh-model-view.mjs';
+import { labels, phase, metrics, updateEvents, formatDuration } from '../src/activity-view.mjs';
+import { projectEditor } from '../src/project-view.mjs';
+import { taskCenter } from '../src/tasks-view.mjs';
+
+// Only the dynamic views are exercised here. No CLI, browser or model is used.
+function view(t) {
+  const elements = new Map();
+  class Element {
+    dataset = {};
+    items = [];
+    value = '';
+    listeners = {};
+    setAttribute(key, value) { this[key] = value; }
+    addEventListener(key, callback) { this.listeners[key] = callback; }
+    replaceChildren(...items) { this.items = items; }
+    append(...items) { this.items.push(...items); }
+  }
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const previous = { document: globalThis.document, Option: globalThis.Option };
+  globalThis.document = { getElementById: get, createElement: () => new Element(), addEventListener() {} };
+  globalThis.Option = class {
+    constructor(label, value) { this.textContent = label; this.value = value; }
+  };
+  t.after(() => {
+    setLanguage('zh-CN');
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  });
+  return get;
+}
+
+test('切换语言刷新同一组活动和耗时，仅翻译执行器生成的标签', (t) => {
+  const list = view(t)('events');
+  const activity = { steps: 1, tools: 2, startedAt: 1000, current: '等待 DeepSeek Harness 响应',
+    events: ['开始第 1 步', '运行命令失败', '项目自定义标签'].map((label) => ({ at: 1000, label })) };
+  const done = { status: 'done', activity, finishedAt: 62100 };
+  updateEvents(list, done);
+  assert.equal(list.items[0].items[1], '开始第 1 步');
+  setLanguage('en');
+  updateEvents(list, done);
+  assert.deepEqual(list.items.map(row => row.items[1]), ['Step 1 started', 'Command failed', '项目自定义标签']);
+  assert.equal(phase({ status: 'running', activity: { ...activity, startedAt: Date.now() } }), 'Waiting for DeepSeek Harness');
+  assert.equal(metrics(done), 'Elapsed 1m 1s · 1 step · 2 tool calls');
+  assert.equal(formatDuration(3_726_000), '1h 2m');
+  assert.equal(labels.done, 'Completed');
+  assert.equal(describeHarness({ dshEffort: 'max', dshTeam: false }), 'Harness default model · Reasoning Max · Team Off');
+  assert.equal(describeHarness({ dshModel: 'demo/route/flash', dshTeam: true }), 'demo/route/flash · Team On');
+  setLanguage('zh-CN');
+  assert.equal(labels.done, '执行完成');
+  assert.match(metrics(done), /1 分 1 秒/);
+});
+
+const feedback = (el, text) => { el.textContent = text; };
+const workspace = 'D:\\开发\\示例';
+
+test('Harness 空列表可保留默认选择，非法默认值不显示，恢复后展示完整无别名 ID', async (t) => {
+  const get = view(t);
+  const answers = [
+    { models: [], defaultModel: '' },
+    { models: ['demo/b'], defaultModel: { id: 'invalid' } },
+    { models: ['demo/route/flash'], defaultModel: 'demo/route/flash' },
+  ];
+  const picker = dshModelPicker('execution', async () => answers.shift(), () => assert.fail('unexpected save'));
+  const model = get('execution-dsh-model');
+  const info = get('execution-dsh-model-info');
+  const note = get('execution-dsh-feedback');
+  picker.setDisabled(false);
+  await picker.load('panel');
+  assert.equal(picker.value(), null);
+  assert.equal(model.items.length, 1);
+  assert.equal(info.hidden, true);
+  assert.match(note.textContent, /暂未列出/);
+  setLanguage('en');
+  picker.relocalize();
+  assert.match(note.textContent, /no available models/);
+  assert.equal(model.title, 'Harness default');
+  await get('execution-dsh-refresh').listeners.click();
+  assert.equal(note.dataset.level, 'error');
+  assert.equal(model.items.length, 1);
+  await get('execution-dsh-refresh').listeners.click();
+  assert.equal(note.hidden, true);
+  assert.equal(info.hidden, false);
+  assert.equal(model.title, 'Harness default · demo/route/flash');
+  assert.equal(model.value, '');
+  picker.render('demo/route/flash');
+  assert.equal(info.items.length, 1);
+  assert.equal(info.items[0].items[0].textContent, 'demo');
+  assert.equal(info.items[0].items[1], '/route/flash');
+});
+
+test('项目草稿的目录、命令、模型、推理等级、团队开关在切换语言时保留，且不重新请求', async (t) => {
+  const get = view(t);
+  const calls = [];
+  const editor = projectEditor(async (name, args) => {
+    calls.push(name);
+    if (name === 'opencode_list_models' && args.engine === 'dsh') return {
+      models: ['demo/route/flash'], names: { 'demo/route/flash': '中文名称' }, defaultModel: 'demo/route/flash',
+    };
+    if (name === 'opencode_list_models') return { models: ['demo/a'], names: { 'demo/a': '中文模型' }, variants: { 'demo/a': ['max'] } };
+    if (args.action === 'list') return { projects: [{ workspace, saved: true }] };
+    assert.equal(args.action, 'read');
+    return { workspace, overrides: { model: null, paused: false, outputDirectory: '原始目录' },
+      global: { engine: 'opencode', model: '', dshEffort: 'low', dshTeam: true }, effective: { enabled: true } };
+  }, feedback, () => {});
+  editor.reset('panel');
+  await get('scope-project').listeners.click();
+  get('project-path').value = workspace;
+  await get('project-load').listeners.click();
+  get('project-output').value = '输出草稿';
+  get('project-verifier').value = 'node 检查.js';
+  get('project-model').value = 'demo/a';
+  get('project-model').listeners.change();
+  get('project-variant').value = 'max';
+  get('project-engine').value = 'dsh';
+  get('project-engine').listeners.change();
+  await flush();
+  get('project-dsh-model').value = 'demo/route/flash';
+  get('project-dsh-model').listeners.change();
+  get('project-dsh-effort').value = 'high';
+  get('project-dsh-team-off').listeners.click();
+  const count = calls.length;
+  for (const language of ['en', 'zh-CN']) {
+    setLanguage(language);
+    editor.relocalize();
+    assert.equal(get('project-output').value, '输出草稿');
+    assert.equal(get('project-verifier').value, 'node 检查.js');
+    assert.equal(get('project-model').value, 'demo/a');
+    assert.equal(get('project-variant').value, 'max');
+    assert.equal(get('project-name').textContent, '中文模型');
+    assert.equal(get('project-engine').value, 'dsh');
+    assert.equal(get('project-dsh-model').value, 'demo/route/flash');
+    assert.equal(get('project-dsh-model').title, '中文名称 · demo/route/flash');
+    assert.equal(get('project-dsh-model').items[0].textContent,
+      (language === 'en' ? 'Inherit global model' : '继承全局模型') + ' · 中文名称 · demo/route/flash');
+    assert.equal(get('project-dsh-team-off')['aria-pressed'], 'true');
+    assert.equal(get('project-dsh-effort').value, 'high');
+    assert.equal(get('project-list').items[1].textContent, (language === 'en' ? 'Configured · ' : '已配置 · ') + workspace);
+    assert.match(get('project-effective').textContent, language === 'en' ? /Unsaved.*High.*Team Off/ : /待保存.*High.*团队 关闭/);
+  }
+  assert.equal(calls.length, count);
+});
+
+test('任务列表切换语言保留筛选、展开、批量确认状态和原始任务标题', async (t) => {
+  const get = view(t);
+  const item = { plan: '写入文件', ticket: 'abc', workspace, status: 'queued', canStop: true, position: 2 };
+  let reads = 0;
+  const tasks = taskCenter(async () => {
+    reads++;
+    return { items: [item, { ...item, ticket: 'def', workspace: 'D:\\other' }], limit: 3 };
+  }, labels, feedback, () => '自定义模型');
+  t.after(() => tasks());
+  tasks('panel');
+  await flush();
+  get('task-filter').value = workspace;
+  get('task-filter').listeners.change();
+  const [row] = get('task-list').items;
+  const [box, details] = row.items;
+  details.open = true;
+  box.checked = true;
+  box.listeners.change();
+  get('task-stop').listeners.click();
+  setLanguage('en');
+  tasks.relocalize();
+  assert.equal(get('task-filter').value, workspace);
+  assert.equal(get('task-list').items.length, 1);
+  assert.equal(get('task-list').items[0], row);
+  assert.ok(box.checked && details.open);
+  assert.equal(box['aria-label'], 'Select task 写入文件');
+  assert.equal(get('task-stop').textContent, 'Confirm stop (1)');
+  assert.equal(details.items[1].items[2].textContent, 'Model · 自定义模型');
+  assert.equal(reads, 1);
+});

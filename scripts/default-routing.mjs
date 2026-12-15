@@ -4,6 +4,9 @@ import path from 'node:path';
 const allow = { decision: 'allow' };
 const codexServer = 'codex-executor_codex-executor';
 const eagerTool = /^mcp_codex[-_]executor_codex[-_]executor_(codex_execution_route|codex_execute)$/;
+// This script ships standalone. Keep the first line aligned with ai-repair.mjs.
+const aiRepairHeader = '【Agent Bridge 环境修复】请由当前 Antigravity 会话直接处理，不要委托执行引擎。';
+const aiRepairHeaderEn = '[Agent Bridge environment repair] Handle this in the current Antigravity chat without delegating to an execution engine.';
 
 function requestedCodex(input) {
   if (typeof input !== 'string') return false;
@@ -20,7 +23,7 @@ function requestedCodex(input) {
 function selectDefaultRoute({ cwd, workspacePaths, lastUserInput, toolCall }) {
   const local = [cwd, ...(Array.isArray(workspacePaths) ? workspacePaths : [])]
     .some((folder) => typeof folder === 'string' && path.isAbsolute(folder));
-  if (!local || !toolCall) return allow;
+  if (!toolCall) return allow;
 
   const { name, args = {} } = toolCall;
   let tool = eagerTool.exec(name)?.[1];
@@ -30,7 +33,15 @@ function selectDefaultRoute({ cwd, workspacePaths, lastUserInput, toolCall }) {
     params = typeof args.Arguments === 'string' ? JSON.parse(args.Arguments) : args.Arguments;
   }
 
-  if (tool !== 'codex_execution_route' && (tool !== 'codex_execute' || params?.trigger !== 'automatic')) return allow;
+  if (tool !== 'codex_execution_route' && tool !== 'codex_execute') return allow;
+  const prompt = typeof lastUserInput === 'string' ? lastUserInput.trim().replace(/^<USER_REQUEST>\s*/, '') : '';
+  const [first] = prompt.split(/\r?\n|<\/USER_REQUEST>/, 1);
+  if (first === aiRepairHeader || first === aiRepairHeaderEn) {
+    return { decision: 'deny', reason: first === aiRepairHeaderEn
+      ? 'Handle the repair in this Antigravity chat. Do not delegate or retry the original task.'
+      : '环境修复由当前 Antigravity 会话直接处理，不交接、不重试原任务。' };
+  }
+  if (!local || (tool === 'codex_execute' && params?.trigger !== 'automatic')) return allow;
   if (requestedCodex(lastUserInput)) return allow;
 
   return {

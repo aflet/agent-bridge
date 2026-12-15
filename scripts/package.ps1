@@ -22,6 +22,7 @@ if (-not $Destination) { $Destination = Split-Path -Parent $root }
 $Destination = (Resolve-Path -LiteralPath $Destination).Path
 $target = Join-Path $Destination "Agent-Bridge-$version-安装包.zip"
 $doc = 'Agent Bridge 安装与使用.md'
+$overview = 'docs/plugin-overview.md'
 $files = @(
     'plugin.json', 'mcp_config.json', 'hooks.json', 'assets/logo.svg',
     'bundle/server.mjs', 'bundle/worker.mjs', 'bundle/card.html', 'bundle/file-delivery-hook.mjs',
@@ -40,7 +41,7 @@ try {
     $zip = [IO.Compression.ZipFile]::Open($staging, [IO.Compression.ZipArchiveMode]::Create, [Text.Encoding]::UTF8)
     try {
         foreach ($name in $files) {
-            $source = if ($name -eq 'README.md') { $doc } else { $name }
+            $source = if ($name -eq 'README.md') { $overview } else { $name }
             $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, (Join-Path $root $source), "opencode-executor/$name", [IO.Compression.CompressionLevel]::Optimal)
         }
@@ -51,7 +52,7 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($staging, $check, [Text.Encoding]::UTF8)
     $env:OPENCODE_TEST_PLUGIN = Join-Path $check 'opencode-executor'
     foreach ($name in $files) {
-        $source = if ($name -eq 'README.md') { $doc } else { $name }
+        $source = if ($name -eq 'README.md') { $overview } else { $name }
         $original = Get-ExecutorSha256 (Join-Path $root $source)
         $unpacked = Get-ExecutorSha256 (Join-Path $env:OPENCODE_TEST_PLUGIN $name)
         if ($original -ne $unpacked) { throw "ZIP content mismatch: $name" }

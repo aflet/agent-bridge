@@ -39,7 +39,8 @@ function simulate(html, version, keepOpen) {
       variants: { 'studio/auto/flash-preview-v1.0': ['low', 'high', 'max', 'long-level-name'.repeat(8)] } },
     opencode_project: { projects: [{ workspace }] },
     opencode_tasks: { items: [{ ...job, status: 'running', finishedAt: null, canStop: true }], limit: 3 },
-    opencode_history: { items: [job, { ...job, engine: 'opencode', ticket: 'b', status: 'failed', plan: '长标题'.repeat(30) }], page: 1, pages: 1, total: 2 },
+    opencode_history: { items: [job, { ...job, engine: 'opencode', ticket: 'b', status: 'failed', plan: '长标题'.repeat(30),
+      summary: '', exitCode: 1, acceptance: undefined, canRetry: true, retryEngine: 'dsh' }], page: 1, pages: 1, total: 2 },
     opencode_job_status: job,
     opencode_self_check: { checkedAt: Date.now(), engine: 'dsh', checks: [
       { title: '插件文件', status: 'ok', message: '运行版本 v' + version },
@@ -53,6 +54,9 @@ function simulate(html, version, keepOpen) {
   const frames = new Map();
   const errors = [];
   const requests = [];
+  const releaseText = '<img> Release notes\n' + 'long-version-note'.repeat(20);
+  const preview = 'The provider is unavailable. Suggest steps without requesting credentials.';
+  let prepared = 0;
   let finished = false;
   let stopRequested = false;
   addEventListener('message', ({ source, data: msg }) => {
@@ -72,24 +76,66 @@ function simulate(html, version, keepOpen) {
       } });
       else send({ method: 'ui/notifications/tool-result', params: { content: [], _meta: { opencodePanel: 'test' } } });
     } else if (msg.method === 'tools/call') {
+      if (msg.params.name === 'opencode_update') {
+        const { panel, action } = msg.params.arguments;
+        if (info.chat || panel !== 'test' || !['auto', 'check'].includes(action)) errors.push('update scope');
+        info.updates ??= [];
+        info.updates.push(action);
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          current: version, automatic: true, channel: 'stable', checkedAt: Date.now(),
+          available: { version: '99.0.0', notes: releaseText },
+        } } });
+        return;
+      }
       if (msg.params.name === 'opencode_switch') {
         info.engine = msg.params.arguments.engine ?? info.engine ?? 'opencode';
-        for (const key of ['dshEffort', 'dshTeam']) {
+        for (const key of ['dshModel', 'dshEffort', 'dshTeam', 'language']) {
           if (Object.hasOwn(msg.params.arguments, key)) info[key] = msg.params.arguments[key];
         }
         send({ id: msg.id, result: { content: [], structuredContent: { ...data.opencode_switch, engine: info.engine,
-          dshEffort: info.dshEffort, dshTeam: info.dshTeam } } });
+          language: info.language ?? 'zh-CN', dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_self_check' && info.language === 'en') {
+        send({ id: msg.id, result: { content: [], structuredContent: { checkedAt: Date.now(), engine: 'dsh', checks: [
+          { title: 'Provider configuration', status: 'warning', message: 'Check provider access.',
+            aiRepair: { token: 'preview-token', preview }, guide: 'Check your provider.',
+            link: { url: 'https://opencode.ai/docs/providers/' } },
+        ] } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_prepare_ai_repair') {
+        const { panel, token, confirm } = msg.params.arguments;
+        if (panel !== 'test' || token !== 'preview-token' || confirm !== true) errors.push('AI repair scope');
+        prepared++;
+        send({ id: msg.id, result: { content: [], structuredContent: { text: preview } } });
         return;
       }
       if (msg.params.name === 'opencode_project' && msg.params.arguments.action === 'read') {
         send({ id: msg.id, result: { content: [], structuredContent: {
-          workspace, global: { engine: info.engine, outputDirectory: '', dshEffort: info.dshEffort, dshTeam: info.dshTeam },
+          workspace, global: { engine: info.engine, outputDirectory: '', dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam },
           overrides: { outputDirectory: null, model: null },
           effective: { engine: info.engine, enabled: true },
         } } });
         return;
       }
-      if (msg.params.name === 'opencode_list_models' && info.engine === 'dsh') errors.push('unexpected model lookup');
+      if (msg.params.name === 'opencode_list_models' && msg.params.arguments.engine === 'dsh') {
+        const selected = 'magpie/auto/deepseek-v4.1-flash';
+        const other = 'provider/' + 'long-model-name'.repeat(8);
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          models: [selected, other], defaultModel: selected,
+          names: { [selected]: 'DeepSeek V4.1 Flash', [other]: 'DeepSeek V4.1 Flash' },
+        } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_list_models' && info.engine === 'dsh') errors.push('unexpected OpenCode lookup');
+      if (msg.params.name === 'opencode_job_status' && info.credentialFailure) {
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          status: 'startup_failed', engine: 'dsh', problem: 'MISSING_CREDENTIAL · 缺少 DEEPSEEK_API_KEY。',
+          canRetry: true, retryEngine: 'opencode',
+        } } });
+        return;
+      }
       if (msg.params.name === 'opencode_job_stop') {
         stopRequested = msg.params.arguments.ticket === job.ticket;
         send({ id: msg.id, result: { content: [], structuredContent: { ...job, status: 'stopping',
@@ -191,6 +237,9 @@ function simulate(html, version, keepOpen) {
       if (!chat) {
         verify(el, 'auto-execute');
         verify(el, 'execution-engine');
+        const versionBox = byId(el, 'plugin-version').getBoundingClientRect();
+        const menuBox = byId(el, 'ui-language').getBoundingClientRect();
+        if (menuBox.top > versionBox.bottom || menuBox.left < versionBox.right) errors.push('header fit ' + el.width);
         verify(el, 'execution-selection');
         const model = byId(el, 'execution-model');
         const label = byId(el, 'execution-selection');
@@ -199,19 +248,74 @@ function simulate(html, version, keepOpen) {
             || label.offsetHeight > model.offsetHeight) errors.push('model identity');
         verify(el, 'execution-variant');
         if (byId(el, 'execution-variant').value !== 'max' || byId(el, 'execution-variant').disabled) errors.push('variant');
-        if (byId(el, 'mode-label').textContent !== 'Orchestrator模式') errors.push('mode label');
+        if (byId(el, 'mode-label').textContent !== 'Orchestrator 模式') errors.push('mode label');
       }
     }
     if (requests.length) errors.push('unexpected automatic review');
-    if (byId(chatFrame, 'review-send') || byId(chatFrame, 'review-text')) errors.push('summary forwarding control');
     for (const el of panels) {
-      const engine = byId(el, 'execution-engine');
-      engine.value = 'dsh';
-      engine.dispatchEvent(new Event('change'));
+      const badge = byId(el, 'plugin-version');
+      if (badge.dataset.update !== 'true' || !byId(el, 'update-panel').hidden) errors.push('update badge');
+      badge.click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'update-channel');
+      const release = byId(el, 'update-release');
+      release.open = true;
+      verify(el, 'update-notes');
+      const notes = byId(el, 'update-notes');
+      if (notes.childElementCount || notes.textContent !== releaseText) errors.push('release notes');
+      byId(el, 'update-install').click();
+      verify(el, 'update-confirm');
+      if (!byId(el, 'update-prompt').textContent.includes('99.0.0')) errors.push('update version');
+      byId(el, 'update-cancel').click();
+      byId(el, 'update-close').click();
+      if (!byId(el, 'update-panel').hidden || frames.get(el.contentWindow).updates.join() !== 'auto,check') {
+        errors.push('update actions');
+      }
+    }
+    if (byId(chatFrame, 'review-send') || byId(chatFrame, 'review-text')) errors.push('summary forwarding control');
+    const failedChat = frame(270, 'light', true);
+    frames.get(failedChat.contentWindow).credentialFailure = true;
+    for (let n = 0; n < 20 && !byId(failedChat, 'retry-note').querySelector('.retry-switch'); n++) await wait();
+    verify(failedChat, 'retry-run');
+    const options = byId(failedChat, 'retry-note');
+    options.querySelector('.retry-switch').click();
+    verify(failedChat, 'retry-note');
+    if (!options.textContent.includes('仅本次改用 OpenCode') || !byId(failedChat, 'retry-run').disabled)
+      errors.push('inline retry confirmation');
+    options.querySelector('.utility').click();
+    if (byId(failedChat, 'retry-run').disabled) errors.push('inline retry cancel');
+    frames.delete(failedChat.contentWindow);
+    failedChat.remove();
+    for (const el of panels) {
+      if (!byId(el, 'engine-opencode').checked) errors.push('initial radio');
+      byId(el, 'engine-dsh').click();
     }
     await wait();
     for (const el of panels) {
       verify(el, 'execution-dsh-note');
+      verify(el, 'execution-dsh-model');
+      verify(el, 'execution-dsh-model-info');
+      if (!byId(el, 'engine-dsh').checked || byId(el, 'engine-opencode').checked) errors.push('switch engine');
+      const model = byId(el, 'execution-dsh-model');
+      if (model.options.length !== 3 || !byId(el, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) {
+        errors.push('Harness model defaults');
+      }
+      model.selectedIndex = 2;
+      model.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'execution-dsh-model-info');
+      if (!byId(el, 'execution-dsh-model-info').textContent.includes('provider/long-model-name')) errors.push('Harness selection');
+      const model = byId(el, 'execution-dsh-model');
+      model.selectedIndex = 1;
+      model.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      if (!byId(el, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('Harness reselect');
       verify(el, 'execution-dsh-effort');
       verify(el, 'execution-dsh-team-default');
       if (byId(el, 'execution-model').getClientRects().length) errors.push('visible OpenCode controls');
@@ -236,6 +340,9 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) {
       verify(el, 'project-engine');
       verify(el, 'project-dsh-note');
+      verify(el, 'project-dsh-model');
+      verify(el, 'project-dsh-model-info');
+      if (!byId(el, 'project-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/')) errors.push('project model inheritance');
       verify(el, 'project-dsh-effort');
       verify(el, 'project-dsh-team-default');
       if (!byId(el, 'project-dsh-effort').selectedOptions[0].textContent.includes('Max') ||
@@ -248,6 +355,18 @@ function simulate(html, version, keepOpen) {
       for (const el of panels) byId(el, id).click();
       await wait();
       for (const el of panels) verify(el, expected);
+      if (id === 'nav-history') {
+        for (const el of panels) byId(el, 'history-list').querySelector('.job:last-child').open = true;
+        await wait();
+        for (const el of panels) {
+          const row = byId(el, 'history-list').querySelector('.job:last-child');
+          row.querySelector('.retry-switch').click();
+          verify(el, 'history-list');
+          if (!row.textContent.includes('仅本次改用 DeepSeek Harness')) errors.push('history retry confirmation');
+          row.querySelector('.retry-options .utility').click();
+          row.open = false;
+        }
+      }
     }
     for (const el of panels) byId(el, 'run-check').click();
     await wait();
@@ -274,14 +393,72 @@ function simulate(html, version, keepOpen) {
       byId(el, 'scope-global').click();
     }
     await wait();
-    const engine = byId(panels[0], 'execution-engine');
-    engine.value = 'opencode';
-    engine.dispatchEvent(new Event('change'));
+    byId(panels[0], 'engine-opencode').click();
     await wait();
     verify(panels[0], 'execution-selection');
     if (byId(panels[0], 'execution-dsh-effort').getClientRects().length) errors.push('visible Harness controls');
     verify(panels[1], 'execution-dsh-note');
+    const output = byId(panels[1], 'output-options');
+    output.open = true;
+    verify(panels[1], 'output-directory');
+    verify(panels[1], 'retention-days');
+    output.open = false;
     for (const el of panels) verify(el, 'plugin-version');
+    const narrow = panels[2];
+    byId(narrow, 'nav-settings').click();
+    await wait();
+    verify(narrow, 'ui-language');
+    const language = byId(narrow, 'ui-language');
+    language.value = 'en';
+    language.dispatchEvent(new Event('change'));
+    await wait();
+    verify(narrow, 'execution-engine');
+    verify(narrow, 'execution-dsh-model-info');
+    if (!byId(narrow, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('change language kept selected model');
+    if (language.value !== 'en' || !/settings/i.test(byId(narrow, 'nav-settings').textContent)) errors.push('English settings');
+    byId(narrow, 'plugin-version').click();
+    await wait();
+    verify(narrow, 'update-install');
+    if (byId(narrow, 'update-title').textContent !== 'Plugin updates' ||
+        byId(narrow, 'update-check').textContent !== 'Check for updates') errors.push('English update');
+    byId(narrow, 'update-install').click();
+    verify(narrow, 'update-confirm');
+    if (!byId(narrow, 'update-prompt').textContent.includes('backed up')) errors.push('English update prompt');
+    byId(narrow, 'nav-history').click();
+    await wait();
+    if (!byId(narrow, 'update-panel').hidden) errors.push('stale update prompt');
+    const failed = byId(narrow, 'history-list').querySelector('.job:last-child');
+    failed.open = true;
+    await wait();
+    failed.querySelector('.retry-switch').click();
+    verify(narrow, 'history-list');
+    if (!failed.textContent.includes('Confirm retry')) errors.push('English retry');
+    byId(narrow, 'nav-diagnostics').click();
+    await wait();
+    byId(narrow, 'run-check').click();
+    await wait();
+    const checks = byId(narrow, 'check-list');
+    const ai = checks.querySelector('.check-actions button');
+    if (ai.textContent !== 'AI repair' || !checks.textContent.includes('Configure providers')) errors.push('English diagnostics');
+    ai.click();
+    verify(narrow, 'check-list');
+    const sendAI = checks.querySelector('.check-confirm button.primary');
+    if (sendAI.textContent !== 'Send to Antigravity' || checks.querySelector('.ai-preview').value !== preview ||
+        prepared || requests.length) errors.push('AI confirmation');
+    sendAI.click();
+    await wait();
+    verify(narrow, 'check-feedback');
+    if (prepared !== 1 || requests.length !== 1 || requests[0] !== preview ||
+        !byId(narrow, 'check-feedback').textContent.includes('Sent to this Antigravity chat')) errors.push('AI message');
+    byId(narrow, 'nav-settings').click();
+    await wait();
+    language.value = 'zh-CN';
+    language.dispatchEvent(new Event('change'));
+    await wait();
+    byId(narrow, 'nav-history').click();
+    await wait();
+    verify(narrow, 'history-list');
+    if (!byId(narrow, 'nav-history').textContent.includes('历史')) errors.push('locale restore');
     await hostCollapse;
     document.body.dataset.layout = errors.length ? errors.join(', ') : 'passed';
   })().catch((error) => { document.body.dataset.layout = error.message; });
@@ -299,7 +476,7 @@ test('浏览器加载打包卡片，检查会话状态、停止、自动收起�
       '<body><script>document.currentScript.remove();(' + simulate + ')(' + payload + ',' + JSON.stringify(version) + ', ' + keepInlineCardsOpen + ')</script>');
     const args = ['--headless', '--no-first-run', '--disable-gpu', '--disable-background-networking',
       '--disable-extensions', '--no-default-browser-check', '--user-data-dir=' + path.join(directory, 'profile'),
-      '--window-size=1080,920', '--virtual-time-budget=4200', '--dump-dom', pathToFileURL(fixture).href];
+      '--window-size=1080,920', '--virtual-time-budget=7500', '--dump-dom', pathToFileURL(fixture).href];
     if (process.env.OPENCODE_LAYOUT_PNG) args.unshift('--screenshot=' + path.resolve(process.env.OPENCODE_LAYOUT_PNG));
     const { stdout } = await promisify(execFile)(browser, args, { windowsHide: true, timeout: 60_000, maxBuffer: 3_000_000 });
     assert.match(stdout.slice(0, 1000), /data-layout="passed"/);

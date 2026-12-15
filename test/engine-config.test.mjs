@@ -186,7 +186,8 @@ test('环境自检只探测所选引擎，Harness 不读取 OpenCode 模型也�
   assert.equal(override.engine, 'opencode');
   assert.equal(override.checks.find((item) => item.id === 'models').status, 'ok', JSON.stringify(override.checks));
   assert.match(fs.readFileSync(path.join(bin, 'opencode-calls'), 'utf8'), /models/);
-  assert.equal(fs.readFileSync(calls, 'utf8').trim(), '--version');
+  assert.equal(report.checks.find((item) => item.id === 'credential').status, 'warning');
+  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), ['--version', '--profile headless --dump-config']);
   assert.deepEqual(s.jobs(), []);
   assert.deepEqual(fs.readdirSync(s.workspace), []);
 });

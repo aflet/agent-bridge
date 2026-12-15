@@ -94,7 +94,10 @@ test('确认后仅在插件找回 Harness，切换引擎、范围、面板、重
   const result = await request(a, 'repair', next);
   assert.equal(result.structuredContent?.ok, true, result.content[0].text);
   assert.equal(result.structuredContent.report.project.dshTeam, false);
-  assert.ok(result.structuredContent.report.checks.every((row) => row.status === 'ok'));
+  // The recovered executable supports --version only. Installation and
+  // undetermined credentials must have separate outcomes.
+  assert.equal(result.structuredContent.report.checks.find((row) => row.id === 'credential').status, 'warning');
+  assert.ok(result.structuredContent.report.checks.filter((row) => row.id !== 'credential').every((row) => row.status === 'ok'));
   assert.ok((await request(a, 'repair', next)).isError);
   await a.close();
   const b = await s.start();

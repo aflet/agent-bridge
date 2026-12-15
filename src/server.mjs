@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { opendir } from 'node:fs/promises';
@@ -11,7 +11,11 @@ import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
 import { listModels, modelCatalog, modelChoices, selfCheck } from './diagnostics.mjs';
+import { listDshModels } from './dsh.mjs';
+import { isDshModel } from './dsh-models.mjs';
+import { legacyDshIssue } from './dsh-errors.mjs';
 import { repairController } from './repair-controller.mjs';
+import { englishReport, englishRepairMessage } from './diagnostics-en.mjs';
 import { createRepairTools } from './repair-tools.mjs';
 import { historyPage, logMaintenance, retentionSchema } from './maintenance.mjs';
 import { requirements, acceptanceInstructions } from './requirements.mjs';
@@ -22,14 +26,23 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
+import pkg from '../package.json' with { type: 'json' };
+import { updateController, updateLocked } from './updates.mjs';
 
 const name = 'Agent Bridge';
 const uri = 'ui://opencode-executor/status.html';
-const serverInfo = { name: 'opencode-executor', version: '4.2.0' };
+const serverInfo = { name: 'opencode-executor', version: pkg.version };
 const server = new McpServer(serverInfo);
 const dataRoot = process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA) : path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'opencode-executor');
 const jobsRoot = path.join(dataRoot, 'jobs');
 const preferencesFile = path.join(dataRoot, 'preferences.json');
+const languageFile = path.join(dataRoot, 'language.json');
+function uiLanguage() {
+  try {
+    if (existsSync(languageFile) && readJson(languageFile)?.language === 'en') return 'en';
+  } catch { /* A damaged display preference must not block execution. */ }
+  return 'zh-CN';
+}
 const engineFile = path.join(dataRoot, 'engine.json');
 const harnessFile = path.join(dataRoot, 'harness.json');
 const modelFile = path.join(dataRoot, 'model.json');
@@ -50,6 +63,7 @@ const plannedRequest = {
 const workerLease = 30_000;
 const engineSchema = z.enum(['opencode', 'dsh']);
 const harnessSchema = z.object({
+  dshModel: z.string().refine((value) => value === '' || isDshModel(value), '无效的 Harness 模型标识。').nullable().optional(),
   dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
   dshTeam: z.boolean().nullable().optional(),
 });
@@ -143,11 +157,12 @@ function configuredOutputDirectory() {
 }
 
 // Optional client idempotency keys survive MCP reconnects. A new request has its own stop target.
-function jobTicket({ requestId, workspace, plan, model, outputDirectory, reviewOwner, engine }) {
+function jobTicket({ requestId, workspace, plan, model, dshModel, outputDirectory, reviewOwner, engine }) {
   if (!requestId) return randomUUID();
   if (reviewOwner === 'antigravity') return stableTicket([reviewOwner, requestId, workspace.toLowerCase()]);
   if (isDeliveryRequestId(requestId)) return stableTicket([requestId, workspace.toLowerCase()]);
-  const fields = [requestId, workspace.toLowerCase(), plan, model, outputDirectory];
+  const selected = engine === 'dsh' ? dshModel || '' : model;
+  const fields = [requestId, workspace.toLowerCase(), plan, selected, outputDirectory];
   if (engine === 'dsh') fields.push(engine);
   return stableTicket(fields);
 }
@@ -188,14 +203,21 @@ async function updateRecent(ticket, createdAt) {
   }
 }
 
-function createJob(ticket, { workspace, plan, engine, model, dshEffort, dshTeam, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
+function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
   const directory = path.join(jobsRoot, ticket);
   mkdirSync(jobsRoot, { recursive: true });
+  const updating = '正在安装 Agent Bridge 更新，请稍后再提交任务。';
+  if (updateLocked(dataRoot)) throw new Error(updating);
   try {
     mkdirSync(directory); // Atomic reservation across multiple MCP servers.
   } catch (error) {
     if (error.code === 'EEXIST') return false;
     throw error;
+  }
+  // Pair the visible job reservation with the installer's post-lock job scan.
+  if (updateLocked(dataRoot)) {
+    rmdirSync(directory);
+    throw new Error(updating);
   }
   const spec = reviewOwner ? undefined : requirements(plan);
   const noTestCode = forbidsTestCode(plan);
@@ -243,7 +265,7 @@ function createJob(ticket, { workspace, plan, engine, model, dshEffort, dshTeam,
   writeJson(path.join(directory, 'task.json'), {
     workspace, outputDirectory, engine, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
-    ...(engine === 'dsh' && harnessOptions({ dshEffort, dshTeam })),
+    ...(engine === 'dsh' && harnessOptions({ dshModel, dshEffort, dshTeam })),
     ...(reviewOwner && { reviewOwner }),
     ...(managedChecks?.length && { managedChecks }),
     ...(fileDelivery && { fileDelivery, handoffSource }),
@@ -355,14 +377,19 @@ function jobStatus(job, { includeResult = false } = {}) {
   if (['failed', 'startup_failed'].includes(state.status)) {
     const next = retryTicket(job.ticket);
     if (existsSync(path.join(jobsRoot, next, 'task.json'))) update.retryTicket = next;
-    else if (handoffPlan(job).trim()) update.canRetry = true;
+    else if (handoffPlan(job).trim()) {
+      update.canRetry = true;
+      // Old hosts silently ignore unknown arguments. Advertise the switch
+      // on the live status rather than guessing support from the task version.
+      update.retryEngine = job.engine === 'dsh' ? 'opencode' : 'dsh';
+    }
   }
   if (existsSync(job.result)) {
     update.finishedAt = Number.isFinite(state.finishedAt) ? state.finishedAt : statSync(job.result).mtimeMs;
   }
   if (['done', 'failed', 'startup_failed', 'unknown', 'stopped'].includes(state.status)) {
     if (typeof state.summary === 'string' && state.summary.trim()) update.summary = state.summary.trim();
-    if (typeof state.problem === 'string' && state.problem.trim()) update.problem = state.problem.trim();
+    if (typeof state.problem === 'string' && state.problem.trim()) update.problem = legacyDshIssue(job, state) || state.problem.trim();
   }
   return update;
 }
@@ -461,13 +488,34 @@ registerAppTool(server, 'opencode_open_panel', {
 }, handle(() => {
   const panel = randomUUID();
   panels.add(panel);
-  return respond('Agent Bridge 已打开。', { _meta: { opencodePanel: panel } });
+  return respond('Agent Bridge 已打开。', { _meta: { opencodePanel: panel, uiLanguage: uiLanguage() } });
+}));
+
+const update = updateController({
+  pluginRoot: fileURLToPath(new URL('../', import.meta.url)), dataRoot,
+  current: serverInfo.version, language: uiLanguage,
+});
+registerAppTool(server, 'opencode_update', {
+  description: '在侧栏查看 GitHub 版本、选择更新通道或确认安装指定版本。',
+  inputSchema: {
+    panel: ticketSchema,
+    action: z.enum(['status', 'auto', 'check', 'configure', 'install']),
+    channel: z.enum(['stable', 'beta']).optional(),
+    automatic: z.boolean().optional(),
+    version: z.string().max(64).optional(),
+  },
+  annotations: { destructiveHint: true, openWorldHint: true },
+  _meta: appOnly,
+}, handle(async ({ panel, ...args }) => {
+  requirePanel(panel);
+  return respond('Agent Bridge', { structuredContent: await update(args) });
 }));
 
 registerAppTool(server, 'opencode_switch', {
-  description: '设置执行引擎、OpenCode 模型、Harness 推理等级和团队协作、默认产物目录，查看最近一次执行状态。',
+  description: '设置执行引擎、各引擎的模型、Harness 推理等级和团队协作、默认产物目录，查看最近一次执行状态。',
   inputSchema: {
     panel: ticketSchema,
+    language: z.enum(['zh-CN', 'en']).optional(),
     enabled: z.boolean().optional(),
     engine: engineSchema.optional(),
     ...harnessSchema.shape,
@@ -476,11 +524,13 @@ registerAppTool(server, 'opencode_switch', {
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, enabled, engine, model, dshEffort, dshTeam, outputDirectory }) => {
+}, handle(({ panel, language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory }) => {
   requirePanel(panel);
-  if ([enabled, engine, model, dshEffort, dshTeam, outputDirectory].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
-  if (dshEffort !== undefined || dshTeam !== undefined) {
+  if ([language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if (language !== undefined) writeJson(languageFile, { language });
+  if (dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined) {
     const harness = selectedHarness();
+    if (dshModel !== undefined) harness.dshModel = dshModel;
     if (dshEffort !== undefined) harness.dshEffort = dshEffort;
     if (dshTeam !== undefined) harness.dshTeam = dshTeam;
     writeJson(harnessFile, harnessOptions(harness));
@@ -491,23 +541,29 @@ registerAppTool(server, 'opencode_switch', {
   if (outputDirectory !== undefined) writeJson(outputDirectoryFile, { directory: outputDirectory });
   const last = recentStatus();
   return respond('执行器设置', {
-    structuredContent: { ...globalSettings(), pluginVersion: serverInfo.version, last },
+    structuredContent: { ...globalSettings(), language: uiLanguage(), pluginVersion: serverInfo.version, last },
   });
 }));
 
-const loadCatalog = (directory) => listModels(launcher, modelSchema, directory);
-let getModels = modelCatalog(loadCatalog);
+function modelCatalogs() {
+  return {
+    opencode: modelCatalog(async (workspace) => modelChoices(await listModels(launcher, modelSchema, workspace))),
+    dsh: modelCatalog((workspace) => listDshModels({ workspace })),
+  };
+}
+let catalogs = modelCatalogs();
 registerAppTool(server, 'opencode_list_models', {
-  description: '查询本机 OpenCode 的模型名称、供应商、模型 ID 和可选执行等级。',
-  inputSchema: { panel: ticketSchema, workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
+  description: '按执行引擎查询本机模型名称、供应商和模型 ID。默认查询 OpenCode 及其可选执行等级。',
+  inputSchema: { panel: ticketSchema, engine: engineSchema.optional(), workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(async ({ panel, workspace, refresh }) => {
+}, handle(async ({ panel, engine = 'opencode', workspace, refresh }) => {
   requirePanel(panel);
   try {
-    const entries = await getModels(workspace && localDirectory(workspace), refresh);
-    return respond('OpenCode 模型列表', { structuredContent: modelChoices(entries) });
+    const catalog = await catalogs[engine](workspace && localDirectory(workspace), refresh);
+    return respond(engineName(engine) + ' 模型列表', { structuredContent: catalog });
   } catch {
+    if (engine === 'dsh') throw new Error('无法读取模型列表。请确认本机 DeepSeek Harness CLI 和 Headless 配置可用，再重新加载列表。');
     throw new Error('无法读取模型列表。请确认本机 OpenCode CLI 和供应商配置可用，再重新加载列表。');
   }
 }));
@@ -638,14 +694,14 @@ function environmentScope(workspace) {
 
 const environment = repairController({
   tools: repairTools,
-  context: environmentScope,
+  context: (workspace) => ({ ...environmentScope(workspace), language: uiLanguage() }),
   inspect({ engine, project, harness, model, issue }) {
     const pluginVersion = serverInfo.version;
     if (issue) return { engine, project, checks: [issue], checkedAt: Date.now(), pluginVersion };
     return selfCheck({ launcher, worker, dataRoot, modelSchema, selectedModel: () => model,
       project, harness, engine, pluginVersion });
   },
-  invalidate() { getModels = modelCatalog(loadCatalog); },
+  invalidate() { catalogs = modelCatalogs(); },
 });
 
 const checkScope = { panel: ticketSchema, workspace: z.string().trim().min(1).optional() };
@@ -656,7 +712,8 @@ registerAppTool(server, 'opencode_self_check', {
   _meta: appOnly,
 }, handle(async ({ panel, workspace }) => {
   requirePanel(panel);
-  return respond('环境自检', { structuredContent: await environment.check(panel, workspace) });
+  const report = await environment.check(panel, workspace);
+  return respond('环境自检', { structuredContent: uiLanguage() === 'en' ? englishReport(report) : report });
 }));
 
 registerAppTool(server, 'opencode_repair', {
@@ -666,8 +723,39 @@ registerAppTool(server, 'opencode_repair', {
   _meta: appOnly,
 }, handle(async (args) => {
   requirePanel(args.panel);
-  const result = await environment.repair(args);
+  const result = await environment.repair(args).catch((error) => {
+    if (uiLanguage() === 'en') throw new Error(englishRepairMessage(error.message));
+    throw error;
+  });
+  if (uiLanguage() === 'en') {
+    result.message = englishRepairMessage(result.message);
+    if (result.report) result.report = englishReport(result.report);
+  }
   return respond(result.message, { structuredContent: result });
+}));
+
+registerAppTool(server, 'opencode_prepare_ai_repair', {
+  description: '根据当前面板已确认的自检项生成脱敏修复请求。',
+  inputSchema: { ...checkScope, token: ticketSchema, confirm: z.literal(true) },
+  annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  _meta: appOnly,
+}, handle((args) => {
+  requirePanel(args.panel);
+  return respond('AI 修复', { structuredContent: environment.prepare(args) });
+}));
+
+server.registerTool('opencode_environment_repair', {
+  description: '仅按用户确认的环境修复编号执行一次指定修复并复检。禁止自行构造编号。',
+  inputSchema: z.object({ requestId: ticketSchema }).strict(),
+  annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  _meta: { ui: { visibility: ['model'] } },
+}, handle(async ({ requestId }) => {
+  try {
+    return respond(await environment.modelRepair(requestId));
+  } catch {
+    return respond(uiLanguage() === 'en' ? 'Repair unavailable. Run a new check in Agent Bridge. Do not retry.'
+      : '修复授权无效或当前无法修复。请从面板重新自检，不要重试。', { isError: true });
+  }
 }));
 
 registerAppTool(server, 'opencode_log_policy', {
@@ -681,41 +769,49 @@ registerAppTool(server, 'opencode_log_policy', {
 }));
 
 registerAppTool(server, 'opencode_job_retry', {
-  description: '使用原方案和执行配置重试失败任务，保留原任务记录。',
-  inputSchema: { ticket: ticketSchema },
+  description: '按原方案手动重试失败任务。默认沿用原配置，用户可仅为此次重试选择另一引擎，沿用该引擎的项目或全局设置。',
+  inputSchema: { ticket: ticketSchema, engine: engineSchema.optional() },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
   _meta: appOnly,
-}, handle(async ({ ticket }) => {
+}, handle(async ({ ticket, engine: requestedEngine }) => {
   const previous = loadJob(ticket);
   if (!['failed', 'startup_failed'].includes(readState(previous).status) || !existsSync(previous.result)) {
     throw new Error('只能重试启动失败或执行失败的任务。');
   }
+  const engine = requestedEngine ?? previous.engine;
   const next = retryTicket(ticket);
   if (!existsSync(path.join(jobsRoot, next))) {
-    if (!autoExecute()) throw new Error('Orchestrator模式已关闭。请在执行器设置中开启后重试。');
     const workspace = localDirectory(previous.workspace);
-    if (projects.get(workspace).overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
+    const project = projects.get(workspace, { engine });
+    if (!project.global.enabled) throw new Error('Orchestrator模式已关闭。请在执行器设置中开启后重试。');
+    if (project.overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
     const plan = handoffPlan(previous);
     if (!plan.trim()) throw new Error('未找到原始交接方案，请重新委托。');
-    const engine = engineSchema.parse(previous.engine);
-    const model = engine === 'opencode' ? modelSchema.parse(previous.model ?? '') : '';
+    // Only the model and engine-specific options follow the explicit switch.
+    // Never pick up a newly configured output path or additional commands.
+    const selection = engine === previous.engine ? previous : project.effective;
+    const model = engine === 'opencode' ? modelSchema.parse(selection.model ?? '') : '';
     const outputDirectory = path.resolve(workspace, previous.outputDirectory || defaultOutputDirectory);
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
-      ...(engine === 'dsh' && harnessOptions(harnessSchema.parse(previous))),
+      ...(engine === 'dsh' && harnessOptions(harnessSchema.parse(selection))),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     if (createJob(next, task)) startWorker(loadJob(next));
   }
   await confirmHandoff(next);
-  return respond('重试任务', { structuredContent: { ticket: next, ...historyItem(next) } });
+  const item = historyItem(next);
+  if (item.engine !== engine) {
+    throw new Error('此任务已用 ' + engineName(item.engine) + ' 重试，请在任务历史中查看重试记录。');
+  }
+  return respond('重试任务', { structuredContent: { ticket: next, ...item } });
 }));
 
 function conversationStatus(job) {
   const original = handoffPlan(job);
   const plan = planForDisplay(original);
   return respond(engineName(job.engine) + ' 执行状态', {
-    structuredContent: { ...jobStatus(job, { includeResult: true }), ...(plan ? { plan } : original && { planOmitted: true }) },
+    structuredContent: { ...jobStatus(job, { includeResult: true }), language: uiLanguage(), ...(plan ? { plan } : original && { planOmitted: true }) },
   });
 }
 
@@ -731,11 +827,12 @@ registerAppTool(server, 'opencode_job_status', {
   });
   const directory = path.join(jobsRoot, id);
   if (!ticket && !existsSync(path.join(directory, 'decision'))) {
-    return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting' } });
+    return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting', language: uiLanguage() } });
   }
   if (!existsSync(path.join(directory, 'task.json'))) {
     return respond('找不到任务记录。', {
-      structuredContent: { status: 'unknown', problem: '这张执行卡片的任务记录找不到。' },
+      structuredContent: { status: 'unknown', language: uiLanguage(), problem: uiLanguage() === 'en'
+        ? 'The task record for this card could not be found.' : '这张执行卡片的任务记录找不到。' },
     });
   }
   const result = conversationStatus(loadJob(id));
@@ -755,7 +852,7 @@ registerAppTool(server, 'opencode_job_stop', {
 }));
 
 function handoffResult(text, ticket = null) {
-  return respond(text, { _meta: { opencodeRun: { ticket } } });
+  return respond(text, { _meta: { opencodeRun: { ticket }, uiLanguage: uiLanguage() } });
 }
 
 const handoffSchema = z.object({
@@ -881,7 +978,7 @@ const executionResultShape = {
 function executionResult(job, state) {
   const result = {
     ticket: job.ticket, engine: job.engine, status: state.status, exitCode: state.exitCode ?? null,
-    artifacts: state.artifacts ?? [], report: state.summary ?? '', problem: state.problem ?? '',
+    artifacts: state.artifacts ?? [], report: state.summary ?? '', problem: legacyDshIssue(job, state) || state.problem || '',
   };
   const label = resultStates[result.status] ?? '状态未确认';
   const text = [

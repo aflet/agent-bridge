@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { dshStream, findDsh, probeDsh, startDsh } from '../src/dsh.mjs';
+import { dshStream, findDsh, listDshModels, probeDsh, probeDshCredential, startDsh } from '../src/dsh.mjs';
 import { activityTracker, toolExitCode, toolFailed } from '../src/progress.mjs';
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
 import { plugin } from './helpers.mjs';
@@ -135,7 +135,94 @@ const profile = [
   '  config: { unrelated: PRIVATE, expression: !!js ctx.placeholder }',
 ].join('\n');
 
-test('Harness 仅在指定选项时读取一次配置，保留模型与任务数，合并禁测钩子，始终只执行一次', async (t) => {
+function withModels(t) {
+  const opts = workspace(t);
+  const env = opts.env;
+  env.DSH_HOME = env.OPENCODE_TASK_TEMP;
+  env.DSH_FIXTURE_COUNT = path.join(env.DSH_HOME, 'calls');
+  env.DSH_FIXTURE_PROFILE = JSON.stringify([
+    { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'default', reasoningEffort: 'low' } },
+    { id: 'agent-team', config: { maxTasks: 8, defaultEnabled: false } },
+    { id: 'credentials', disabled: true },
+    { id: 'llm-deepseek', name: '@deepseek-ai/dsh-llm-deepseek-api-key', config: { models: [{ id: 'default' }] } },
+    { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai', config: { providers: { magpie: {
+      apiKeyEnv: 'PRIVATE_ROUTE_KEY', baseURL: 'https://PRIVATE.invalid',
+      models: [{ id: 'auto/group/flash', name: 'Flash' }, { id: 'auto/pro', name: 'Pro' }],
+    } } } },
+  ]);
+  return { ...opts, dshModel: 'magpie/auto/group/flash' };
+}
+
+test('Harness 模型列表仅读取本地配置，按选定路由检查凭据，未指定时跟随默认值', async (t) => {
+  const opts = withModels(t);
+  const { env } = opts;
+  env.DEEPSEEK_API_KEY = 'PRIVATE_default';
+  const catalog = await listDshModels(opts);
+  assert.deepEqual(catalog, {
+    models: [opts.dshModel, 'magpie/auto/pro', 'deepseek-official/default'],
+    names: { [opts.dshModel]: 'Flash', 'magpie/auto/pro': 'Pro' },
+    defaultModel: 'deepseek-official/default',
+  });
+  const missing = await probeDshCredential(opts);
+  assert.equal(missing.status, 'error');
+  assert.match(missing.message, /magpie\/auto\/group\/flash.*MISSING_CREDENTIAL/);
+  assert.doesNotMatch(missing.message, /DEEPSEEK_API_KEY|PRIVATE/);
+  await assert.rejects(startDsh(opts), /MISSING_CREDENTIAL/);
+  for (const dshModel of ['', undefined]) {
+    const result = await probeDshCredential({ ...opts, dshModel });
+    assert.equal(result.status, 'ok');
+    assert.match(result.message, /deepseek-official\/default/);
+  }
+  assert.equal(fs.readFileSync(env.DSH_FIXTURE_COUNT, 'utf8'), 'inspect\n'.repeat(5));
+  assert.deepEqual(fs.readdirSync(env.DSH_HOME), ['calls']);
+  assert.deepEqual(fs.readdirSync(opts.workspace), []);
+});
+
+test('显式 Harness 模型仅写入任务 patch，保留多段模型 ID、推理等级和团队选项，预检共用一次读取', async (t) => {
+  for (const dshEffort of [undefined, 'max']) {
+    const opts = withModels(t);
+    const { env } = opts;
+    env.PRIVATE_ROUTE_KEY = 'PRIVATE_present';
+    const initial = env.DSH_FIXTURE_PROFILE;
+    const result = await capture({ ...opts, dshEffort, dshTeam: true });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(env.DSH_FIXTURE_PROFILE, initial);
+    assert.equal(fs.readFileSync(env.DSH_FIXTURE_COUNT, 'utf8'), 'inspect\nrun\n');
+    const patch = fs.readFileSync(path.join(env.DSH_HOME, 'task.patch.yml'), 'utf8');
+    assert.deepEqual(parse(patch), [
+      { id: 'session-title-llm', disabled: true },
+      { id: 'agent-default-model', config: { provider: 'magpie', model: 'auto/group/flash', reasoningEffort: dshEffort ?? 'low' } },
+      { id: 'agent-team', config: { maxTasks: 8, defaultEnabled: true } },
+    ]);
+    assert.doesNotMatch(result.stdout + result.stderr + patch, /PRIVATE|apiKeyEnv|baseURL/);
+    assert.deepEqual(fs.readdirSync(opts.workspace), []);
+  }
+});
+
+test('选择后模型消失、动态替换或读取失败时禁止静默回退，不发送任务或写入 patch', async (t) => {
+  const opts = withModels(t);
+  const { env } = opts;
+  env.DEEPSEEK_API_KEY = 'PRIVATE_default';
+  env.PRIVATE_ROUTE_KEY = 'PRIVATE_present';
+  await assert.rejects(startDsh({ ...opts, dshModel: 'bad\ninput' }), /选项无效/);
+  assert.deepEqual(fs.readdirSync(env.DSH_HOME), []);
+  const initial = env.DSH_FIXTURE_PROFILE;
+  assert.ok((await listDshModels(opts)).models.includes(opts.dshModel));
+  for (const source of [initial.replace('auto/group/flash', 'removed'), '[PRIVATE', '[]']) {
+    env.DSH_FIXTURE_PROFILE = source;
+    const issue = await probeDshCredential(opts);
+    assert.equal(issue.status, 'error');
+    assert.equal(issue.invalidModel, true);
+    assert.doesNotMatch(issue.message, /PRIVATE|MISSING_CREDENTIAL/);
+    await assert.rejects(startDsh(opts), (error) => error.message === issue.message);
+  }
+  env.DSH_FIXTURE_DUMP_CODE = '1';
+  await assert.rejects(listDshModels(opts), /headless/);
+  assert.doesNotMatch(fs.readFileSync(env.DSH_FIXTURE_COUNT, 'utf8'), /run/);
+  assert.deepEqual(fs.readdirSync(env.DSH_HOME), ['calls']);
+});
+
+test('Harness 凭据预检和选项共用一次配置读取，保留模型与任务数，合并禁测钩子，始终只执行一次', async (t) => {
   for (const [dshEffort, dshTeam, noTestCode] of [
     [null, null, false], ['max', true, true], ['high', false, false], ['low', null, false],
     ['off', undefined, false], [null, false, false], [undefined, true, false],
@@ -148,7 +235,7 @@ test('Harness 仅在指定选项时读取一次配置，保留模型与任务数
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.problem, undefined);
     const calls = fs.readFileSync(env.DSH_FIXTURE_COUNT, 'utf8');
-    assert.equal(calls, dshEffort != null || dshTeam != null ? 'inspect\nrun\n' : 'run\n');
+    assert.equal(calls, 'inspect\nrun\n');
     const patch = path.join(env.OPENCODE_TASK_TEMP, noTestCode ? 'guard.patch.yml' : 'task.patch.yml');
     const content = fs.readFileSync(patch, 'utf8');
     assert.doesNotMatch(content + result.stderr + result.stdout, /PRIVATE|model-plugin|placeholder/);

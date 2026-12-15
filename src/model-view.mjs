@@ -1,3 +1,5 @@
+import { t, isEnglish } from './i18n.mjs';
+
 export const inheritedModel = '@inherit';
 
 const levelNames = new Map([
@@ -6,7 +8,7 @@ const levelNames = new Map([
 ]);
 
 function levelLabel(id) {
-  return levelNames.has(id) ? levelNames.get(id) + '（' + id + '）' : id;
+  return !isEnglish() && levelNames.has(id) ? levelNames.get(id) + '（' + id + '）' : id;
 }
 
 // Persist the exact CLI selection as one value so queued jobs and retries keep it.
@@ -18,7 +20,7 @@ export function modelPicker({ project = false, onChange } = {}) {
   let hasLevels = false;
 
   function describe(selection, names = catalog.names) {
-    if (!selection) return '跟随 OpenCode 默认';
+    if (!selection) return t('跟随 OpenCode 默认', 'OpenCode default');
     const name = names?.[selection.split('#', 1)[0]];
     return name ? name + ' · ' + selection : selection;
   }
@@ -43,13 +45,13 @@ export function modelPicker({ project = false, onChange } = {}) {
   function showLevels(saved = '') {
     const available = catalog.variants?.[model.value] ?? [];
     hasLevels = available.length > 0 || Boolean(saved);
-    let label = '模型默认';
-    if (model.value === inheritedModel) label = '继承全局等级';
-    else if (!model.value) label = '请先选择执行模型';
-    else if (!hasLevels) label = '模型默认（未提供其他等级）';
+    let label = t('模型默认', 'Model default');
+    if (model.value === inheritedModel) label = t('继承全局等级', 'Inherit global effort');
+    else if (!model.value) label = t('请先选择执行模型', 'Select a model first');
+    else if (!hasLevels) label = t('模型默认（未提供其他等级）', 'Model default (no other levels)');
     const options = available.map((id) => new Option(levelLabel(id), id));
     if (saved && !available.includes(saved)) {
-      options.push(new Option(levelLabel(saved) + ' · 已保存，未列出', saved));
+      options.push(new Option(levelLabel(saved) + t(' · 已保存，未列出', ' · Saved but unavailable'), saved));
     }
     level.replaceChildren(new Option(label, ''), ...options);
     level.value = saved;
@@ -61,8 +63,8 @@ export function modelPicker({ project = false, onChange } = {}) {
     const [base, variant] = selection.split('#');
     const ids = new Set(catalog.models);
     if (base && base !== inheritedModel) ids.add(base);
-    const options = [new Option('跟随 OpenCode 默认', '')];
-    if (project) options.unshift(new Option('继承全局模型', inheritedModel));
+    const options = [new Option(describe(''), '')];
+    if (project) options.unshift(new Option(t('继承全局模型', 'Inherit global model'), inheritedModel));
     model.replaceChildren(...options, ...Array.from(ids, (id) => new Option(describe(id), id)));
     model.value = base;
     showSelection();
@@ -82,5 +84,5 @@ export function modelPicker({ project = false, onChange } = {}) {
     showLevels(level.value);
     return onChange?.(value());
   });
-  return { render, value, setDisabled, describe };
+  return { render, value, setDisabled, describe, relocalize: () => render(value() || '') };
 }

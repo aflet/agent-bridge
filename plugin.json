@@ -3,9 +3,15 @@
   "name": "opencode-executor",
   "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "4.2.0",
-  "description": "Orchestrator模式由 Antigravity 编排与审查，按项目选择 OpenCode 或 DeepSeek Harness 后台执行。",
+  "version": "4.4.0",
+  "description": "Antigravity 规划与审查，执行引擎在后台工作。Antigravity plans and reviews. OpenCode or DeepSeek Harness runs the task.",
+  "author": { "name": "aflet", "url": "https://github.com/aflet" },
+  "homepage": "https://github.com/aflet/agent-bridge#readme",
+  "repository": "https://github.com/aflet/agent-bridge",
+  "license": "MIT",
+  "keywords": ["OpenCode", "DeepSeek Harness", "Orchestrator", "coding agent", "background tasks"],
   "suggestedPrompts": [
-    "/opencode-execute 用 Orchestrator模式执行当前方案"
+    "/opencode-execute 按当前方案实现改动，运行相关测试并汇报结果",
+    "/opencode-execute Map the project and explain how to run it without changing files."
   ]
 }

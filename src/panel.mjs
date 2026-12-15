@@ -1,12 +1,16 @@
 import { projectEditor } from './project-view.mjs';
 import { taskCenter } from './tasks-view.mjs';
-import { engineName, describeHarness } from './engines.mjs';
+import { engineName } from './engines.mjs';
+import { describeHarness } from './dsh-view.mjs';
+import { t, locale } from './i18n.mjs';
+import { notice } from './notice-view.mjs';
 import { live as active, formatDuration, metrics, phase, eventRows, setText, statusLabel } from './activity-view.mjs';
 import { visiblePoll } from './poll.mjs';
 import { diagnosticsView } from './diagnostics-view.mjs';
+import { retryJob, retryOptions } from './retry-view.mjs';
 
 function date(value) {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false });
+  return new Date(value).toLocaleString(locale(), { hour12: false });
 }
 
 function duration(item) {
@@ -34,7 +38,7 @@ function statusLevel(status) {
   return active.has(status) ? 'active' : '';
 }
 
-export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel, openLink, refreshModels }) {
+export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel, openLink, chat, refreshModels }) {
   const byId = (id) => document.getElementById(id);
   const sections = ['settings', 'tasks', 'history', 'diagnostics'];
   // Reuse the names already loaded by settings, without querying every job's workspace.
@@ -50,7 +54,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   const tasks = taskCenter(request, labels, feedback, jobModel);
   const retention = byId('retention-days');
   const retentionNote = byId('retention-feedback');
-  const diagnostics = diagnosticsView({ request, openLink, feedback, navigate, node, badge, date });
+  const diagnostics = diagnosticsView({ request, openLink, chat, feedback, navigate, node, badge, date });
   const list = byId('history-list');
   const historyNote = byId('history-feedback');
   const refresh = byId('history-refresh');
@@ -64,28 +68,34 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   let historyRequest = 0;
   const historyPoll = visiblePoll();
   let savedDays;
+  let savedPolicy;
   const rows = new Map();
+
+  function showPolicy(last) {
+    let message = savedDays ? t('每天自动检查一次', 'Checks daily') : t('自动清理已关闭', 'Automatic cleanup is off');
+    if (savedDays && last?.days === savedDays) {
+      message = t('上次检查 ', 'Last check ') + date(last.checkedAt) + t(' · 已清理 ', ' · Removed ') + last.removed + t(' 份', ' logs');
+      if (last.errors) message += t('有 ', ' · Skipped ') + last.errors + t(' 份记录无法处理，已跳过。', ' unreadable records.');
+    }
+    feedback(retentionNote, message);
+  }
 
   async function loadPolicy(days) {
     const current = generation;
     retention.disabled = true;
-    feedback(retentionNote, days === undefined ? '正在读取设置…' : '正在保存并检查日志…');
+    feedback(retentionNote, days === undefined ? t('正在读取设置…', 'Loading settings…') : t('正在保存并检查日志…', 'Saving and checking logs…'));
     try {
       const policy = await request('opencode_log_policy', { panel, ...(days !== undefined && { days }) });
       if (current !== generation) return;
       savedDays = policy.days;
       retention.value = String(savedDays);
       const last = policy.last;
-      let message = savedDays ? '每天自动检查一次' : '自动清理已关闭';
-      if (savedDays && last?.days === savedDays) {
-        message = '上次检查 ' + date(last.checkedAt) + ' · 已清理 ' + last.removed + ' 份';
-        if (last.errors) message += '有 ' + last.errors + ' 份记录无法处理，已跳过。';
-      }
-      feedback(retentionNote, message);
+      savedPolicy = policy;
+      showPolicy(last);
     } catch (error) {
       if (current !== generation) return;
       if (savedDays !== undefined) retention.value = String(savedDays);
-      feedback(retentionNote, '日志设置暂不可用。' + error.message, 'error');
+      feedback(retentionNote, t('日志设置暂不可用。', 'Log settings unavailable. ') + error.message, 'error');
     } finally {
       if (current === generation) retention.disabled = false;
     }
@@ -100,7 +110,9 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     projects.showGlobal();
     if (target === 'models') await refreshModels();
     if (!active() || byId('global-settings').hidden) return;
-    const field = byId(target === 'models' ? 'execution-model' : 'output-directory');
+    if (target === 'output') byId('output-options').open = true;
+    const modelId = byId('execution-opencode').hidden ? 'execution-dsh-model' : 'execution-model';
+    const field = byId(target === 'models' ? modelId : 'output-directory');
     (field.disabled ? byId('execution-engine') : field).focus();
   }
 
@@ -112,7 +124,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     const row = node('details', 'job');
     const summary = node('summary');
     const heading = node('span', 'job-heading');
-    const title = item.plan?.split('\n')[0] || '任务 ' + item.ticket.slice(0, 8);
+    const title = item.plan?.split('\n')[0] || t('任务 ', 'Task ') + item.ticket.slice(0, 8);
     const level = item.acceptance?.status === 'reported' ? 'reported' : statusLevel(item.status);
     heading.append(node('strong', '', title), badge(statusLabel(item, labels), level));
     const meta = node('span', 'job-meta muted', rowMeta(item));
@@ -141,14 +153,14 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     if (item.plan) details.append(node('p', '', item.plan));
     const fields = node('dl');
     for (const [label, value] of [
-      ['工作目录', item.workspace], ['执行器版本', item.pluginVersion ? 'v' + item.pluginVersion : '未记录'],
-      ['执行模型', item.workspace && jobModel(item)],
-      ['产物目录', item.outputDirectory], ['任务编号', item.ticket], ['重试来源', item.retryOf],
-      ['交接方式', item.handoffSource === 'fallback' ? '本地补交' : undefined],
-      ['执行统计', item.activity ? metrics(item) : undefined],
-      ['验收记录', item.status === 'done' ? item.acceptance?.message : undefined],
-      ['结束时间', item.finishedAt && date(item.finishedAt)], ['退出码', item.exitCode],
-      ['本机日志', item.logAvailable === undefined ? null : item.logAvailable ? '已保留' : '无日志'],
+      [t('工作目录', 'Workspace'), item.workspace], [t('执行器版本', 'Plugin version'), item.pluginVersion ? 'v' + item.pluginVersion : t('未记录', 'Not recorded')],
+      [t('执行模型', 'Model'), item.workspace && jobModel(item)],
+      [t('产物目录', 'Output folder'), item.outputDirectory], [t('任务编号', 'Task ID'), item.ticket], [t('重试来源', 'Retry of'), item.retryOf],
+      [t('交接方式', 'Handoff'), item.handoffSource === 'fallback' ? t('本地补交', 'Local fallback') : undefined],
+      [t('执行统计', 'Activity'), item.activity ? metrics(item) : undefined],
+      [t('验收记录', 'Review'), item.status === 'done' ? notice(item.acceptance?.message) : undefined],
+      [t('结束时间', 'Finished'), item.finishedAt && date(item.finishedAt)], [t('退出码', 'Exit code'), item.exitCode],
+      [t('本机日志', 'Local log'), item.logAvailable === undefined ? null : item.logAvailable ? t('已保留', 'Kept') : t('无日志', 'No log')],
     ]) {
       if (value != null) fields.append(node('dt', '', label), node('dd', '', String(value)));
     }
@@ -166,32 +178,42 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     }
     if (item.canRetry || item.canStop) {
       const actions = node('div', 'job-actions');
-      const actionLabel = item.canRetry ? '重试任务' : item.status === 'queued' ? '取消排队' : '停止执行';
+      const actionLabel = item.canRetry ? t('重试任务', 'Retry') : item.status === 'queued' ? t('取消排队', 'Cancel queued task') : t('停止执行', 'Stop');
       const button = node('button', 'utility' + (item.canRetry ? ' primary' : ''), actionLabel);
       button.type = 'button';
       actions.append(button);
-      if (item.canRetry) actions.append(node('span', 'muted', '沿用原方案和配置，先检查上次留下的改动。'));
+      const valid = () => section === 'history' && rows.get(item.ticket)?.item === item;
+      const options = item.canRetry && node('div', 'muted retry-options');
+      if (options) {
+        retryOptions(options, button, item, valid, act);
+        actions.append(options);
+      }
       const message = node('p', 'muted', item.stopProblem);
       message.setAttribute('role', 'status');
-      button.addEventListener('click', async () => {
-        if (button.disabled) return;
+      button.addEventListener('click', () => act());
+      async function act(engine) {
+        if (button.disabled || !valid()) return;
         const current = historyRequest;
         button.disabled = true;
-        button.textContent = item.canRetry ? '正在重试…' : '正在停止…';
+        if (options) options.hidden = true;
+        feedback(message, '');
+        button.textContent = item.canRetry ? t('正在重试…', 'Retrying…') : t('正在停止…', 'Stopping…');
         try {
-          const result = await request(item.canRetry ? 'opencode_job_retry' : 'opencode_job_stop', { ticket: item.ticket });
+          const ticket = item.canRetry ? await retryJob(request, item.ticket, engine)
+            : (await request('opencode_job_stop', { ticket: item.ticket })).ticket;
           if (current !== historyRequest) return;
-          await loadHistory(item.canRetry ? 1 : page, result.ticket || item.ticket);
+          await loadHistory(item.canRetry ? 1 : page, ticket || item.ticket);
         } catch (error) {
           if (current !== historyRequest) return;
           feedback(message, error.message, 'error');
           button.disabled = false;
+          if (options) options.hidden = false;
           button.textContent = actionLabel;
         }
-      });
+      }
       details.append(actions, message);
     } else if (item.retryTicket) {
-      details.append(node('p', 'muted job-result', '已创建重试任务 ' + item.retryTicket));
+      details.append(node('p', 'muted job-result', t('已创建重试任务 ', 'Retry created ') + item.retryTicket));
     }
     return details;
   }
@@ -207,8 +229,8 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
         try {
           const state = await request('opencode_job_status', { ticket: item.ticket });
           if (current !== historyRequest) return;
-          const { ticket, createdAt, workspace, outputDirectory, engine, model, logAvailable } = item;
-          const update = { ticket, createdAt, workspace, outputDirectory, engine, model, logAvailable, ...state };
+          const { ticket, createdAt, workspace, outputDirectory, engine, model, dshModel, dshEffort, dshTeam, logAvailable } = item;
+          const update = { ticket, createdAt, workspace, outputDirectory, engine, model, dshModel, dshEffort, dshTeam, logAvailable, ...state };
           if (item.status === update.status && item.canStop === update.canStop &&
               item.stopProblem === update.stopProblem && item.retry === update.retry &&
               (!row.open || JSON.stringify(item.activity) === JSON.stringify(update.activity)) &&
@@ -222,7 +244,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
         } catch { failed = true; }
       }));
       if (current !== historyRequest) return;
-      feedback(historyNote, failed ? '部分任务状态暂时无法读取，将自动重试。' : '');
+      feedback(historyNote, failed ? t('部分任务状态暂时无法读取，将自动重试。', 'Some task statuses are unavailable. Retrying automatically.') : '');
       pollRows(current);
     }, 5000);
   }
@@ -231,24 +253,24 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     const current = ++historyRequest;
     historyPoll.cancel();
     refresh.disabled = prev.disabled = next.disabled = true;
-    feedback(historyNote, '正在读取任务…');
+    feedback(historyNote, t('正在读取任务…', 'Loading tasks…'));
     try {
       const history = await request('opencode_history', { panel, page: target });
       if (current !== historyRequest) return;
       page = history.page;
       pages = history.pages;
-      byId('history-count').textContent = '本机任务 · ' + history.total;
+      byId('history-count').textContent = t('本机任务 · ', 'Local tasks · ') + history.total;
       const expanded = new Set([...rows.values()].filter(({ row }) => row.open).map(({ item }) => item.ticket));
       rows.clear();
       list.replaceChildren(...history.items.map((item) => renderRow(item, item.ticket === focusTicket || expanded.has(item.ticket))));
-      byId('history-page').textContent = '第 ' + page + ' / ' + pages + ' 页';
+      byId('history-page').textContent = t('第 ', 'Page ') + page + ' / ' + pages + t(' 页', '');
       byId('history-pager').hidden = pages < 2;
-      let note = history.total ? '' : '还没有任务。首次交接后，执行记录会显示在这里。';
-      if (history.unreadable) note += '已跳过 ' + history.unreadable + ' 条不完整记录。';
+      let note = history.total ? '' : t('还没有任务。首次交接后，执行记录会显示在这里。', 'No tasks yet. Your first handoff will appear here.');
+      if (history.unreadable) note += t('已跳过 ', 'Skipped ') + history.unreadable + t(' 条不完整记录。', ' incomplete records.');
       feedback(historyNote, note);
       pollRows(current);
     } catch (error) {
-      if (current === historyRequest) feedback(historyNote, '读取任务历史失败。' + error.message, 'error');
+      if (current === historyRequest) feedback(historyNote, t('读取任务历史失败。', 'Could not load history. ') + error.message, 'error');
     } finally {
       if (current === historyRequest) {
         refresh.disabled = false;
@@ -289,11 +311,17 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     panel = id;
     projects.reset(panel);
     select('settings', true);
-    savedDays = undefined;
+    savedDays = savedPolicy = undefined;
     page = pages = 1;
     rows.clear();
     list.replaceChildren();
     if (panel) void loadPolicy();
   }
-  return { reset, setGlobalSelection: projects.setGlobalSelection };
+  function relocalize() {
+    projects.relocalize();
+    tasks.relocalize();
+    if (savedPolicy) showPolicy(savedPolicy.last);
+    if (section !== 'diagnostics') diagnostics.close(true);
+  }
+  return { reset, relocalize, setGlobalSelection: projects.setGlobalSelection };
 }
