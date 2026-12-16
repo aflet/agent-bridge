@@ -76,6 +76,33 @@ test('开启协作后按需分工，允许独立交付，保留真实成员和�
   assert.equal(s.calls().at(-1).prompt, call.prompt);
 });
 
+test('失败后重试获得独立回传，原记录保留，重复取结果不重跑', windows, async t => {
+  const s = harness(t);
+  const a = await s.start();
+  await a.settings({ enabled: true, engine: 'dsh' });
+  const id = await submit(a, s, '首次失败');
+  const original = await a.call('await_result', { ticket: id });
+  assert.equal(original.structuredContent.status, 'failed');
+  fs.writeFileSync(path.join(s.workspace, 'retry-allowed'), '');
+  const b = await s.start();
+  const attempts = await Promise.all([a, b].map(client => client.call('job_retry', { ticket: id })));
+  assert.equal(attempts.filter(r => r.structuredContent?.created).length, 1);
+  const next = attempts[0].structuredContent.ticket;
+  assert.equal(next, attempts[1].structuredContent.ticket);
+  assert.equal(attempts[0].structuredContent.retryOf, id);
+  assert.equal((await a.status(next)).reviewReturned, undefined);
+  const response = await b.call('await_result', { ticket: next });
+  assert.equal(response.structuredContent.status, 'done');
+  assert.equal(response.structuredContent.retryOf, id);
+  assert.equal(response.structuredContent.ticket, next);
+  assert.match(response.content[0].text, /更新后的审查结论/);
+  assert.equal((await a.status(next)).reviewReturned, true);
+  assert.equal((await a.status(id)).status, 'failed');
+  assert.equal((await a.status(id)).retryTicket, next);
+  assert.deepEqual((await a.call('await_result', { ticket: next })).structuredContent, response.structuredContent);
+  assert.equal(s.calls().length, 2);
+});
+
 test('4.6.0 保存的强制选项在全局、项目和重试中均按开启处理，保留原始记录', windows, async t => {
   const s = harness(t);
   const a = await s.start();

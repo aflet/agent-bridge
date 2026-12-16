@@ -92,6 +92,8 @@ For the default Harness headless profile, Agent Bridge checks for `DEEPSEEK_API_
 
 **重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose **改用 OpenCode 重试** or **改用 DeepSeek Harness 重试**, and confirm. This sends the same plan to the selected engine using its current project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
 
+In the original chat, **Retry and review** sends the new ticket and a fixed review request to Antigravity. The host waits for that attempt and can post a new review using model tokens. The earlier reply stays in the conversation. Reopening the card follows the latest retry without sending a message. Use **Request review** for an existing retry, or **Copy review request** in History and paste it in the original conversation. Neither action runs the task again.
+
 Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, data directory and slash command stay the same for existing conversations. Harness uses a task-local overlay to disable the extra title generation request.
 
 ## Local data and permissions

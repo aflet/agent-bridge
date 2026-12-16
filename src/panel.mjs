@@ -7,7 +7,7 @@ import { notice } from './notice-view.mjs';
 import { live as active, formatDuration, metrics, phase, eventRows, setText, statusLabel } from './activity-view.mjs';
 import { visiblePoll } from './poll.mjs';
 import { diagnosticsView } from './diagnostics-view.mjs';
-import { retryJob, retryOptions } from './retry-view.mjs';
+import { copyReviewRequest, retryJob, retryOptions } from './retry-view.mjs';
 
 function date(value) {
   return new Date(value).toLocaleString(locale(), { hour12: false });
@@ -166,6 +166,16 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
       if (value != null) fields.append(node('dt', '', label), node('dd', '', String(value)));
     }
     details.append(fields);
+    // The sidebar can be opened from a different conversation. Never post
+    // from here on behalf of the original chat.
+    if (item.retryOf && item.reviewOwner === 'antigravity' && !item.retryTicket) {
+      const review = node('div', 'muted retry-options', item.reviewReturned
+        ? t('Antigravity 已读取重试结果。', 'Antigravity retrieved the retry result.')
+        : t('将审查请求粘贴到原会话即可审查这次重试，无需重新执行。',
+          'Paste the review request in the original chat to review this retry without running it again.'));
+      if (!item.reviewReturned) review.append(copyReviewRequest(item.ticket));
+      details.append(review);
+    }
     if (item.activity) {
       const events = node('ol', 'activity-events');
       events.append(...eventRows(item));
@@ -200,7 +210,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
         feedback(message, '');
         button.textContent = item.canRetry ? t('正在重试…', 'Retrying…') : t('正在停止…', 'Stopping…');
         try {
-          const ticket = item.canRetry ? await retryJob(request, item.ticket, engine)
+          const ticket = item.canRetry ? (await retryJob(request, item.ticket, engine)).ticket
             : (await request('opencode_job_stop', { ticket: item.ticket })).ticket;
           if (current !== historyRequest) return;
           await loadHistory(item.canRetry ? 1 : page, ticket || item.ticket);

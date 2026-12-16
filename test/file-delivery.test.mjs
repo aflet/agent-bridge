@@ -8,6 +8,7 @@ import { packaged, plugin, read, scenario, ticket } from './helpers.mjs';
 import { isFileDelivery } from '../src/file-delivery.mjs';
 import { evaluateReport } from '../src/outcome.mjs';
 import { aiRepairHeader, aiRepairHeaderEn, repairPreview, repairRequest } from '../src/ai-repair.mjs';
+import { reviewRequest } from '../src/retry-review.mjs';
 
 const hook = path.join(plugin, packaged ? 'bundle' : 'src', 'file-delivery-hook.mjs');
 const windows = { skip: process.platform !== 'win32' && '需要 Windows PowerShell' };
@@ -67,6 +68,21 @@ test('以交付意图识别跨类型文件任务，保留问答、聊天代码�
     '解释下面这个提示词\n~~~\n生成一个 PDF 文件\n~~~', 'Please paste the contents in this chat only',
     '这是之前的记录\n~~~\n先读要求\n生成 SVG 文件\n~~~\n看看有什么问题',
   ]) assert.equal(isFileDelivery(prompt), false, prompt);
+});
+
+test('重试审查只允许读取结果，不触发第二次执行', async t => {
+  const s = scenario(t);
+  for (const english of [true, false]) {
+    const chat = session(s, reviewRequest(randomUUID(), english));
+    assert.deepEqual(await chat.start(), {});
+    for (const toolCall of [{ name: planned }, { name: eager }, { name: 'call_mcp_tool',
+      args: { ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan', Arguments: '{}' } }]) {
+      assert.equal((await chat.event('PreToolUse', { toolCall })).decision, 'deny');
+    }
+    const toolCall = { name: 'mcp_opencode-executor_runner_opencode_await_result' };
+    assert.deepEqual(await chat.event('PreToolUse', { toolCall }), { decision: 'allow' });
+  }
+  assert.equal(reviewRequest(randomUUID() + '\nother'), '');
 });
 
 test('环境修复留在当前会话，摘要不触发文件交接，标题不授予修复权限', async (t) => {

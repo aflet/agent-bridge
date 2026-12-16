@@ -1921,6 +1921,101 @@ test('已重试的卡片可直接查看后续任务，不会重复提交', async
   assert.equal(ui.element('last').dataset.state, 'done');
 });
 
+const retryId = 'c9bb1e2a-4244-85a6-9abe-1dab00123456';
+const retryResult = { ...done, engine: 'dsh', reviewOwner: 'antigravity', ticket: retryId, retryOf: 'job' };
+
+test('原卡重试立即向当前会话发送新编号一次，后台轮询、重挂载和重复点击均不重发', async () => {
+  let started = 0;
+  let complete = false;
+  const messages = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_retry') {
+      started++;
+      return { ...retryResult, ...running, created: true };
+    }
+    assert.equal(name, 'opencode_job_status');
+    if (args.ticket === 'job') return { status: 'failed', canRetry: !started, retryTicket: started ? retryId : undefined,
+      reviewOwner: 'antigravity', engine: 'dsh', problem: 'private error' };
+    assert.equal(args.ticket, retryId);
+    return complete ? { ...retryResult, reviewReturned: true } : { ...retryResult, ...running };
+  }, { message(payload) { messages.push(payload); return {}; } });
+  await ui.open();
+  assert.equal(ui.element('retry-run').textContent, '重试并审查');
+  await Promise.all([ui.click('retry-run'), ui.click('retry-run')]);
+  assert.equal(started, 1);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, 'user');
+  const text = messages[0].content[0].text;
+  assert.match(text, /opencode_await_result/);
+  assert.ok(text.includes(retryId));
+  assert.doesNotMatch(text, /private error|opencode_execute_plan|\[SUCCESS\]/);
+  assert.match(ui.element('retry-review').items[0].textContent, /已向本会话发送/);
+  complete = true;
+  await ui.tick();
+  await ui.open();
+  assert.equal(ui.element('last').dataset.state, 'done');
+  assert.equal(ui.element('review-status').hidden, true);
+  assert.match(ui.element('retry-review').items[0].textContent, /已读取重试结果/);
+  assert.equal(messages.length, 1);
+  assert.equal(started, 1);
+  assert.equal(ui.timers.size, 0);
+});
+
+test('旧卡追踪多次重试，补发只读审查不重跑，不重复发送，拒收后可复制', async () => {
+  let sent = 0;
+  let copied;
+  const ui = card((name, args) => {
+    assert.equal(name, 'opencode_job_status');
+    if (args.ticket === retryId) return { ...retryResult, retryOf: 'second' };
+    return { status: 'failed', reviewOwner: 'antigravity', retryTicket: args.ticket === 'job' ? 'second' : retryId };
+  }, { message() { sent++; return { isError: true }; }, clipboard: { writeText(text) { copied = text; } } });
+  await ui.open();
+  assert.equal(sent, 0);
+  assert.equal(ui.element('last').dataset.state, 'done');
+  const area = ui.element('retry-review');
+  const send = control(area, '补发审查');
+  await Promise.all([send(), send()]);
+  assert.equal(sent, 1);
+  assert.match(area.items[0].textContent, /拒绝/);
+  await control(area, '复制审查请求')();
+  assert.ok(copied.includes(retryId));
+  assert.equal(ui.element('last').dataset.state, 'done');
+});
+
+test('改用另一引擎的并发重试只由创建者申请审查，超时不自动重发', async () => {
+  for (const created of [false, true]) {
+    let sent = 0;
+    const ui = card((name, args) => {
+      if (name === 'opencode_job_retry') {
+        assert.equal(args.engine, 'dsh');
+        return { ...retryResult, created };
+      }
+      return args.ticket === 'job' ? { status: 'failed', engine: 'opencode', retryEngine: 'dsh',
+        canRetry: true, reviewOwner: 'antigravity' } : retryResult;
+    }, { message() { sent++; throw new Error('timeout'); } });
+    await ui.open();
+    const options = ui.element('retry-note');
+    await control(options, '改用 DeepSeek Harness 重试')();
+    await control(options, '确认重试并审查')();
+    assert.equal(sent, created ? 1 : 0);
+    const review = ui.element('retry-review');
+    if (created) assert.match(review.items[0].textContent, /未确认/);
+    else assert.ok(control(review, '补发审查'));
+    assert.equal(ui.timers.size, 0);
+  }
+});
+
+test('不支持消息的会话仅提供手动复制请求，不误报已审查', async () => {
+  const ui = card([retryResult]);
+  await ui.open({ structuredContent: { status: 'accepted', ticket: retryId } });
+  const area = ui.element('retry-review');
+  assert.equal(area.hidden, false);
+  await control(area, '复制审查请求')();
+  assert.equal(area.items[1].selected, true);
+  assert.match(area.items[1].value, /opencode_await_result/);
+  assert.ok(area.items[1].value.includes(retryId));
+});
+
 test('历史记录可仅本次改用 Harness，离开历史后旧确认失效，保留原任务并展开重试任务', async () => {
   const attempts = [];
   const old = { ticket: 'first', status: 'failed', engine: 'opencode', createdAt: 1, workspace: 'C:\\projects' };

@@ -7,7 +7,7 @@ import { createPanelTools } from './panel.mjs';
 import { modelPicker } from './model-view.mjs';
 import { reportLevels, reportPrefix } from './report.mjs';
 import { defaultOutputTokens, engineName, outputTokenKey } from './engines.mjs';
-import { retryJob, retryOptions } from './retry-view.mjs';
+import { retryJob, retryOptions, retryReview } from './retry-view.mjs';
 import { dshPicker, dshSelection } from './dsh-view.mjs';
 import { t, locale, setLanguage } from './i18n.mjs';
 import { templateLabels } from './interface-text.mjs';
@@ -40,6 +40,11 @@ const title = document.getElementById('status-title');
 const planView = document.getElementById('handoff-plan');
 const planText = document.getElementById('handoff-plan-text');
 const reviewStatus = document.getElementById('review-status');
+const chat = {
+  supported: () => Boolean(app.getHostCapabilities?.()?.message?.text && typeof app.sendMessage === 'function'),
+  send: (text) => app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }, { timeout: 15_000 }),
+};
+const retryReviewView = retryReview(document.getElementById('retry-review'), chat);
 const resultView = document.getElementById('run-result');
 const refreshRunButton = document.getElementById('refresh-run');
 const stopButton = document.getElementById('stop-run');
@@ -52,6 +57,7 @@ let runTicket;
 let runExecution;
 let toolFinished = false;
 let successor;
+let retryWithReview = false;
 const poll = visiblePoll();
 let settingsVisible = false;
 let readingPanel = false;
@@ -142,7 +148,8 @@ function showStatus(job) {
   if (last.dataset.assurance !== (job.acceptance?.status ?? '')) last.dataset.assurance = job.acceptance?.status ?? '';
   if (last.dataset.state !== status) last.dataset.state = status;
   setText(last, text);
-  reviewStatus.hidden = Boolean(panel) || status !== 'done' || job.reviewOwner !== 'antigravity';
+  retryReviewView.show(panel ? undefined : job, runTicket);
+  reviewStatus.hidden = Boolean(panel || job.retryOf) || status !== 'done' || job.reviewOwner !== 'antigravity';
   setText(reviewStatus, reviewStatus.hidden ? '' : t('由 Antigravity 在本会话审查', 'Antigravity reviews results in this chat'));
   const fields = [locale(), status, job.engine, job.summary, job.problem, job.cleanupWarning, job.logError,
     job.acceptance?.message, job.reviewOwner, job.artifacts?.join('\n')];
@@ -335,13 +342,14 @@ function showRun(job) {
   showPlan(job);
   showStatus(job);
   successor = job.retryTicket;
+  retryWithReview = !successor && job.canRetry && job.reviewOwner === 'antigravity' && chat.supported();
   retryButton.hidden = !job.canRetry && !successor;
   retryButton.disabled = false;
-  setText(retryButton, successor ? t('查看重试', 'View retry') : t('重试任务', 'Retry'));
+  setText(retryButton, retryLabel());
   retryNote.hidden = !job.canRetry || Boolean(successor);
   if (!retryNote.hidden) {
     const ticket = runTicket;
-    retryOptions(retryNote, retryButton, job, () => runTicket === ticket && !successor, retryRun);
+    retryOptions(retryNote, retryButton, job, () => runTicket === ticket && !successor, retryRun, retryWithReview);
   }
   setText(title, engineName(job.engine) + (job.retryOf ? t(' 重试状态', ' retry status') : t(' 执行状态', ' status')) +
     (job.pluginVersion ? ' · v' + job.pluginVersion : ''));
@@ -363,7 +371,7 @@ function scheduleRunRefresh(target, status, failures = 0) {
   }, delay);
 }
 
-async function refreshRun(target, failures = 0) {
+async function refreshRun(target, failures = 0, visited = new Set()) {
   const current = ++generation;
   poll.cancel();
   refreshRunButton.disabled = true;
@@ -373,6 +381,13 @@ async function refreshRun(target, failures = 0) {
     if (job.ticket && typeof target !== 'string') {
       runTicket = job.ticket;
       runExecution = undefined;
+    }
+    // A remounted card receives the original receipt. Follow existing retry
+    // links without issuing another job or posting another chat message.
+    if (job.reviewOwner === 'antigravity' && job.retryTicket && !visited.has(job.retryTicket)) {
+      visited.add(runTicket);
+      runTicket = job.retryTicket;
+      return refreshRun(runTicket, 0, visited);
     }
     showRun(job);
     scheduleRunRefresh(runTicket ?? target, job.status, job.retry ? failures + 1 : 0);
@@ -389,6 +404,11 @@ async function refreshRun(target, failures = 0) {
   }
 }
 
+function retryLabel() {
+  if (successor) return t('查看重试', 'View retry');
+  return retryWithReview ? t('重试并审查', 'Retry and review') : t('重试任务', 'Retry');
+}
+
 async function retryRun(engine) {
   if (!runTicket || retryButton.hidden || retryButton.disabled) return;
   const current = ++generation;
@@ -398,16 +418,21 @@ async function retryRun(engine) {
   retryButton.textContent = successor ? t('正在读取…', 'Loading…') : t('正在重试…', 'Retrying…');
   stopFeedback.hidden = true;
   try {
-    const ticket = successor || await retryJob(request, runTicket, engine);
+    const previous = runTicket;
+    const retry = successor ? { ticket: successor } : await retryJob(request, previous, engine);
     if (current !== generation) return;
+    const { ticket } = retry;
     runTicket = ticket;
     successor = undefined;
     retryButton.hidden = retryNote.hidden = true;
     showStatus({ status: 'starting' });
+    if (retryWithReview && retry.created && retry.retryOf === previous && retry.reviewOwner === 'antigravity') {
+      void retryReviewView.send(ticket);
+    }
     await refreshRun(ticket);
   } catch (error) {
     if (current !== generation) return;
-    retryButton.textContent = successor ? t('查看重试', 'View retry') : t('重试任务', 'Retry');
+    retryButton.textContent = retryLabel();
     retryButton.disabled = false;
     retryNote.hidden = Boolean(successor);
     stopFeedback.textContent = error.message || String(error);
@@ -445,10 +470,7 @@ refreshRunButton.addEventListener('click', () => {
 const panelTools = createPanelTools({
   request, labels, feedback: showSettingsFeedback, resultLines,
   openLink: (url) => app.openLink({ url }),
-  chat: {
-    supported: () => Boolean(app.getHostCapabilities?.()?.message?.text && typeof app.sendMessage === 'function'),
-    send: (text) => app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }, { timeout: 15_000 }),
-  },
+  chat,
   refreshModels: () => confirmedEngine === 'dsh' ? harness.load(panel, undefined, true) : refreshModelCatalog(true),
   describeModel: modelChoice.describe,
   onSection(section) {
@@ -575,6 +597,7 @@ app.ontoolresult = (result) => {
   updates.reset(panel);
 };
 app.onteardown = async () => {
+  retryReviewView.show();
   updates.reset();
   harness.reset();
   panelTools.reset();

@@ -59,6 +59,8 @@ function simulate(html, version, keepOpen) {
   const frames = new Map();
   const errors = [];
   const requests = [];
+  const retryTicket = 'f6d08200-0000-8000-8000-123456789012';
+  const retryMessages = [];
   const releaseText = '<img> Release notes\n' + 'long-version-note'.repeat(20);
   const preview = 'The provider is unavailable. Suggest steps without requesting credentials.';
   let prepared = 0;
@@ -72,7 +74,7 @@ function simulate(html, version, keepOpen) {
       send({ id: msg.id, result: { protocolVersion: msg.params.protocolVersion,
         hostInfo: { name: 'layout', version: '1.0.0' }, hostCapabilities: { serverTools: {}, message: { text: {} } }, hostContext: { theme: info.theme } } });
     } else if (msg.method === 'ui/message') {
-      requests.push(msg.params.content[0].text);
+      (info.credentialFailure ? retryMessages : requests).push(msg.params.content[0].text);
       send({ id: msg.id, result: {} });
     } else if (msg.method === 'ui/notifications/initialized') {
       if (info.chat) send({ method: 'ui/notifications/tool-result', params: {
@@ -135,10 +137,17 @@ function simulate(html, version, keepOpen) {
         return;
       }
       if (msg.params.name === 'opencode_list_models' && info.engine === 'dsh') errors.push('unexpected OpenCode lookup');
+      if (info.credentialFailure && (msg.params.name === 'opencode_job_retry' ||
+          (msg.params.name === 'opencode_job_status' && msg.params.arguments.ticket === retryTicket))) {
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          ...job, ticket: retryTicket, retryOf: job.ticket, created: true,
+        } } });
+        return;
+      }
       if (msg.params.name === 'opencode_job_status' && info.credentialFailure) {
         send({ id: msg.id, result: { content: [], structuredContent: {
           status: 'startup_failed', engine: 'dsh', problem: 'MISSING_CREDENTIAL · 缺少 DEEPSEEK_API_KEY。',
-          canRetry: true, retryEngine: 'opencode',
+          canRetry: true, retryEngine: 'opencode', reviewOwner: 'antigravity',
         } } });
         return;
       }
@@ -308,6 +317,13 @@ function simulate(html, version, keepOpen) {
       errors.push('inline retry confirmation');
     options.querySelector('.utility').click();
     if (byId(failedChat, 'retry-run').disabled) errors.push('inline retry cancel');
+    if (retryMessages.length) errors.push('retry request before click');
+    byId(failedChat, 'retry-run').click();
+    for (let n = 0; n < 20 && !byId(failedChat, 'retry-review').textContent.includes('已向本会话发送'); n++) await wait();
+    verify(failedChat, 'retry-review');
+    if (retryMessages.length !== 1 || !retryMessages[0].includes(retryTicket) ||
+        !retryMessages[0].includes('opencode_await_result') || retryMessages[0].includes(job.summary) ||
+        !byId(failedChat, 'retry-review').textContent.includes('已向本会话发送')) errors.push('inline retry review');
     frames.delete(failedChat.contentWindow);
     failedChat.remove();
     for (const el of panels) {

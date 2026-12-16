@@ -6,6 +6,7 @@ import { deliveryRequestId, inDeliveryWorkspace, isDeliveryRequestId, isFileDeli
 import { readJson, writeWorkerJson } from './jobs.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
 import { aiRepairHeader, aiRepairHeaderEn } from './ai-repair.mjs';
+import { reviewHeader, reviewHeaderEn } from './retry-review.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan)$/;
@@ -139,6 +140,12 @@ function routeFileDelivery(input) {
   // The header can only suppress delegation. It never approves a repair,
   // supplies a request ID or grants permission to execute a command.
   const [first] = prompt.split(/\r?\n/, 1);
+  if (first === reviewHeader || first === reviewHeaderEn) {
+    if (!tool) return {};
+    return { decision: 'deny', reason: first === reviewHeaderEn
+      ? 'Review the existing retry with opencode_await_result. Do not run the task again.'
+      : '请用 opencode_await_result 读取已有重试结果，不要重复委托。' };
+  }
   if (first === aiRepairHeader || first === aiRepairHeaderEn) {
     if (!tool) return {};
     return { decision: 'deny', reason: first === aiRepairHeaderEn

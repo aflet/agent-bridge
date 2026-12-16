@@ -393,7 +393,10 @@ function jobStatus(job, { includeResult = false } = {}) {
     if (state.stopProblem) update.stopProblem = state.stopProblem;
   }
   if (state.retry) update.retry = true;
-  if (job.retryOf) update.retryOf = job.retryOf;
+  if (job.retryOf) {
+    update.retryOf = job.retryOf;
+    if (existsSync(path.join(job.directory, 'review-returned'))) update.reviewReturned = true;
+  }
   if (['failed', 'startup_failed'].includes(state.status)) {
     const next = retryTicket(job.ticket);
     if (existsSync(path.join(jobsRoot, next, 'task.json'))) update.retryTicket = next;
@@ -807,6 +810,7 @@ registerAppTool(server, 'opencode_job_retry', {
   }
   const engine = requestedEngine ?? previous.engine;
   const next = retryTicket(ticket);
+  let created = false;
   if (!existsSync(path.join(jobsRoot, next))) {
     const workspace = localDirectory(previous.workspace);
     const project = projects.get(workspace, { engine });
@@ -825,14 +829,15 @@ registerAppTool(server, 'opencode_job_retry', {
       maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
       ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
-    if (createJob(next, task)) startWorker(loadJob(next));
+    created = createJob(next, task);
+    if (created) startWorker(loadJob(next));
   }
   await confirmHandoff(next);
   const item = historyItem(next);
   if (item.engine !== engine) {
     throw new Error('此任务已用 ' + engineName(item.engine) + ' 重试，请在任务历史中查看重试记录。');
   }
-  return respond('重试任务', { structuredContent: { ticket: next, ...item } });
+  return respond('重试任务', { structuredContent: { ticket: next, created, ...item } });
 }));
 
 function conversationStatus(job) {
@@ -996,6 +1001,7 @@ const resultStates = {
 };
 const executionResultShape = {
   ticket: ticketSchema,
+  retryOf: ticketSchema.optional(),
   engine: engineSchema,
   status: z.enum(['done', 'stopped', 'startup_failed', 'failed', 'unknown']),
   exitCode: z.number().int().nullable(),
@@ -1014,12 +1020,16 @@ function executionResult(job, state) {
   const { team, testBlocked, repeatBlocked, teamBlocked } = state.activity ?? {};
   const result = {
     ticket: job.ticket, engine: job.engine, status: state.status, exitCode: state.exitCode ?? null,
+    ...(job.retryOf && { retryOf: job.retryOf }),
     artifacts: state.artifacts ?? [], report: state.summary ?? '', problem: legacyDshIssue(job, state) || state.problem || '',
     ...(team && { team }), ...(testBlocked && { testBlocked }), ...(repeatBlocked && { repeatBlocked }),
     ...(teamBlocked && { teamBlocked }),
   };
   const label = resultStates[result.status] ?? '状态未确认';
   const text = [
+    ...(job.retryOf ? [
+      '重试任务 ' + job.ticket + '，上一次任务 ' + job.retryOf + '。请按本次结果在原会话追加更新后的审查结论，区分两次执行，不要重新执行。',
+    ] : []),
     engineName(job.engine) + ' ' + label + (result.exitCode === null ? '。' : '，退出码 ' + result.exitCode + '。'),
     ...(team ? ['实际参与 ' + team.total + ' 个智能体（主智能体 1 个，子智能体 ' + team.members.length + ' 个）',
       ...team.members.map((m, i) => [m.name || '子智能体 ' + (i + 1), m.role, resultStates[m.status]].filter(Boolean).join(' · '))] : []),
@@ -1063,7 +1073,13 @@ server.registerTool('opencode_await_result', {
 }, handle(async ({ ticket }, context) => {
   const job = loadJob(ticket);
   if (job.reviewOwner !== 'antigravity' || !existsSync(job.decision)) throw new Error('缺少已登记的 Orchestrator 任务。');
-  return executionResult(job, await waitForExecution(job, context?.signal));
+  const reply = executionResult(job, await waitForExecution(job, context?.signal));
+  if (job.retryOf) {
+    // The host retrieved the result. This does not certify the model's review.
+    try { writeFileSync(path.join(job.directory, 'review-returned'), '', { flag: 'wx' }); }
+    catch { /* A repeated read or a failed receipt must not prevent delivery. */ }
+  }
+  return reply;
 }));
 
 logs.schedule();
