@@ -245,7 +245,7 @@ async function refreshPanel(changes = {}) {
     if (live.has(state.last?.status) || (state.last?.status === 'unknown' && !state.last.acceptance)) wait = 2500;
     confirmedEnabled = toggle.checked = state.enabled;
     showSettingsFeedback(document.getElementById('switch-feedback'), '');
-    setText(document.getElementById('plugin-version'), 'v' + (state.pluginVersion || pkg.version));
+    setText(document.getElementById('plugin-current'), 'v' + (state.pluginVersion || pkg.version));
     const nextEngine = state.engine ?? 'opencode';
     const loadCatalog = !panelReady || confirmedEngine !== nextEngine;
     confirmedEngine = nextEngine;
@@ -517,7 +517,7 @@ app.ontoolresult = (result) => {
     confirmedOutputDirectory = '';
     outputDirectorySupported = false;
     toggle.checked = false;
-    document.getElementById('plugin-version').textContent = 'v' + pkg.version;
+    document.getElementById('plugin-current').textContent = 'v' + pkg.version;
     showStatus({ status: 'pending' });
     outputDirectoryInput.value = '';
     showSettingsFeedback(engineFeedback, '');

@@ -24,9 +24,11 @@ Tasks in the same directory queue up. You can set a concurrency limit across pro
 
 Download the plugin ZIP for your version from [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest). Extract it and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. For upgrades from 4.3.x or earlier, wait for active tasks to finish and install the complete ZIP once. The automatically generated source archives require a build.
 
-Starting with 4.4.0, click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. By default the first settings visit each day checks this repository's public releases. A purple dot signals an available update. You can turn off automatic checks. No model is called and no project or task data is sent.
+Starting with 4.4.0, click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. By default the first settings visit each day checks this repository's public releases. You can turn off automatic checks. No model is called and no project or task data is sent.
 
-![Example of the update panel in Chinese and the activation notice in English after reloading](docs/agent-bridge-4.4.0.png)
+Starting with 4.4.2, a badge shows the available version beside the running version. Click the badge to review the release, then choose **Update now** and confirm. **Installing…** changes to **Reload needed** when the new files are ready. Reload the window to activate the update. If you are upgrading from 4.4.0 or 4.4.1, click the version next to the purple dot and choose **Install**.
+
+![Update badge in a narrow Chinese sidebar and release notes in English, using sample version numbers](docs/agent-bridge-4.4.2.png)
 
 Confirm the version to download the ZIP. The updater verifies the published SHA-256, contents and plugin identity, backs up the installed plugin and its data under `%USERPROFILE%\.gemini\plugin_backups`, and attempts rollback on failure. Protect backups like your local task history. Queued and running tasks block installation. The app stays open until you reload it. After an in-app upgrade, open Settings again. The sidebar confirms the change once the running version matches the installed package. Use manual installation for source checkouts and custom plugin locations.
 

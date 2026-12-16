@@ -82,8 +82,9 @@ function simulate(html, version, keepOpen) {
         info.updates ??= [];
         info.updates.push(action);
         send({ id: msg.id, result: { content: [], structuredContent: {
-          current: version, automatic: true, channel: 'stable', checkedAt: Date.now(),
-          available: { version: '99.0.0', notes: releaseText },
+          current: version, automatic: true, channel: info.preview ? 'beta' : 'stable', checkedAt: Date.now(),
+          ...(info.pending ? { installed: info.preview } :
+            { available: { version: info.preview || '99.0.0', notes: releaseText } }),
         } } });
         return;
       }
@@ -220,7 +221,7 @@ function simulate(html, version, keepOpen) {
 
   (async () => {
     const hostCollapse = verifyHostCollapse();
-    for (let n = 0; n < 25 && (!panels.every((el) => byId(el, 'plugin-version').textContent) ||
+    for (let n = 0; n < 25 && (!panels.every((el) => byId(el, 'plugin-current').textContent) ||
         byId(chatFrame, 'last').dataset.state !== 'running'); n++) await wait();
     verify(chatFrame, 'stop-run');
     if (!byId(chatFrame, 'status-title').textContent.includes('DeepSeek Harness')) errors.push('inline engine');
@@ -233,7 +234,7 @@ function simulate(html, version, keepOpen) {
     if (byId(chatFrame, 'last').dataset.state !== 'stopped' || !byId(chatFrame, 'stop-run').hidden) errors.push('inline stopped');
     for (const { el, chat } of frames.values()) {
       verify(el, chat ? 'run-result' : 'execution-model');
-      if (!chat && byId(el, 'plugin-version').textContent !== 'v' + version) errors.push('version');
+      if (!chat && byId(el, 'plugin-current').textContent !== 'v' + version) errors.push('version');
       if (!chat) {
         verify(el, 'auto-execute');
         verify(el, 'execution-engine');
@@ -255,7 +256,10 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) {
       const badge = byId(el, 'plugin-version');
       if (badge.dataset.update !== 'true' || !byId(el, 'update-panel').hidden) errors.push('update badge');
-      badge.click();
+      const target = byId(el, 'update-badge');
+      verify(el, 'update-badge');
+      if (target.textContent !== '↑ v99.0.0' || target.scrollWidth > target.clientWidth) errors.push('target version ' + el.width);
+      target.click();
     }
     await wait();
     for (const el of panels) {
@@ -416,9 +420,14 @@ function simulate(html, version, keepOpen) {
     verify(narrow, 'execution-dsh-model-info');
     if (!byId(narrow, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('change language kept selected model');
     if (language.value !== 'en' || !/settings/i.test(byId(narrow, 'nav-settings').textContent)) errors.push('English settings');
+    const narrowHost = frames.get(narrow.contentWindow);
+    narrowHost.preview = '99.0.0-beta.10';
     byId(narrow, 'plugin-version').click();
     await wait();
     verify(narrow, 'update-install');
+    const updateBadge = byId(narrow, 'update-badge');
+    if (updateBadge.textContent !== '↑ v' + narrowHost.preview || updateBadge.scrollWidth > updateBadge.clientWidth ||
+        byId(narrow, 'update-install').textContent !== 'Update now') errors.push('English preview badge');
     if (byId(narrow, 'update-title').textContent !== 'Plugin updates' ||
         byId(narrow, 'update-check').textContent !== 'Check for updates') errors.push('English update');
     byId(narrow, 'update-install').click();
@@ -452,9 +461,18 @@ function simulate(html, version, keepOpen) {
         !byId(narrow, 'check-feedback').textContent.includes('Sent to this Antigravity chat')) errors.push('AI message');
     byId(narrow, 'nav-settings').click();
     await wait();
+    // Another window installed the update. The old host still shows its running version.
+    narrowHost.pending = true;
+    byId(narrow, 'plugin-version').click();
+    await wait();
+    byId(narrow, 'update-close').click();
+    verify(narrow, 'update-badge');
+    if (updateBadge.textContent !== 'Reload needed' || updateBadge.scrollWidth > updateBadge.clientWidth ||
+        byId(narrow, 'plugin-current').textContent !== 'v' + version) errors.push('pending version badge');
     language.value = 'zh-CN';
     language.dispatchEvent(new Event('change'));
     await wait();
+    if (updateBadge.textContent !== '待重载') errors.push('pending version language');
     byId(narrow, 'nav-history').click();
     await wait();
     verify(narrow, 'history-list');

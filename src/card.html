@@ -13,7 +13,10 @@
       <h1>
         <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v-7m18 7v-7M3 16c3.5-9 14.5-9 18 0M8 11v5m8-5v5M3 16h18"/><path fill="currentColor" stroke="none" d="M12 0c.6 3 1.5 4 4.5 4.5C13.5 5 12.6 6 12 9c-.6-3-1.5-4-4.5-4.5C10.5 4 11.4 3 12 0Z"/></svg>
         <span>Agent Bridge</span>
-        <button type="button" id="plugin-version" aria-controls="update-panel" aria-expanded="false" title="插件更新" disabled></button>
+        <button type="button" id="plugin-version" aria-controls="update-panel" aria-expanded="false" title="插件更新" disabled>
+          <span id="plugin-current"></span>
+          <span id="update-badge" hidden></span>
+        </button>
       </h1>
       <div class="language-picker">
         <label for="ui-language" class="sr-only">语言 / Language</label>

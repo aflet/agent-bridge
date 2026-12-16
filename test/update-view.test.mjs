@@ -44,6 +44,32 @@ async function setup(t, handler) {
   return { view, field, click, change, requests };
 }
 
+test('收起时显示目标版本，检查失败或已是最新时清除，点击版本只检查不安装', async (t) => {
+  let result = { ...state, available };
+  const { field, click, requests, view } = await setup(t, () => result);
+  assert.ok(field('panel').hidden);
+  assert.equal(field('badge').hidden, false);
+  assert.equal(field('badge').textContent, '↑ v4.4.0');
+  assert.match(field('version')['aria-label'], /v4\.4\.0-rc\.1.*发现新版本 v4\.4\.0/);
+  await click('version');
+  assert.equal(field('install').textContent, '立即更新');
+  setLanguage('en');
+  view.relocalize();
+  assert.equal(field('install').textContent, 'Update now');
+  assert.match(field('version').title, /New version available.*4\.4\.0/);
+  await click('close');
+  assert.equal(field('badge').hidden, false);
+  result = { ...state, available, error: 'Offline' };
+  await click('version');
+  assert.ok(field('badge').hidden);
+  assert.equal(field('badge').textContent, '');
+  result = state;
+  await click('check');
+  assert.ok(field('badge').hidden);
+  assert.equal(field('version').title, 'Plugin updates');
+  assert.deepEqual(requests.map(item => item.action), ['auto', 'check', 'check', 'check']);
+});
+
 test('升级生效后标题下单独显示一次成功提示，切换语言与重新检查时保留，关闭后不再出现', async (t) => {
   let announce = true;
   const { field, click, view, requests } = await setup(t, () => ({
@@ -51,6 +77,7 @@ test('升级生效后标题下单独显示一次成功提示，切换语言与�
   }));
   assert.equal(field('panel').hidden, true);
   assert.equal(field('success').hidden, false);
+  assert.equal(field('badge').hidden, true);
   assert.equal(field('success-text').textContent, '升级成功 · v4.4.0-rc.1 → v4.4.0');
   announce = false;
   await click('version');
@@ -111,7 +138,7 @@ test('每日开关只发送单个字段，切换通道先保存再查询，网�
 test('安装需确认目标版本，取消、关闭和重复点击不会重复安装，成功后只提示手动重载并显示备份', async (t) => {
   let complete;
   const installed = { ...state, installed: available.version, backup: 'D:\\备份目录' };
-  const { field, click, requests } = await setup(t, ({ action }) => {
+  const { field, click, requests, view } = await setup(t, ({ action }) => {
     if (action === 'install') return new Promise(resolve => { complete = resolve; });
     return action === 'status' ? installed : { ...state, available };
   });
@@ -135,6 +162,7 @@ test('安装需确认目标版本，取消、关闭和重复点击不会重复�
   assert.match(field('status').textContent, /正在备份/);
   await click('confirm');
   await click('close');
+  assert.equal(field('badge').textContent, '安装中…');
   await click('version');
   await click('check');
   assert.deepEqual(requests.slice(3), [{ name: 'opencode_update', panel: 'panel', action: 'install', version: available.version }]);
@@ -146,6 +174,12 @@ test('安装需确认目标版本，取消、关闭和重复点击不会重复�
   assert.ok(field('channel').disabled && field('automatic').disabled);
   assert.ok(field('backup').textContent.includes(installed.backup));
   await click('close');
+  assert.equal(field('badge').textContent, '待重载');
+  assert.equal(field('badge').dataset.pending, 'true');
+  setLanguage('en');
+  view.relocalize();
+  assert.equal(field('badge').textContent, 'Reload needed');
+  assert.match(field('version').title, /Installed v4\.4\.0/);
   await click('version');
   assert.equal(requests.at(-1).action, 'status');
 });

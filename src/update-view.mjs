@@ -4,6 +4,7 @@ import { locale, t } from './i18n.mjs';
 export function updateView(request) {
   const field = (id) => document.getElementById('update-' + id);
   const version = document.getElementById('plugin-version');
+  const badge = field('badge');
   const box = field('panel');
   const automatic = field('automatic');
   const channel = field('channel');
@@ -43,11 +44,19 @@ export function updateView(request) {
       : failure === 'configure' ? t('更新设置未保存，请重试。', 'Could not save update settings. Try again.')
         : failure && t('无法检查更新，请稍后重试。', 'Could not check for updates. Try again later.'));
     const available = !error && !state?.installed && state?.available;
-    const badge = Boolean(available || state?.installed);
+    const pending = Boolean(state?.installed);
+    badge.hidden = !available && !pending;
+    badge.dataset.pending = String(pending);
+    badge.textContent = pending ? t('待重载', 'Reload needed')
+      : busy === 'install' ? t('安装中…', 'Installing…')
+        : available ? '↑ v' + available.version : '';
     version.disabled = !panel;
-    version.dataset.update = String(badge);
+    version.dataset.update = String(!badge.hidden);
     version.setAttribute('aria-expanded', String(!box.hidden));
-    version.title = badge ? message(available, error) : t('插件更新', 'Plugin updates');
+    const title = t('插件更新', 'Plugin updates');
+    version.title = badge.hidden ? title : message(available, error);
+    version.setAttribute('aria-label', [title, state?.current && 'v' + state.current,
+      !badge.hidden && version.title].filter(Boolean).join(' · '));
     if (box.hidden) return;
     const status = field('status');
     status.textContent = message(available, error);
@@ -74,7 +83,7 @@ export function updateView(request) {
     check.disabled = Boolean(busy || armed);
     install.hidden = !available;
     install.disabled = !available || Boolean(busy || armed);
-    install.textContent = available ? t('安装 v', 'Install v') + available.version : '';
+    install.textContent = available ? t('立即更新', 'Update now') : '';
     field('actions').hidden = Boolean(armed);
     field('confirmation').hidden = confirm.disabled = !armed;
     field('prompt').textContent = armed ? t('安装 v', 'Install v') + armed +

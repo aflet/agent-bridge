@@ -58,15 +58,31 @@ option { background: light-dark(#fff, #21252b); color: var(--ink); }
 h1 { font-size: 16px; font-weight: 650; letter-spacing: -.25px; line-height: 1.35; }
 .mark { width: 30px; height: 30px; stroke-width: 1.9; padding: 4px; border-radius: 8px; color: #20123b; background: var(--logo); }
 #plugin-version {
-  position: relative; min-height: 21px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 21px; white-space: nowrap;
   font: 500 11px/1.6 var(--font-mono, "Cascadia Mono", Consolas, monospace);
   color: var(--muted); letter-spacing: 0; font-variant-numeric: tabular-nums;
   padding: 0 5px; border: 1px solid var(--hairline); border-radius: 5px;
 }
 #plugin-version[aria-expanded="true"], #plugin-version:hover { color: var(--accent); border-color: currentColor; }
-#plugin-version[data-update="true"]::after {
-  content: ""; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px;
-  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px light-dark(#fdfcff, #171523);
+#plugin-version[data-update="true"] { padding: 0; border: 0; background: transparent; }
+#plugin-current, #update-badge { overflow: hidden; text-overflow: ellipsis; }
+#update-badge {
+  padding: 1px 7px; border-radius: 999px; font-weight: 650;
+  background: var(--logo); color: #20123b;
+}
+#update-badge[data-pending="true"] {
+  font-family: var(--font-sans, system-ui, sans-serif); color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 13%, transparent);
+}
+#plugin-version:enabled:hover #update-badge { box-shadow: 0 0 0 1px var(--accent); }
+.masthead h1:has(#plugin-version[data-update="true"]) { min-width: 0; flex: 1; }
+/* Keep the language selector alongside the title even with two version numbers. */
+@media (max-width: 420px) {
+  .masthead h1:has(#plugin-version[data-update="true"]) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 2px;
+  }
+  h1:has(#plugin-version[data-update="true"]) .mark { grid-row: span 2; }
+  #plugin-version[data-update="true"] { justify-self: start; max-width: 100%; }
 }
 #update-panel {
   margin: 12px 0 15px; padding: 10px 12px 12px; border-radius: 13px;
@@ -352,6 +368,7 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
   .job-content dd { margin-bottom: 5px; }
 }
 @media (forced-colors: active) {
+  #update-badge { border: 1px solid ButtonText; }
   #auto-execute { appearance: auto; width: 18px; height: 18px; }
   #auto-execute::after { display: none; }
   [aria-pressed="true"], .engine-option:has(:checked) { outline: 1px solid Highlight; }

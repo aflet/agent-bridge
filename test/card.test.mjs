@@ -221,7 +221,7 @@ test('项目自检可选择目录并切回全局，切换后旧报告立即清�
     return panelData(name);
   });
   await ui.open({ _meta: { opencodePanel: 'demo' } });
-  assert.equal(ui.element('plugin-version').textContent, 'v3.0.1');
+  assert.equal(ui.element('plugin-current').textContent, 'v3.0.1');
   await ui.click('nav-diagnostics');
   assert.equal(ui.element('check-projects').items[0].value, workspace);
   const input = ui.element('check-workspace');
@@ -304,6 +304,7 @@ test('仅可见侧栏设置触发一次后台更新检查，不阻塞现有设�
   finish({ ...panelData('opencode_update'), available: { version: '5.0.0', notes: 'stale' } });
   await flush();
   assert.equal(ui.element('plugin-version').dataset.update, 'false');
+  assert.equal(ui.element('update-badge').hidden, true);
   assert.equal(ui.element('last').dataset.state, 'done');
   assert.equal(calls.length, 1);
   await ui.teardown();
@@ -321,7 +322,8 @@ test('版本按钮手动检查，切换语言保留确认，切页取消授权�
   }, { message: (content) => sent.push(content) });
   await ui.open(panelResult);
   const button = ui.element('plugin-version');
-  assert.equal(button.textContent, 'v4.4.0-rc.1');
+  assert.equal(ui.element('plugin-current').textContent, 'v4.4.0-rc.1');
+  assert.equal(ui.element('update-badge').textContent, '↑ v4.4.0');
   assert.equal(button.dataset.update, 'true');
   await ui.click('plugin-version');
   await ui.click('update-install');
