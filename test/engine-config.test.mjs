@@ -184,7 +184,7 @@ test('无效引擎、Harness 选项和无效面板均不能修改配置', window
   const s = scenario(t);
   const a = await s.start();
   await panel(a, 'switch', { engine: 'dsh', dshEffort: 'low', dshTeam: false });
-  for (const invalid of [{ engine: 'custom' }, { dshEffort: 'medium' }, { dshTeam: 'false' }]) {
+  for (const invalid of [{ engine: 'custom' }, { dshEffort: 'medium' }, { dshTeam: 'false' }, { dshTeam: 'required' }]) {
     assert.equal((await a.settings(invalid)).isError, true);
     const result = await a.call('project', { panel: a.panel, workspace: s.workspace, action: 'save',
       overrides: { ...inherit, ...invalid } });

@@ -31,7 +31,7 @@ export function setText(element, value) {
 
 const eventKeys = new WeakMap();
 export function updateEvents(element, job) {
-  const key = locale() + JSON.stringify(job.activity);
+  const key = locale() + JSON.stringify([job.engine, job.status, job.activity]);
   if (eventKeys.get(element) === key) return;
   eventKeys.set(element, key);
   const rows = eventRows(job);
@@ -101,7 +101,7 @@ export function phase(job) {
   return t('执行记录', 'Activity');
 }
 
-export function metrics(job) {
+export function metrics(job, includeTeam = true) {
   const start = job.activity?.startedAt ?? job.createdAt;
   const fields = [];
   if (start && (job.finishedAt || live.has(job.status))) {
@@ -110,9 +110,9 @@ export function metrics(job) {
   }
   if (job.activity) {
     const { steps, tools, team, testBlocked, teamBlocked, repeatBlocked, testViolation } = job.activity;
-    if (team) fields.push(t('智能体 ' + team.total + ' 个（主 1 + 子 ' + team.members.length + '）',
+    if (includeTeam && team) fields.push(t('智能体 ' + team.total + ' 个（主 1 + 子 ' + team.members.length + '）',
       team.total + (team.total === 1 ? ' agent' : ' agents') + ' (1 lead + ' + team.members.length + ' delegated)'));
-    else if (job.engine === 'dsh' && steps) fields.push(t('协作人数未记录', 'Agent count unavailable'));
+    else if (includeTeam && job.engine === 'dsh' && steps) fields.push(t('协作人数未记录', 'Agent count unavailable'));
     if (steps) fields.push(steps + t(' 步', steps === 1 ? ' step' : ' steps'));
     if (Number.isFinite(tools)) fields.push(t('工具调用 ' + tools + ' 次', tools + (tools === 1 ? ' tool call' : ' tool calls')));
     const blocked = (testBlocked || 0) + (teamBlocked || 0) + (repeatBlocked || 0);
@@ -120,6 +120,51 @@ export function metrics(job) {
     if (testViolation) fields.push(t('违反禁写测试代码要求', 'Test code restriction violated'));
   }
   return fields.join(' · ');
+}
+
+function teamRow(team, status) {
+  const element = (tag, style, text) => {
+    const node = document.createElement(tag);
+    node.className = style;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const tree = element('li', 'agent-tree');
+  const head = element('div', 'agent-head');
+  const count = team?.members.length;
+  const marker = element('span', 'agent-icon');
+  marker.setAttribute('aria-hidden', 'true');
+  head.append(marker, element('strong', 'agent-name', t('主智能体', 'Lead agent')));
+  if (team) {
+    const role = count ? t('统筹与汇总', 'Coordination') : t('独立执行', 'Working alone');
+    head.append(element('span', 'agent-duty', role));
+  }
+  const text = team ? t('子智能体 ' + count + ' 个', count + (count === 1 ? ' subagent' : ' subagents'))
+    : t('子智能体未记录', 'Subagent count unavailable');
+  const badge = element('span', 'agent-count', text);
+  badge.dataset.active = String(count > 0);
+  head.append(badge);
+  tree.append(head);
+  if (count) {
+    const list = element('ol', 'agent-members');
+    team.members.forEach((member, i) => {
+      const row = element('li', 'agent-member');
+      const index = element('span', 'agent-index', String(i + 1).padStart(2, '0'));
+      index.setAttribute('aria-hidden', 'true');
+      const name = member.name || t('子智能体 ', 'Agent ') + (i + 1);
+      const info = element('div', 'agent-info');
+      info.append(element('strong', 'agent-name', name),
+        element('span', 'agent-duty', member.role || t('未提供分工', 'No role provided')));
+      const state = member.status === 'running' && !live.has(status)
+        ? (status === 'stopped' ? 'stopped' : 'unknown') : member.status;
+      const label = element('span', 'agent-state', labels[state] ?? labels.unknown);
+      label.dataset.state = state;
+      row.append(index, info, label);
+      list.append(row);
+    });
+    tree.append(list);
+  }
+  return tree;
 }
 
 export function eventRows(job) {
@@ -131,13 +176,8 @@ export function eventRows(job) {
     row.textContent = text;
     rows.push(row);
   }
-  if (team) {
-    detail(team.members.length ? t('主智能体 · 统筹与汇总', 'Lead · Coordination and delivery')
-      : t('主智能体 · 独立执行', 'Lead · Working alone'), 'agent-role');
-    team.members.forEach((member, i) => {
-      detail([member.name || t('子智能体 ', 'Agent ') + (i + 1), member.role || t('未提供分工', 'No role provided'),
-        labels[member.status] ?? labels.unknown].join(' · '), 'agent-role');
-    });
+  if (team || (job.engine === 'dsh' && job.activity?.steps)) {
+    rows.push(teamRow(team, job.status));
   }
   if (testBlocked) detail(t('已拦截测试代码 ' + testBlocked + ' 次', 'Test code blocked × ' + testBlocked), 'guard-action');
   if (teamBlocked) detail(t('已拦截子智能体委派 ' + teamBlocked + ' 次', 'Delegation blocked × ' + teamBlocked), 'guard-action');
@@ -159,6 +199,6 @@ export function renderActivity(job) {
   view.dataset.live = String(live.has(job.status));
   view.dataset.idle = String(Boolean(inactivity(job)));
   setText(document.getElementById('activity-title'), phase(job));
-  setText(document.getElementById('activity-metrics'), metrics(job));
+  setText(document.getElementById('activity-metrics'), metrics(job, false));
   updateEvents(document.getElementById('activity-events'), job);
 }

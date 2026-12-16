@@ -148,5 +148,9 @@ export async function dshCatalog(doc, cli) {
     }
   }
   if (active('@deepseek-ai/dsh-llm-deepseek-account').length === 1) addCurrent('deepseek-account');
-  return { models: [...models], names, defaultModel: models.has(current) ? current : '' };
+  const team = profileRow(rows, 'agent-team');
+  const board = team?.get('config', true);
+  const defaultTeam = plain(board) && [undefined, false].includes(scalar(team, 'disabled')) &&
+    scalar(board, 'defaultEnabled') === true;
+  return { models: [...models], names, defaultModel: models.has(current) ? current : '', ...(defaultTeam && { defaultTeam }) };
 }

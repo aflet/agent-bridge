@@ -23,7 +23,11 @@ function simulate(html, version, keepOpen) {
     summary: '[SUCCESS] 已完成项目检查。\n[WARNING] 本次未连接外部服务。',
     reviewOwner: 'antigravity',
     createdAt: Date.now() - 78_000, finishedAt: Date.now(), exitCode: 0, pluginVersion: version,
-    activity: { steps: 4, tools: 6, events: [{ label: '检查文件完成', at: Date.now() }] },
+    activity: { steps: 4, tools: 6, events: [{ label: '检查文件完成', at: Date.now() }],
+      team: { total: 3, members: [
+        { name: 'landscape', role: '海岸场景与海浪', status: 'done' },
+        { name: 'lighting', role: '日夜光照', status: 'running' },
+      ] } },
     projectVerification: { source: 'reused', status: 'passed', message: '项目验收通过 1 项。', checks: [
       { index: 1, label: '项目独立检查', status: 'passed', message: '符合预期。' },
     ] },
@@ -225,6 +229,13 @@ function simulate(html, version, keepOpen) {
     for (let n = 0; n < 25 && (!panels.every((el) => byId(el, 'plugin-current').textContent) ||
         byId(chatFrame, 'last').dataset.state !== 'running'); n++) await wait();
     verify(chatFrame, 'stop-run');
+    const checkActivity = () => {
+      verify(chatFrame, 'activity-events');
+      const activity = byId(chatFrame, 'run-activity');
+      if (activity.closest('details') || activity.querySelectorAll('.agent-member').length !== 2 ||
+          !activity.querySelector('time')?.getClientRects().length) errors.push('activity should stay visible');
+    };
+    checkActivity();
     if (!byId(chatFrame, 'status-title').textContent.includes('DeepSeek Harness')) errors.push('inline engine');
     if (byId(chatFrame, 'last').dataset.state !== 'running') errors.push('inline running status');
     byId(chatFrame, 'stop-run').click();
@@ -233,6 +244,7 @@ function simulate(html, version, keepOpen) {
     finished = true;
     for (let n = 0; n < 25 && byId(chatFrame, 'last').dataset.state !== 'stopped'; n++) await wait();
     if (byId(chatFrame, 'last').dataset.state !== 'stopped' || !byId(chatFrame, 'stop-run').hidden) errors.push('inline stopped');
+    checkActivity();
     for (const { el, chat } of frames.values()) {
       verify(el, chat ? 'run-result' : 'execution-model');
       if (!chat && byId(el, 'plugin-current').textContent !== 'v' + version) errors.push('version');
@@ -323,18 +335,18 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) {
       if (!byId(el, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('Harness reselect');
       verify(el, 'execution-dsh-effort');
-      verify(el, 'execution-dsh-team-default');
-      verify(el, 'execution-dsh-team-required');
+      verify(el, 'execution-dsh-team');
+      if (byId(el, 'execution-dsh-team').getAttribute('role') !== 'switch') errors.push('team switch');
       if (byId(el, 'execution-model').getClientRects().length) errors.push('visible OpenCode controls');
       const effort = byId(el, 'execution-dsh-effort');
       effort.value = 'max';
       effort.dispatchEvent(new Event('change'));
     }
     await wait();
-    for (const el of panels) byId(el, 'execution-dsh-team-on').click();
+    for (const el of panels) byId(el, 'execution-dsh-team').click();
     await wait();
     for (const el of panels) {
-      if (byId(el, 'execution-dsh-team-on').getAttribute('aria-pressed') !== 'true') errors.push('team enable');
+      if (!byId(el, 'execution-dsh-team').checked) errors.push('team enable');
       byId(el, 'scope-project').click();
     }
     await wait();
@@ -352,10 +364,13 @@ function simulate(html, version, keepOpen) {
       verify(el, 'project-dsh-model-info');
       if (!byId(el, 'project-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/')) errors.push('project model inheritance');
       verify(el, 'project-dsh-effort');
-      verify(el, 'project-dsh-team-default');
-      verify(el, 'project-dsh-team-required');
+      verify(el, 'project-dsh-team');
       if (!byId(el, 'project-dsh-effort').selectedOptions[0].textContent.includes('Max') ||
-          !byId(el, 'project-dsh-team-default').textContent.includes('自动')) errors.push('project Harness inheritance');
+          !byId(el, 'project-dsh-team').checked) errors.push('project Harness inheritance');
+      byId(el, 'project-dsh-team').click();
+      verify(el, 'project-dsh-team-default');
+      byId(el, 'project-dsh-team-default').click();
+      if (!byId(el, 'project-dsh-team').checked) errors.push('team reset');
       if (!byId(el, 'project-engine').selectedOptions[0].textContent.includes('DeepSeek Harness'))
         errors.push('project inheritance');
     }

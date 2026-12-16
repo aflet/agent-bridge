@@ -6,7 +6,7 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
-import { defaultOutputTokens, engineName, harnessOptions } from './engines.mjs';
+import { defaultOutputTokens, engineName, harnessOptions, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -75,8 +75,10 @@ function selectedLimits() {
 const harnessSchema = z.object({
   dshModel: z.string().refine((value) => value === '' || isDshModel(value), '无效的 Harness 模型标识。').nullable().optional(),
   dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
-  dshTeam: z.union([z.boolean(), z.literal('required')]).nullable().optional(),
+  dshTeam: z.boolean().nullable().optional(),
 });
+const storedTeam = z.preprocess(teamSetting, harnessSchema.shape.dshTeam);
+const storedHarness = harnessSchema.extend({ dshTeam: storedTeam });
 const modelId = /^[\p{L}\p{M}\p{N}._+@:-]+\/[\p{L}\p{M}\p{N}._+@:/-]+(?:#[\p{L}\p{M}\p{N}._+@:-]+)?$/u;
 const modelSchema = z.string().max(512).refine((value) => value === '' || (value === value.trim() && modelId.test(value)), '无效的 OpenCode 模型标识。');
 const outputDirectorySchema = z.string().trim().max(1024).refine((value) => {
@@ -112,7 +114,7 @@ const overridesSchema = z.object({
   ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
-const projects = projectStore(dataRoot, overridesSchema, globalSettings);
+const projects = projectStore(dataRoot, overridesSchema.extend({ dshTeam: storedTeam }), globalSettings);
 const repairTools = createRepairTools({ dataRoot });
 repairTools.restore();
 
@@ -150,7 +152,7 @@ function selectedEngine() {
 }
 
 function selectedHarness() {
-  return existsSync(harnessFile) ? harnessOptions(harnessSchema.parse(readJson(harnessFile))) : {};
+  return existsSync(harnessFile) ? harnessOptions(storedHarness.parse(readJson(harnessFile))) : {};
 }
 
 function globalSettings() {
@@ -245,13 +247,6 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
     '    ' + outputDirectory,
     '',
     reviewOwner ? '## 执行要求' : '## 执行与验收',
-    ...(engine === 'dsh' && dshTeam != null ? [
-      dshTeam === false ? '本次关闭团队协作，独立完成任务，不调用子智能体。'
-        : (dshTeam === 'required'
-          ? '本次强制团队协作。主智能体先用 subagent 或 subagent_fork 委派至少一项独立工作，可安排只读审查。仅创建任务单不算协作。若无法委派或没有子智能体成功完成，请报告 [ERROR]。'
-          : '本次允许团队协作。有可以独立进行的工作时，优先用 subagent 或 subagent_fork 分工。') +
-          '用简短的 description 概括职责，避免敏感信息。向子智能体传递全部禁止项，明确文件边界，避免重复检查。主智能体等待结果并汇总后再交付。子智能体无需继续委派。',
-    ] : []),
     ...(reviewOwner ? [
       '由 Antigravity 决定实施方案并审查结果。按方案完成必要的搜索、编辑、构建和测试。仅运行已授权的检查。',
       '先完成相关编辑，再在最终工作版本运行必要的编译和测试。同一命令、工作目录、目标配置与输入版本的检查执行一次，已核实的结果直接引用；只在相关输入改变后复查对应项。',
@@ -376,6 +371,8 @@ function jobStatus(job, { includeResult = false } = {}) {
     const { status, message } = state.acceptance;
     update.acceptance = includeResult ? state.acceptance : { status, message };
   }
+  if (state.activity) update.activity = state.activity;
+  if (state.finishedAt) update.finishedAt = state.finishedAt;
   if (!includeResult) return update;
   if (job.maxOutputTokens != null) update.maxOutputTokens = job.maxOutputTokens;
   if (job.engine === 'dsh') Object.assign(update, harnessOptions(job));
@@ -388,7 +385,6 @@ function jobStatus(job, { includeResult = false } = {}) {
   if (state.cleanupWarning) update.cleanupWarning = state.cleanupWarning;
   if (state.logError) update.logError = state.logError;
   if (state.artifacts) update.artifacts = state.artifacts;
-  if (state.activity) update.activity = state.activity;
   if (state.position && state.status === 'queued') update.position = state.position;
   if (state.conflict && state.status === 'queued') update.conflict = true;
   if (state.cancelledBeforeStart) update.cancelledBeforeStart = true;
@@ -827,7 +823,7 @@ registerAppTool(server, 'opencode_job_retry', {
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
       maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
-      ...(engine === 'dsh' && harnessOptions(harnessSchema.parse(selection))),
+      ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     if (createJob(next, task)) startWorker(loadJob(next));
   }

@@ -65,13 +65,6 @@ export function taskActivity(job, activity) {
   function problem() {
     if (job.engine !== 'dsh') return '';
     if (job.dshTeam === false && members.size) return '团队协作已关闭，但检测到子智能体启动。';
-    if (job.dshTeam !== 'required') return '';
-    const team = activity.team;
-    if (!team) return '无法核实强制协作，请检查 Harness 是否加载了团队事件记录。';
-    if (!team.members.length) return '已要求强制协作，但 Harness 未启动子智能体。请重试或选择自动模式。';
-    if (team.members.some(member => member.status === 'unknown') || !team.members.some(member => member.status === 'done')) {
-      return '强制协作未完成，请检查子智能体的执行状态。';
-    }
     return '';
   }
   return { read, problem };

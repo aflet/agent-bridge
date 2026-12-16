@@ -158,9 +158,11 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
     }
     if (dshTeam != null) {
       const id = 'agent-team';
+      // A profile without a team board can still run with delegation disabled.
+      if (!dshTeam && !doc.contents.items.some(row => isMap(row) && row.get('id') === id && !row.get('disabled'))) return result;
       const config = configOf(id, ['maxTasks', 'defaultEnabled']);
       if (config.maxTasks != null && (!Number.isSafeInteger(config.maxTasks) || config.maxTasks <= 0)) throw new Error();
-      result.push({ id, config: { ...config, defaultEnabled: dshTeam !== false } });
+      result.push({ id, config: { ...config, defaultEnabled: dshTeam } });
     }
     return result;
   } catch {
@@ -178,7 +180,7 @@ function addTaskPlugin(scratch, noTestCode, maxOutputTokens, dshTeam) {
   }
   return { insert: [{
     id: noTestCode ? 'executor-no-test-code' : 'executor-output-limit', name: './dsh.mjs',
-    ...((maxOutputTokens != null || dshTeam === 'required') &&
+    ...(maxOutputTokens != null &&
       { config: { noTestCode, maxOutputTokens, observeTeam: true, disableTeam: dshTeam === false } }),
   }] };
 }
@@ -190,7 +192,7 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
   if (dshEffort != null && !['off', 'low', 'high', 'max'].includes(dshEffort)) {
     throw new Error('DeepSeek Harness 推理等级无效。');
   }
-  if (dshTeam != null && dshTeam !== 'required' && typeof dshTeam !== 'boolean') throw new Error('DeepSeek Harness 团队协作选项无效。');
+  if (dshTeam != null && typeof dshTeam !== 'boolean') throw new Error('DeepSeek Harness 团队协作选项无效。');
   // The executor already has the plan title. Avoid a separate title inference.
   const rows = [{ id: 'session-title-llm', disabled: true }];
   const profile = await inspectProfile(cli, workspace, env, stopRequested);
@@ -200,7 +202,7 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
     rows.push(...overrides(profile, dshEffort, dshTeam, dshModel));
   }
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
-  if (noTestCode || maxOutputTokens != null || dshTeam === 'required') {
+  if (noTestCode || maxOutputTokens != null) {
     rows.push(addTaskPlugin(scratch, noTestCode, maxOutputTokens, dshTeam));
   }
   const patch = path.join(scratch, noTestCode ? 'guard.patch.yml' : 'task.patch.yml');

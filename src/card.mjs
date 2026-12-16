@@ -132,7 +132,9 @@ function resultLines({ engine, status, summary, problem, cleanupWarning, logErro
 
 function showStatus(job) {
   const { status, exitCode } = job;
-  renderActivity(job);
+  // A temporary polling failure has no new events. Keep the last known
+  // activity visible while the status and retry notice indicate the outage.
+  if (!job.retry || job.activity) renderActivity(job);
   const text = (panel && status === 'pending' ? t('暂无记录', 'No tasks yet') : statusLabel(job, labels))
     + (Number.isInteger(exitCode) && (exitCode !== 0 || (!panel && !job.acceptance)) ? t(' · 退出码 ', ' · Exit code ') + exitCode : '');
   const reason = notice(job.acceptance?.message ?? '');
@@ -153,8 +155,8 @@ function showStatus(job) {
   feedback.hidden = true;
 }
 
-function showError(message, status = 'unknown') {
-  showStatus({ status });
+function showError(message, status = 'unknown', retry = false) {
+  showStatus({ status, retry });
   feedback.textContent = message;
   feedback.dataset.level = status === 'startup_failed' ? 'error' : 'warning';
   feedback.hidden = false;
@@ -380,7 +382,7 @@ async function refreshRun(target, failures = 0) {
     retryButton.hidden = retryNote.hidden = true;
     stopFeedback.hidden = true;
     refreshRunButton.hidden = false;
-    showError(t('暂时无法查询任务，将自动重试。', 'Task status unavailable. Retrying automatically. ') + (error.message || String(error)));
+    showError(t('暂时无法查询任务，将自动重试。', 'Task status unavailable. Retrying automatically. ') + (error.message || String(error)), 'unknown', true);
     scheduleRunRefresh(target, 'unknown', failures + 1);
   } finally {
     if (current === generation) refreshRunButton.disabled = false;
@@ -524,7 +526,6 @@ app.ontoolresult = (result) => {
   stopFeedback.hidden = true;
   if (!sameRun) {
     planView.open = false;
-    document.getElementById('run-activity').open = false;
     showPlan();
   }
   panel = result._meta?.opencodePanel;

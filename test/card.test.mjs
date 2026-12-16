@@ -237,6 +237,31 @@ test('项目自检可选择目录并切回全局，切换后旧报告立即清�
   await ui.teardown();
 });
 
+test('执行记录常显，区分未记录和独立执行，实时更新子智能体分工并在完成后保留', async () => {
+  assert.match(template, /<section id="run-activity"/);
+  const job = (state, team) => ({ ...state, engine: 'dsh', activity: {
+    steps: 3, tools: 2, team, events: [{ label: '生成回复', at: Date.now() }],
+  } });
+  const group = status => ({ total: 2, members: [{ name: 'artist', role: '海浪设计', status }] });
+  const ui = card([job(running), job(running, { total: 1, members: [] }), job(running, group('running')),
+    new Error('临时断开'), job(done, group('done'))]);
+  await ui.open();
+  const events = () => textOf(ui.element('activity-events'));
+  assert.match(events(), /子智能体未记录/);
+  assert.doesNotMatch(events(), /独立执行/);
+  await ui.tick();
+  assert.match(events(), /独立执行.*子智能体 0 个/);
+  await ui.tick();
+  assert.match(events(), /子智能体 1 个.*artist.*海浪设计.*执行中/);
+  await ui.tick();
+  assert.equal(ui.element('run-activity').hidden, false);
+  assert.match(events(), /子智能体 1 个.*artist.*海浪设计/);
+  await ui.tick();
+  assert.equal(ui.element('run-activity').hidden, false);
+  assert.match(events(), /子智能体 1 个.*artist.*海浪设计.*执行完成/);
+  await ui.teardown();
+});
+
 test('排队卡片显示位置，运行期间每秒刷新真实事件，完成后保留统计', async () => {
   const activity = {
     current: '写入文件', steps: 3, tools: 7, startedAt: Date.now() - 3200,
@@ -878,7 +903,7 @@ test('Harness 全局模型区分同名供应商，保存完整 ID 或恢复默�
     assert.ok(!model.disabled && !refresh.disabled);
     assert.equal(ui.element('execution-model').value, 'fake/a');
     assert.equal(ui.element('execution-dsh-effort').value, 'max');
-    assert.equal(ui.element('execution-dsh-team-on')['aria-pressed'], 'true');
+    assert.equal(ui.element('execution-dsh-team').checked, true);
   }
   await select('alternate/group/flash');
   assert.equal(info.items[0], 'Flash');
@@ -989,7 +1014,7 @@ test('Harness 全局与项目自检分别刷新并定位模型，保留未保存
   await ui.teardown();
 });
 
-test('Harness 推理等级与团队开关分别保存并能恢复跟随，失败时还原，保存中锁定控件', async () => {
+test('Harness 团队只有一个开关，独立保存，失败时还原，保存中锁定控件', async () => {
   const writes = [];
   const state = { ...panelData('opencode_switch'), engine: 'dsh', model: 'fake/a#high' };
   const reads = [];
@@ -1005,41 +1030,47 @@ test('Harness 推理等级与团队开关分别保存并能恢复跟随，失败
   });
   await ui.open(panelResult);
   const effort = ui.element('execution-dsh-effort');
-  const pressed = (key) => ui.element('execution-dsh-team-' + key)['aria-pressed'];
+  const team = ui.element('execution-dsh-team');
+  const toggle = checked => {
+    team.checked = checked;
+    return team.listeners.change();
+  };
+  assert.doesNotMatch(template, /id="(?:execution|project)-dsh-team-(?:required|on|off)"/);
   assert.deepEqual(effort.items.map((item) => item.value), ['', 'off', 'low', 'high', 'max']);
   assert.equal(effort.value, '');
-  assert.equal(pressed('default'), 'true');
+  assert.equal(team.checked, false);
   for (const value of ['off', 'low', 'high', 'max']) {
     effort.value = value;
     const saving = effort.listeners.change();
     assert.equal(effort.disabled, true);
-    assert.equal(ui.element('execution-dsh-team-off').disabled, true);
+    assert.equal(team.disabled, true);
     await saving;
     assert.equal(effort.disabled, false);
     assert.equal(state.dshEffort, value);
   }
-  for (const name of ['on', 'required', 'off', 'off']) await ui.click('execution-dsh-team-' + name);
-  assert.equal(pressed('off'), 'true');
+  await toggle(true);
+  assert.equal(team.checked, true);
+  await toggle(false);
+  assert.equal(team.checked, false);
   assert.equal(state.dshTeam, false);
   assert.equal(state.dshEffort, 'max');
   assert.equal(state.model, 'fake/a#high');
   assert.deepEqual(writes, [{ dshEffort: 'off' }, { dshEffort: 'low' }, { dshEffort: 'high' },
-    { dshEffort: 'max' }, { dshTeam: true }, { dshTeam: 'required' }, { dshTeam: false }]);
+    { dshEffort: 'max' }, { dshTeam: true }, { dshTeam: false }]);
   reject = true;
-  await ui.click('execution-dsh-team-on');
-  assert.equal(pressed('off'), 'true');
-  assert.equal(pressed('on'), 'false');
+  await toggle(true);
+  assert.equal(team.checked, false);
   effort.value = 'low';
   await effort.listeners.change();
   assert.equal(effort.value, 'max');
   assert.match(ui.element('engine-feedback').textContent, /只读/);
   reject = false;
-  await ui.click('execution-dsh-team-default');
-  assert.equal(pressed('default'), 'true');
+  await toggle(true);
+  assert.equal(team.checked, true);
   effort.value = '';
   await effort.listeners.change();
   assert.equal(ui.element('engine-feedback').hidden, true);
-  assert.deepEqual(writes.slice(-2), [{ dshTeam: null }, { dshEffort: null }]);
+  assert.deepEqual(writes.slice(-2), [{ dshTeam: true }, { dshEffort: null }]);
   assert.deepEqual(reads, ['dsh']);
   await ui.teardown();
 });
@@ -1073,11 +1104,15 @@ test('Harness 项目逐项继承，未保存的选择不受轮询影响，保存
   model.listeners.change();
   const effort = ui.element('project-dsh-effort');
   const inherit = ui.element('project-dsh-team-default');
+  const team = ui.element('project-dsh-team');
   const current = ui.element('project-effective');
   assert.match(effort.items[0].textContent, /继承全局.*High/);
-  assert.equal(inherit['aria-pressed'], 'true');
-  assert.match(current.textContent, /待保存.*primary\/flash.*High.*团队 自动/);
-  await ui.click('project-dsh-team-off');
+  assert.equal(inherit.hidden, true);
+  assert.equal(team.checked, true);
+  assert.match(current.textContent, /待保存.*primary\/flash.*High.*团队 开启/);
+  team.checked = false;
+  team.listeners.change();
+  assert.equal(inherit.hidden, false);
   assert.match(current.textContent, /待保存.*团队 关闭/);
   const saving = ui.element('project-save').listeners.click();
   assert.equal(effort.disabled, true);
@@ -1095,13 +1130,15 @@ test('Harness 项目逐项继承，未保存的选择不受轮询影响，保存
   effort.value = 'max';
   effort.listeners.change();
   await ui.click('project-dsh-team-default');
+  assert.equal(team.checked, true);
   global.dshTeam = false;
   global.dshModel = 'primary/flash';
   await ui.tick();
   assert.equal(model.value, '');
   assert.equal(model.title, '继承全局模型 · Flash · primary/flash');
   assert.equal(effort.value, 'max');
-  assert.equal(inherit['aria-pressed'], 'true');
+  assert.equal(inherit.hidden, true);
+  assert.equal(team.checked, false);
   assert.match(current.textContent, /待保存.*Max.*团队 关闭/);
   await ui.click('project-save');
   assert.equal(saved.dshModel, null);
@@ -1112,12 +1149,14 @@ test('Harness 项目逐项继承，未保存的选择不受轮询影响，保存
   model.listeners.change();
   effort.value = 'off';
   effort.listeners.change();
-  await ui.click('project-dsh-team-on');
+  team.checked = true;
+  team.listeners.change();
   await ui.click('project-save');
   assert.match(ui.element('project-note').textContent, /未保存/);
   assert.equal(model.value, '');
   assert.equal(effort.value, 'max');
-  assert.equal(inherit['aria-pressed'], 'true');
+  assert.equal(inherit.hidden, true);
+  assert.equal(team.checked, false);
   await ui.click('project-reset');
   assert.equal(model.value, '');
   assert.equal(effort.value, '');
@@ -1205,7 +1244,7 @@ test('Harness 使用自身设置，切换引擎保留 OpenCode 选择，保存�
   assert.equal(ui.element('execution-opencode').hidden, false);
   assert.equal(ui.element('execution-dsh-note').hidden, true);
   assert.equal(ui.element('execution-dsh-effort').disabled, true);
-  assert.equal(ui.element('execution-dsh-team-default').disabled, true);
+  assert.equal(ui.element('execution-dsh-team').disabled, true);
   assert.equal(ui.element('execution-model').value, 'fake/a');
   assert.equal(ui.element('execution-variant').value, 'high');
   assert.deepEqual(reads, ['dsh', undefined]);
@@ -1331,8 +1370,7 @@ test('不同引擎的任务卡、最近一次、任务和历史按各自记录�
   });
   await ui.open();
   assert.match(ui.element('status-title').textContent, /DeepSeek Harness 执行状态/);
-  assert.match(ui.element('activity-metrics').textContent, /智能体 2 个（主 1 \+ 子 1）/);
-  assert.match(textOf(ui.element('activity-events')), /waves · 海浪设计 · 执行完成.*已拦截测试代码 2 次/);
+  assert.match(textOf(ui.element('activity-events')), /主智能体.*子智能体 1 个.*waves.*海浪设计.*执行完成.*已拦截测试代码 2 次/);
   assert.match(ui.element('handoff-plan-text').textContent, /DeepSeek Harness/);
   assert.match(ui.element('run-result').items[0].items.join(''), /DeepSeek Harness 报告/);
   await ui.open(panelResult);
@@ -1346,9 +1384,9 @@ test('不同引擎的任务卡、最近一次、任务和历史按各自记录�
       rows[0].listeners.toggle();
     }
     assert.match(textOf(rows[0]), /DeepSeek Harness/);
-    assert.match(textOf(rows[0]), /demo\/route\/model · 推理 Max · 团队自动/);
+    assert.match(textOf(rows[0]), /demo\/route\/model · 推理 Max · 团队开启/);
     assert.match(textOf(rows[0]), /智能体 2 个/);
-    assert.match(textOf(rows[0]), /waves · 海浪设计 · 执行完成/);
+    assert.match(textOf(rows[0]), /waves.*海浪设计.*执行完成/);
     assert.doesNotMatch(textOf(rows[0]), /OpenCode/);
     assert.match(textOf(rows[1]), /OpenCode/);
     assert.doesNotMatch(textOf(rows[1]), /demo\/route\/model/);

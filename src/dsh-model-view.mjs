@@ -2,7 +2,7 @@ import { t } from './i18n.mjs';
 
 // A project can override a global model, while a global null follows Harness.
 // Keep both kinds of default as an empty selection, never a snapshot of the ID.
-export function dshModelPicker(scope, request, onChange) {
+export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
   const byId = (id) => document.getElementById(scope + '-dsh-' + id);
   const model = byId('model');
   const info = byId('model-info');
@@ -93,7 +93,10 @@ export function dshModelPicker(scope, request, onChange) {
             result.models.some(id => typeof id !== 'string' || id.indexOf('/') < 1 || id.endsWith('/')) ||
             (result.defaultModel && !result.models.includes(result.defaultModel))) {
           failed = true;
-        } else catalog = result;
+        } else {
+          catalog = result;
+          onDefaultTeam?.(catalog.defaultTeam === true);
+        }
       })
       .catch(() => { if (current === target) failed = true; })
       .finally(() => {

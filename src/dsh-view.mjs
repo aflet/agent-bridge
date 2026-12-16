@@ -7,8 +7,7 @@ const zh = { off: '关闭', low: '低', high: '高', max: '最大' };
 const followHarness = () => t('跟随 Harness', 'Harness default');
 const effortLabel = (value) => Object.hasOwn(levels, value)
   ? t(zh[value] + '（' + levels[value] + '）', levels[value]) : followHarness();
-const teamLabel = (value) => value == null ? followHarness() : value === 'required' ? t('强制', 'Required')
-  : value ? t('自动', 'Auto') : t('关闭', 'Off');
+const teamLabel = value => value ? t('开启', 'On') : t('关闭', 'Off');
 
 export function describeHarness(item) {
   if (!isEnglish()) return describeZh(item);
@@ -28,11 +27,18 @@ export function sameDsh(a, b) {
 
 export function dshPicker(scope, onChange, request) {
   const byId = (id) => document.getElementById(scope + '-dsh-' + id);
-  const model = dshModelPicker(scope, request, onChange);
+  let nativeTeam = false;
+  const model = dshModelPicker(scope, request, onChange, enabled => {
+    nativeTeam = enabled;
+    if (team == null && defaults?.dshTeam == null) {
+      toggle.checked = enabled;
+      if (scope === 'project') onChange();
+    }
+  });
   const container = byId('note');
   const effort = byId('effort');
-  const buttons = [[byId('team-default'), null], [byId('team-on'), true],
-    [byId('team-required'), 'required'], [byId('team-off'), false]];
+  const toggle = byId('team');
+  const resetTeam = scope === 'project' ? byId('team-default') : null;
   let team, follow, defaults;
 
   function relocalize() {
@@ -41,38 +47,42 @@ export function dshPicker(scope, onChange, request) {
     follow = new Option(followHarness(), '');
     effort.replaceChildren(follow, ...Object.keys(levels).map((id) => new Option(effortLabel(id), id)));
     effort.value = value;
-    for (const [button, selected] of buttons) button.textContent = teamLabel(selected);
     if (defaults) inherit(defaults);
   }
   relocalize();
 
   function selectTeam(value) {
     team = value;
-    for (const [button, selected] of buttons) button.setAttribute('aria-pressed', String(value === selected));
+    toggle.checked = team ?? defaults?.dshTeam ?? nativeTeam;
+    if (resetTeam) resetTeam.hidden = team == null;
   }
 
   effort.addEventListener('change', () => {
     if (!effort.disabled) return onChange({ dshEffort: effort.value || null });
   });
-  for (const [button, value] of buttons) {
-    button.addEventListener('click', () => {
-      if (button.disabled || value === team) return;
-      selectTeam(value);
-      return onChange({ dshTeam: value });
-    });
-  }
+  toggle.addEventListener('change', () => {
+    if (toggle.disabled) return;
+    selectTeam(toggle.checked);
+    return onChange({ dshTeam: team });
+  });
+  resetTeam?.addEventListener('click', () => {
+    if (resetTeam.disabled || team == null) return;
+    selectTeam(null);
+    return onChange({ dshTeam: null });
+  });
 
   function render({ dshModel, dshEffort, dshTeam }) {
     model.render(dshModel);
     if (effort.value !== (dshEffort ?? '')) effort.value = dshEffort ?? '';
-    if (team !== dshTeam) selectTeam(dshTeam);
+    selectTeam(dshTeam);
   }
 
   function display(visible, busy) {
     container.hidden = !visible;
     effort.disabled = !visible || busy;
     model.setDisabled(effort.disabled);
-    for (const [button] of buttons) button.disabled = effort.disabled;
+    toggle.disabled = effort.disabled;
+    if (resetTeam) resetTeam.disabled = effort.disabled;
   }
 
   function inherit(global) {
@@ -80,15 +90,19 @@ export function dshPicker(scope, onChange, request) {
     model.inherit(global.dshModel);
     const label = t('继承全局', 'Inherit');
     follow.textContent = label + ' · ' + effortLabel(global.dshEffort);
-    byId('team-default').textContent = global.dshTeam == null ? label : label + ' · ' + teamLabel(global.dshTeam);
+    selectTeam(team);
   }
 
   function describe(global) {
     const selected = model.value() || global.dshModel;
     return (selected ? selected + ' · ' : '') + t('推理 ', 'Reasoning ') + effortLabel(effort.value || global.dshEffort) +
-      t(' · 团队 ', ' · Team ') + teamLabel(team ?? global.dshTeam);
+      t(' · 团队 ', ' · Team ') + teamLabel(team ?? global.dshTeam ?? nativeTeam);
   }
 
   const value = () => ({ dshModel: model.value(), dshEffort: effort.value || null, dshTeam: team });
-  return { display, render, value, inherit, describe, relocalize, load: model.load, reset: model.reset };
+  function reset() {
+    nativeTeam = false;
+    model.reset();
+  }
+  return { display, render, value, inherit, describe, relocalize, load: model.load, reset };
 }

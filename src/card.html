@@ -132,14 +132,12 @@
               <label for="project-dsh-effort">推理等级</label>
             </div>
             <select id="project-dsh-effort" class="field" disabled></select>
-            <div id="project-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
-            <div class="dsh-team" id="project-dsh-team" role="group" aria-labelledby="project-dsh-team-label">
-              <button id="project-dsh-team-default" type="button" aria-pressed="true" disabled>继承全局</button>
-              <button id="project-dsh-team-on" type="button" aria-pressed="false" disabled>自动</button>
-              <button id="project-dsh-team-required" type="button" aria-pressed="false" disabled>强制</button>
-              <button id="project-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
-            </div>
-            <p class="muted">自动模式按需分工。强制模式要求至少一个子智能体完成工作，可能增加模型用量。</p>
+            <label class="toggle-label dsh-team" for="project-dsh-team">
+              <span>智能体团队协作</span>
+              <input type="checkbox" role="switch" id="project-dsh-team" aria-describedby="project-dsh-team-hint" disabled>
+            </label>
+            <p id="project-dsh-team-hint" class="muted">默认继承全局，开启后由 Harness 按需分工。</p>
+            <button id="project-dsh-team-default" type="button" disabled hidden>继承全局</button>
           </div>
           <div id="project-opencode">
             <div class="project-field">
@@ -224,14 +222,11 @@
             <label for="execution-dsh-effort">推理等级</label>
           </div>
           <select id="execution-dsh-effort" class="field" disabled></select>
-          <div id="execution-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
-          <div class="dsh-team" id="execution-dsh-team" role="group" aria-labelledby="execution-dsh-team-label">
-            <button id="execution-dsh-team-default" type="button" aria-pressed="true" disabled>跟随 Harness</button>
-            <button id="execution-dsh-team-on" type="button" aria-pressed="false" disabled>自动</button>
-            <button id="execution-dsh-team-required" type="button" aria-pressed="false" disabled>强制</button>
-            <button id="execution-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
-          </div>
-          <p class="muted">自动模式按需分工。强制模式要求至少一个子智能体完成工作，可能增加模型用量。</p>
+          <label class="toggle-label dsh-team" for="execution-dsh-team">
+            <span>智能体团队协作</span>
+            <input type="checkbox" role="switch" id="execution-dsh-team" aria-describedby="execution-dsh-team-hint" disabled>
+          </label>
+          <p id="execution-dsh-team-hint" class="muted">开启后由 Harness 按需分工，可能增加模型用量。</p>
         </div>
         <div id="execution-opencode" class="project-field" hidden>
           <div class="field-title">
@@ -368,10 +363,10 @@
     </div>
   </div>
   <p id="stop-feedback" class="muted" role="status" hidden></p>
-  <details id="run-activity" class="activity-panel" hidden>
-    <summary><span id="activity-title"></span><span class="muted" id="activity-metrics"></span></summary>
+  <section id="run-activity" class="activity-panel" aria-labelledby="activity-title" hidden>
+    <div class="activity-overview"><span id="activity-title"></span><span class="muted" id="activity-metrics"></span></div>
     <ol class="activity-events" id="activity-events"></ol>
-  </details>
+  </section>
   <p id="review-status" class="muted" hidden></p>
   <details id="handoff-plan" hidden>
     <summary>交接方案</summary>

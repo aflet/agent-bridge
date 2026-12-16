@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **4.6.0**。
+当前版本 **4.6.1**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode 或 DeepSeek Harness 按项目设置执行搜索、编辑、构建和测试。
 
@@ -43,7 +43,7 @@ OpenCode 引擎使用 `opencode run --standalone` 为每个任务启动独立服
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.6.0**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.6.1**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -105,13 +105,13 @@ Harness 使用自身 Headless 配置，切换引擎不会把 OpenCode 的供应�
 
 - **执行模型** 可选「跟随 Harness」或指定一个模型。每项显示模型名称、供应商和完整 ID，例如 `magpie/auto/deepseek-v4.1-flash`。使用模型旁的刷新按钮更新目录。列表来自本机 Headless 配置及可确认的官方模型目录，支持 Magpie 等使用 pi-ai 适配器的供应商。部分需要登录或联网才能发现的模型无法直接列出。选择「跟随 Harness」可沿用启动时的默认模型。
 - **推理等级** 可选「跟随 Harness」、关闭（Off）、低（Low）、高（High）、最大（Max）。Off 关闭推理，仍可执行任务。不同供应商和模型支持的档位可能不同。[DeepSeek 模型适配器](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md)
-- **智能体团队协作** 可选「跟随 Harness」「自动」「强制」「关闭」。原先的「开启」对应「自动」，由主智能体按需分工。「强制」要求主智能体委派并等待结果，至少一名子智能体成功完成工作。未委派、无法核实或仍有成员未结束时，任务会标为失败。「关闭」会拦截 Harness 的子智能体启动工具。协作可能增加模型调用量和耗时。[团队协作说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/team/agent-team/README.md)
+- **智能体团队协作** 只有一个开关。开启后，DeepSeek Harness 自行决定是否分工、参与人数和职责。主智能体可以独立完成任务。关闭后，Agent Bridge 会拦截子智能体委派。未设置过开关时沿用 Harness 后台配置。旧版的「自动」和「强制」均按开启处理。[团队协作说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/team/agent-team/README.md)
 
-只想为一个项目设置模型时，在 **项目配置** 中读取该项目，选择 DeepSeek Harness 和对应模型，点击「保存项目配置」。模型、推理等级和团队协作都能单独继承全局设置。项目明确选择「关闭」会覆盖全局的「自动」或「强制」。
+只想为一个项目设置模型时，在 **项目配置** 中读取该项目，选择 DeepSeek Harness 和对应模型，点击「保存项目配置」。模型、推理等级和团队协作都能单独继承全局设置。项目开关默认继承全局。单独修改后，可点击「继承全局」恢复。
 
-原会话卡片、任务管理和历史详情会显示实际参与人数。展开执行记录可查看每名子智能体的名字、分工和状态。人数包括主智能体，同一子智能体多次唤醒只计一次。仅创建任务单不会增加人数。旧任务或缺少事件记录时显示人数未记录。
+原会话卡片的执行记录始终展开。树状图显示主智能体和每个子智能体的名字、分工及状态。主智能体独立执行时显示「子智能体 0 个」。缺少协作记录的旧任务显示「子智能体未记录」。同一子智能体多次唤醒只计一次。仅创建任务单不会增加人数。任务管理和历史详情也保留实际分工。
 
-Agent Bridge 在交接时记录这三项选择。排队和同引擎重试沿用记录，任务管理、历史详情和环境自检会显示指定的选项。三项都跟随 Harness 时直接沿用其 Headless 设置。每次启动 Harness 任务前，插件用本机 CLI 读取一次 Headless 配置，供凭据预检和选项覆盖共用。指定选项时，插件仅在任务临时目录内覆盖所选字段。执行前会重新核对指定模型及其供应商的凭据。若指定模型已移除或无法确认，将在发送任务前停止，保留选择并提示重新选取。读取配置不调用模型，也不会修改 Harness 桌面设置。[CLI 配置说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/reference/README.md)
+Agent Bridge 在交接时记录这三项选择。排队和同引擎重试沿用记录，任务管理、历史详情和环境自检会显示指定的选项。每次启动 Harness 任务前，插件用本机 CLI 读取一次 Headless 配置，供凭据预检和选项覆盖共用。指定选项时，插件仅在任务临时目录内覆盖所选字段。执行前会重新核对指定模型及其供应商的凭据。若指定模型已移除或无法确认，将在发送任务前停止，保留选择并提示重新选取。读取配置不调用模型，也不会修改 Harness 桌面设置。[CLI 配置说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/reference/README.md)
 
 ### 选择 OpenCode 的模型和执行等级
 
@@ -256,7 +256,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.6.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.6.1-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -272,6 +272,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **4.6.1** 团队协作简化为开关，开启后由 Harness 自行分工。执行记录始终展开，树状图显示子智能体人数、分工和状态。
 - **4.6.0** 增加强制团队协作，显示实际参与人数、分工与完成状态。禁写测试代码规则覆盖常见内联模拟测试，执行记录显示拦截次数。
 - **4.5.0** OpenCode 和 DeepSeek Harness 可分别设置最大输出 Token，默认均为 128000。支持项目覆盖和任务详情查看。
 - **4.4.2** 侧栏在当前版本旁显示可用的新版本号，并区分安装中、待重载和升级成功。支持窄侧栏、浅色及深色主题和中英文切换。

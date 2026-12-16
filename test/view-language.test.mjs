@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { setLanguage } from '../src/i18n.mjs';
-import { describeHarness } from '../src/dsh-view.mjs';
+import { describeHarness, dshPicker } from '../src/dsh-view.mjs';
 import { dshModelPicker } from '../src/dsh-model-view.mjs';
 import { labels, phase, metrics, updateEvents, formatDuration } from '../src/activity-view.mjs';
 import { projectEditor } from '../src/project-view.mjs';
@@ -55,8 +55,7 @@ test('切换语言刷新同一组活动和耗时，仅翻译执行器生成的�
   assert.equal(formatDuration(3_726_000), '1h 2m');
   assert.equal(labels.done, 'Completed');
   assert.equal(describeHarness({ dshEffort: 'max', dshTeam: false }), 'Harness default model · Reasoning Max · Team Off');
-  assert.equal(describeHarness({ dshModel: 'demo/route/flash', dshTeam: true }), 'demo/route/flash · Team Auto');
-  assert.equal(describeHarness({ dshTeam: 'required' }), 'Harness default model · Team Required');
+  assert.equal(describeHarness({ dshModel: 'demo/route/flash', dshTeam: true }), 'demo/route/flash · Team On');
   setLanguage('zh-CN');
   assert.equal(labels.done, '执行完成');
   assert.match(metrics(done), /1 分 1 秒/);
@@ -64,6 +63,21 @@ test('切换语言刷新同一组活动和耗时，仅翻译执行器生成的�
 
 const feedback = (el, text) => { el.textContent = text; };
 const workspace = 'D:\\开发\\示例';
+
+test('团队开关显示 Harness 原生默认值，刷新不覆盖显式关闭，也不主动保存', async t => {
+  const get = view(t);
+  const picker = dshPicker('execution', async () => assert.fail('unexpected save'),
+    async () => ({ models: [], defaultTeam: true }));
+  picker.render({ dshTeam: null });
+  await picker.load('panel');
+  const toggle = get('execution-dsh-team');
+  assert.equal(toggle.checked, true);
+  assert.equal(picker.value().dshTeam, null);
+  picker.render({ dshTeam: false });
+  await picker.load('panel', undefined, true);
+  assert.equal(toggle.checked, false);
+  assert.equal(picker.value().dshTeam, false);
+});
 
 test('Harness 空列表可保留默认选择，非法默认值不显示，恢复后展示完整无别名 ID', async (t) => {
   const get = view(t);
@@ -129,7 +143,8 @@ test('项目草稿的目录、命令、模型、推理等级、团队开关在�
   get('project-dsh-model').value = 'demo/route/flash';
   get('project-dsh-model').listeners.change();
   get('project-dsh-effort').value = 'high';
-  get('project-dsh-team-off').listeners.click();
+  get('project-dsh-team').checked = false;
+  get('project-dsh-team').listeners.change();
   const count = calls.length;
   for (const language of ['en', 'zh-CN']) {
     setLanguage(language);
@@ -144,7 +159,7 @@ test('项目草稿的目录、命令、模型、推理等级、团队开关在�
     assert.equal(get('project-dsh-model').title, '中文名称 · demo/route/flash');
     assert.equal(get('project-dsh-model').items[0].textContent,
       (language === 'en' ? 'Inherit global model' : '继承全局模型') + ' · 中文名称 · demo/route/flash');
-    assert.equal(get('project-dsh-team-off')['aria-pressed'], 'true');
+    assert.equal(get('project-dsh-team').checked, false);
     assert.equal(get('project-dsh-effort').value, 'high');
     assert.equal(get('project-list').items[1].textContent, (language === 'en' ? 'Configured · ' : '已配置 · ') + workspace);
     assert.match(get('project-effective').textContent, language === 'en' ? /Unsaved.*High.*Team Off/ : /待保存.*High.*团队 关闭/);

@@ -46,10 +46,10 @@ function assertHarnessRun(s, id, call, effort, team) {
   assert.equal(board.maxTasks, 13);
 }
 
-test('强制协作看实际生命周期，空任务单、失败和缺失记录均不能靠成功报告通过', windows, async t => {
+test('开启协作后按需分工，允许独立交付，保留真实成员和执行状态', windows, async t => {
   const s = harness(t, { omitCLI: true });
   const a = await s.start();
-  await a.settings({ enabled: true, engine: 'dsh', dshTeam: 'required', dshEffort: 'max' });
+  await a.settings({ enabled: true, engine: 'dsh', dshTeam: true, dshEffort: 'max' });
   const id = await submit(a, s, '协作场景分工');
   const answer = (await a.call('await_result', { ticket: id })).structuredContent;
   assert.equal(answer.status, 'done');
@@ -58,22 +58,55 @@ test('强制协作看实际生命周期，空任务单、失败和缺失记录�
     { name: 'sky', role: '昼夜变化', status: 'done' },
   ] });
   assert.deepEqual((await a.status(id)).activity.team, answer.team);
+  assert.deepEqual((await a.settings()).structuredContent.last.activity.team, answer.team);
   const history = (await a.call('history', { panel: a.panel })).structuredContent.items[0];
-  assert.equal(history.dshTeam, 'required');
+  assert.equal(history.dshTeam, true);
   assert.deepEqual(history.activity.team, answer.team);
   const [call] = s.calls();
-  assert.match(call.prompt, /强制团队协作/);
+  assert.doesNotMatch(call.prompt, /团队协作|子智能体|subagent|委派/);
   assert.equal(parse(call.patches[0]).find(row => row.id === 'agent-team').config.defaultEnabled, true);
-  for (const [goal, expected] of [
-    ['协作场景空任务单', /未启动子智能体/], ['协作场景失败', /协作未完成/], ['无团队记录', /无法核实/],
-  ]) {
-    const result = await a.until(await submit(a, s, goal), 'failed');
-    assert.match(result.problem, expected);
-    assert.equal(result.exitCode, 0);
-  }
-  await a.settings({ dshTeam: true });
   const solo = await a.until(await submit(a, s, '协作场景空任务单'), 'done');
   assert.deepEqual(solo.activity.team, { total: 1, members: [] });
+  assert.equal((await a.until(await submit(a, s, '无团队记录'), 'done')).activity.team, undefined);
+  const recovered = await a.until(await submit(a, s, '协作场景失败'), 'done');
+  assert.equal(recovered.activity.team.members[0].status, 'failed');
+  await a.settings({ dshTeam: false });
+  const violation = await a.until(await submit(a, s, '协作场景分工'), 'failed');
+  assert.match(violation.problem, /团队协作已关闭/);
+  assert.equal(s.calls().at(-1).prompt, call.prompt);
+});
+
+test('4.6.0 保存的强制选项在全局、项目和重试中均按开启处理，保留原始记录', windows, async t => {
+  const s = harness(t);
+  const a = await s.start();
+  await a.settings({ enabled: true, engine: 'dsh' });
+  const file = path.join(s.data, 'harness.json');
+  fs.writeFileSync(file, JSON.stringify({ dshTeam: 'required', dshEffort: 'max' }));
+  assert.equal((await a.settings()).structuredContent.dshTeam, true);
+  await a.settings({ dshTeam: false });
+  const project = action => a.call('project', { panel: a.panel, workspace: s.workspace, action,
+    ...(action === 'save' && { overrides: { model: null, outputDirectory: null, paused: false, dshTeam: true } }) });
+  await project('save');
+  const folder = path.join(s.data, 'projects');
+  const config = path.join(folder, fs.readdirSync(folder)[0]);
+  const prior = read(config);
+  prior.overrides.dshTeam = 'required';
+  fs.writeFileSync(config, JSON.stringify(prior));
+  const state = (await project('read')).structuredContent;
+  assert.equal(state.overrides.dshTeam, true);
+  assert.equal(state.effective.dshTeam, true);
+  const id = await submit(a, s, '首次失败');
+  await a.until(id, 'failed');
+  const snapshot = s.file(id, 'task.json');
+  fs.writeFileSync(snapshot, JSON.stringify({ ...read(snapshot), dshTeam: 'required' }));
+  fs.writeFileSync(path.join(s.workspace, 'retry-allowed'), '');
+  const retry = await a.call('job_retry', { ticket: id });
+  assert.ok(!retry.isError, retry.content[0].text);
+  const next = (await a.status(id)).retryTicket;
+  await a.until(next, 'done');
+  assert.equal(read(snapshot).dshTeam, 'required');
+  assertHarnessRun(s, next, s.calls()[1], 'max', true);
+  assert.doesNotMatch(s.calls()[1].prompt, /强制团队协作/);
 });
 
 test('项目独立选用 Harness，单次交接、事件卡、成品和本机检查按原会话回传', windows, async (t) => {

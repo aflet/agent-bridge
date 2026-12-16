@@ -119,9 +119,11 @@ test('模型列表按引擎和工作区缓存，手动刷新，空列表和失�
   assert.deepEqual(one, other);
   assert.deepEqual(one.models, [globalModel]);
   assert.equal(s.reads(), 2);
-  s.localProfile(profile(['b']));
+  s.localProfile(profile(['b']).replace('"maxTasks":13', '"maxTasks":13,"defaultEnabled":true'));
   assert.deepEqual(await list({ workspace }), one);
-  assert.deepEqual((await list({ workspace, refresh: true })).models, [projectModel]);
+  const refreshed = await list({ workspace, refresh: true });
+  assert.deepEqual(refreshed.models, [projectModel]);
+  assert.equal(refreshed.defaultTeam, true);
   assert.deepEqual(await list(), first);
   s.localProfile('BROKEN_FIXTURE');
   const failure = await a.call('list_models', { panel: a.panel, engine: 'dsh', workspace, refresh: true });
