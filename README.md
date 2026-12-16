@@ -4,11 +4,11 @@
 
 Antigravity plans a change and reviews the result. Choose **OpenCode** or **DeepSeek Harness** to edit files, run the agreed checks and report back to the same conversation. This independent Windows plugin connects both engines through a local MCP server.
 
-![Agent Bridge in dark and light themes, showing the Harness and OpenCode model selectors, provider IDs and effort levels](docs/agent-bridge-4.3.0.png)
+![Agent Bridge in dark and light themes, showing the Harness and OpenCode model selectors, provider IDs and effort levels](docs/agent-bridge-4.4.1.png)
 
 *The example shows the Chinese Harness settings and English OpenCode settings with sample data. A fresh install defaults to OpenCode.*
 
-Choose **English** in the language menu next to the plugin name. The preference is saved locally. Switching languages uses no model tokens. Task instructions, model reports and raw logs keep their original text. Existing cards pick up the change on their next refresh.
+Choose **简体中文** or **English** next to the plugin name. The plugin listing stays in English and its overview includes a Chinese introduction. The preference is saved locally. Switching languages uses no model tokens. Task instructions, model reports and raw logs keep their original text. Existing cards pick up the change on their next refresh.
 
 ## What happens during a task
 
@@ -22,7 +22,7 @@ Tasks in the same directory queue up. You can set a concurrency limit across pro
 
 ## Download and update
 
-Download the **Agent-Bridge-4.4.0.zip** asset from [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest). Extract it and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. For upgrades from 4.3.x or earlier, wait for active tasks to finish and install the complete ZIP once. The automatically generated source archives require a build.
+Download the plugin ZIP for your version from [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest). Extract it and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. For upgrades from 4.3.x or earlier, wait for active tasks to finish and install the complete ZIP once. The automatically generated source archives require a build.
 
 Starting with 4.4.0, click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. By default the first settings visit each day checks this repository's public releases. A purple dot signals an available update. You can turn off automatic checks. No model is called and no project or task data is sent.
 

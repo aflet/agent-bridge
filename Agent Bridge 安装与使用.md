@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **4.4.0**。
+当前版本 **4.4.1**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode 或 DeepSeek Harness 按项目设置执行搜索、编辑、构建和测试。
 
@@ -43,7 +43,7 @@ OpenCode 引擎使用 `opencode run --standalone` 为每个任务启动独立服
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载 `Agent-Bridge-4.4.0.zip`。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.4.0**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.4.1**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -248,7 +248,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.4.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.4.1-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -264,6 +264,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **4.4.1** 插件信息与推荐指令使用英文，概览保留中英文介绍。侧栏和任务卡沿用本机的语言选择。
 - **4.4.0** 点击版本号检查更新，支持稳定版和 Beta 通道、每日提醒、更新说明、确认后下载和安装。安装前备份，失败时尝试回滚。新版生效后提示升级成功，插件概览加入中英介绍和版本号。新增 GitHub Actions 发布流程。
 - **4.3.0** DeepSeek Harness 支持按全局或项目选择模型，并按所选路由检查凭据。重新设计侧栏，让引擎和模型更醒目。插件概览改为简明上手说明，完整手册独立保留。
 - **4.2.2** 增加简体中文和英文界面切换，支持识别 Magpie 等 Harness 第三方供应商的本地凭据。自检异常项可在确认后请当前 Antigravity 会话协助修复。

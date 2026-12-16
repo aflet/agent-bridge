@@ -478,7 +478,7 @@ registerAppResource(server, name, uri, { mimeType: RESOURCE_MIME_TYPE }, async (
 
 registerAppTool(server, 'opencode_open_panel', {
   title: name,
-  description: '打开 Agent Bridge 设置。',
+  description: 'Open Agent Bridge settings.',
   inputSchema: {},
   annotations: { readOnlyHint: true },
   _meta: {
@@ -496,7 +496,7 @@ const update = updateController({
   current: serverInfo.version, language: uiLanguage,
 });
 registerAppTool(server, 'opencode_update', {
-  description: '在侧栏查看 GitHub 版本、选择更新通道或确认安装指定版本。',
+  description: 'Check GitHub releases, select an update channel, or confirm installation of a specific version in the sidebar.',
   inputSchema: {
     panel: ticketSchema,
     action: z.enum(['status', 'auto', 'check', 'configure', 'install']),
@@ -512,7 +512,7 @@ registerAppTool(server, 'opencode_update', {
 }));
 
 registerAppTool(server, 'opencode_switch', {
-  description: '设置执行引擎、各引擎的模型、Harness 推理等级和团队协作、默认产物目录，查看最近一次执行状态。',
+  description: 'Set the engine, models, Harness effort and teams, or output folder. View the latest task status.',
   inputSchema: {
     panel: ticketSchema,
     language: z.enum(['zh-CN', 'en']).optional(),
@@ -553,7 +553,7 @@ function modelCatalogs() {
 }
 let catalogs = modelCatalogs();
 registerAppTool(server, 'opencode_list_models', {
-  description: '按执行引擎查询本机模型名称、供应商和模型 ID。默认查询 OpenCode 及其可选执行等级。',
+  description: 'List local model names, providers and IDs for an engine. Defaults to OpenCode and its effort levels.',
   inputSchema: { panel: ticketSchema, engine: engineSchema.optional(), workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -578,7 +578,7 @@ function historyItem(ticket) {
 }
 
 registerAppTool(server, 'opencode_project', {
-  description: '按工作目录查看、保存和重置项目配置。项目默认继承全局设置。',
+  description: 'View, save or reset project settings by working directory. Projects inherit global settings by default.',
   inputSchema: {
     panel: ticketSchema, action: z.enum(['list', 'read', 'save', 'reset']),
     workspace: z.string().trim().min(1).optional(), overrides: overridesSchema.optional(),
@@ -601,7 +601,7 @@ registerAppTool(server, 'opencode_project', {
 }));
 
 registerAppTool(server, 'opencode_tasks', {
-  description: '查看正在执行和排队的任务，并设置本机并发上限。',
+  description: 'View running and queued tasks or set the local concurrency limit.',
   inputSchema: { panel: ticketSchema, limit: z.number().int().min(1).max(maxLimit).optional() },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -624,7 +624,7 @@ registerAppTool(server, 'opencode_tasks', {
 }));
 
 registerAppTool(server, 'opencode_jobs_stop', {
-  description: '只停止在任务管理中明确选中的运行或排队任务。',
+  description: 'Stop only the running or queued tasks selected in the task manager.',
   inputSchema: { panel: ticketSchema, tickets: z.array(ticketSchema).min(1).max(100) },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -642,7 +642,7 @@ registerAppTool(server, 'opencode_jobs_stop', {
 }));
 
 registerAppTool(server, 'opencode_history', {
-  description: '按时间倒序查看本机任务、结果和执行配置。',
+  description: 'View local tasks, results and execution settings, newest first.',
   inputSchema: { panel: ticketSchema, page: z.number().int().min(1).optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -706,7 +706,7 @@ const environment = repairController({
 
 const checkScope = { panel: ticketSchema, workspace: z.string().trim().min(1).optional() };
 registerAppTool(server, 'opencode_self_check', {
-  description: '检查全局或项目执行引擎及本机环境，按项目核对工作目录、产物目录，不执行模型任务。',
+  description: 'Check the engine, local environment and project folders without submitting a model task.',
   inputSchema: checkScope,
   annotations: { destructiveHint: false, openWorldHint: false },
   _meta: appOnly,
@@ -717,7 +717,7 @@ registerAppTool(server, 'opencode_self_check', {
 }));
 
 registerAppTool(server, 'opencode_repair', {
-  description: '按用户在设置面板确认的方案修复一项本机环境问题，完成后复检一次。',
+  description: 'Apply one local repair confirmed in the sidebar and recheck the environment once.',
   inputSchema: { ...checkScope, token: ticketSchema, confirm: z.literal(true) },
   annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
   _meta: appOnly,
@@ -735,7 +735,7 @@ registerAppTool(server, 'opencode_repair', {
 }));
 
 registerAppTool(server, 'opencode_prepare_ai_repair', {
-  description: '根据当前面板已确认的自检项生成脱敏修复请求。',
+  description: 'Prepare a redacted repair request for the issue confirmed in this panel.',
   inputSchema: { ...checkScope, token: ticketSchema, confirm: z.literal(true) },
   annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
   _meta: appOnly,
@@ -745,7 +745,7 @@ registerAppTool(server, 'opencode_prepare_ai_repair', {
 }));
 
 server.registerTool('opencode_environment_repair', {
-  description: '仅按用户确认的环境修复编号执行一次指定修复并复检。禁止自行构造编号。',
+  description: 'Apply the confirmed repair once and recheck it. Only use the user-approved request ID. Never invent an ID.',
   inputSchema: z.object({ requestId: ticketSchema }).strict(),
   annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
   _meta: { ui: { visibility: ['model'] } },
@@ -759,7 +759,7 @@ server.registerTool('opencode_environment_repair', {
 }));
 
 registerAppTool(server, 'opencode_log_policy', {
-  description: '读取或保存已结束任务的日志保留天数。保存后检查过期日志，0 表示永久保留。',
+  description: 'View or set log retention in days for completed tasks. Saving checks for expired logs. Use 0 to keep logs indefinitely.',
   inputSchema: { panel: ticketSchema, days: retentionSchema.optional() },
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -769,7 +769,7 @@ registerAppTool(server, 'opencode_log_policy', {
 }));
 
 registerAppTool(server, 'opencode_job_retry', {
-  description: '按原方案手动重试失败任务。默认沿用原配置，用户可仅为此次重试选择另一引擎，沿用该引擎的项目或全局设置。',
+  description: 'Retry a failed task with its original plan and settings, or choose another engine for this attempt using its project or global settings.',
   inputSchema: { ticket: ticketSchema, engine: engineSchema.optional() },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
   _meta: appOnly,
@@ -816,7 +816,7 @@ function conversationStatus(job) {
 }
 
 registerAppTool(server, 'opencode_job_status', {
-  description: '读取当前会话状态卡对应的交接方案、执行引擎、任务状态和结果。',
+  description: 'Read the handoff plan, engine, task status and result for this conversation card.',
   inputSchema: { ticket: ticketSchema.optional(), execution: z.object(plannedRequest).optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -841,7 +841,7 @@ registerAppTool(server, 'opencode_job_status', {
 }));
 
 registerAppTool(server, 'opencode_job_stop', {
-  description: '停止这张会话状态卡对应的本机任务。',
+  description: 'Stop the local task associated with this conversation card.',
   inputSchema: { ticket: ticketSchema },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
@@ -893,8 +893,8 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
 }
 
 registerAppTool(server, 'opencode_delegate', {
-  title: '交给所选引擎',
-  description: '分流本地实施和文件交付任务。开关开启时交给所选执行引擎，关闭时由 Antigravity 自行执行。',
+  title: 'Run with the selected engine',
+  description: 'Route implementation and file delivery to the selected engine when enabled. When disabled, Antigravity handles the task directly.',
   inputSchema: handoffSchema.shape,
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: appOnly,
@@ -993,8 +993,8 @@ function executionResult(job, state) {
 }
 
 registerAppTool(server, 'opencode_execute_plan', {
-  title: 'Orchestrator模式 · 交接方案',
-  description: '把方案交给已选引擎（OpenCode 或 DeepSeek Harness），立即在原会话显示状态卡。返回 accepted 时，用 ticket 调用一次 opencode_await_result；返回 skipped 时由当前会话直接处理。',
+  title: 'Orchestrator mode · Hand off plan',
+  description: 'Send the plan to OpenCode or DeepSeek Harness and show progress in this chat. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
   inputSchema: executionPlanSchema.shape,
   outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['accepted', 'skipped']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },
@@ -1012,8 +1012,8 @@ registerAppTool(server, 'opencode_execute_plan', {
 }));
 
 server.registerTool('opencode_await_result', {
-  title: 'Orchestrator模式 · 等待完工通知',
-  description: '用交接工具返回的 ticket 订阅任务的最终结果。宿主在后台等待，调用后即可结束本轮。完工回到本会话时直接审查。每次交接只调用一次。',
+  title: 'Orchestrator mode · Wait for results',
+  description: 'Subscribe once per handoff using its ticket. The host waits in the background. End this turn and review the result when it returns to this chat.',
   inputSchema: { ticket: ticketSchema },
   outputSchema: executionResultShape,
   annotations: { readOnlyHint: true, openWorldHint: false },

@@ -1,6 +1,6 @@
 ---
 name: opencode-execute
-description: 交给 OpenCode 或 DeepSeek Harness 后台执行，完成后由 Antigravity 审查。Run the plan in the background and return the result to Antigravity for review.
+description: Run the current plan with OpenCode or DeepSeek Harness and return the results to Antigravity for review.
 ---
 
 # Orchestrator模式

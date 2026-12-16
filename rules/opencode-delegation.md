@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: Orchestrator模式由 Antigravity 编排并审查本地任务，OpenCode 或 DeepSeek Harness 后台执行。
+description: In Orchestrator mode, Antigravity plans and reviews local tasks while OpenCode or DeepSeek Harness runs them in the background.
 ---
 
 Antigravity 负责规划、设计决策和结果审查。插件按项目设置选用 OpenCode 或 DeepSeek Harness 做搜索、编辑、构建和测试。无需查询引擎或另行启动命令行。问答、讨论、仅审查已有结果和暂缓请求由 Antigravity 直接处理。用户明确指定其他执行者时服从当次选择。

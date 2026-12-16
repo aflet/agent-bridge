@@ -3,15 +3,15 @@
   "name": "opencode-executor",
   "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "4.4.0",
-  "description": "Antigravity 规划与审查，执行引擎在后台工作。Antigravity plans and reviews. OpenCode or DeepSeek Harness runs the task.",
+  "version": "4.4.1",
+  "description": "Antigravity plans your changes and reviews the results. OpenCode or DeepSeek Harness edits files and runs tests in the background.",
   "author": { "name": "aflet", "url": "https://github.com/aflet" },
   "homepage": "https://github.com/aflet/agent-bridge#readme",
   "repository": "https://github.com/aflet/agent-bridge",
   "license": "MIT",
   "keywords": ["OpenCode", "DeepSeek Harness", "Orchestrator", "coding agent", "background tasks"],
   "suggestedPrompts": [
-    "/opencode-execute 按当前方案实现改动，运行相关测试并汇报结果",
-    "/opencode-execute Map the project and explain how to run it without changing files."
+    "/opencode-execute Implement the current plan, run the relevant tests, and report the results.",
+    "/opencode-execute Explain the project structure and how to run it without changing any files."
   ]
 }
