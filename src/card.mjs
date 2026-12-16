@@ -6,7 +6,7 @@ import { retryDelay, visiblePoll } from './poll.mjs';
 import { createPanelTools } from './panel.mjs';
 import { modelPicker } from './model-view.mjs';
 import { reportLevels, reportPrefix } from './report.mjs';
-import { engineName } from './engines.mjs';
+import { defaultOutputTokens, engineName, outputTokenKey } from './engines.mjs';
 import { retryJob, retryOptions } from './retry-view.mjs';
 import { dshPicker, dshSelection } from './dsh-view.mjs';
 import { t, locale, setLanguage } from './i18n.mjs';
@@ -28,6 +28,9 @@ const modelChoice = modelPicker({
 });
 const refreshModelsButton = document.getElementById('refresh-models');
 const modelFeedback = document.getElementById('model-feedback');
+const tokenInput = document.getElementById('execution-output-tokens');
+const tokenFeedback = document.getElementById('token-feedback');
+let confirmedTokens;
 const outputDirectoryInput = document.getElementById('output-directory');
 const outputFeedback = document.getElementById('output-feedback');
 const last = document.getElementById('last');
@@ -179,6 +182,8 @@ function updatePanelControls() {
   const opencode = panelReady && engineChoice.value === 'opencode';
   document.getElementById('execution-opencode').hidden = !opencode;
   harness.display(panelReady && engineChoice.value === 'dsh', saving);
+  tokenInput.disabled = !panelReady || saving || confirmedTokens == null;
+  document.getElementById('execution-token-field').hidden = !panelReady || confirmedTokens == null;
   modelChoice.setDisabled(!opencode || saving || loadingModels);
   refreshModelsButton.disabled = !opencode || saving || loadingModels;
   outputDirectoryInput.disabled = !panelReady || saving || !outputDirectorySupported;
@@ -223,10 +228,13 @@ async function refreshPanel(changes = {}) {
   let wait = 15_000;
   const { enabled, engine, model, outputDirectory, dshModel, dshEffort, dshTeam, language } = changes;
   const savingDsh = dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined;
-  saving = language !== undefined || savingDsh || enabled !== undefined || engine !== undefined || model !== undefined || outputDirectory !== undefined;
+  const tokenKey = outputTokenKey(confirmedEngine);
+  const savingTokens = changes[tokenKey] !== undefined;
+  saving = Object.keys(changes).length > 0;
   updatePanelControls();
   if (engine !== undefined || savingDsh) showSettingsFeedback(engineFeedback, t('正在保存…', 'Saving…'));
   if (model !== undefined) showSettingsFeedback(modelFeedback, t('正在保存…', 'Saving…'));
+  if (savingTokens) showSettingsFeedback(tokenFeedback, t('正在保存…', 'Saving…'));
   if (outputDirectory !== undefined) showSettingsFeedback(outputFeedback, t('正在保存…', 'Saving…'));
   try {
     const state = await request('opencode_switch', { panel, ...changes });
@@ -237,6 +245,7 @@ async function refreshPanel(changes = {}) {
       || (dshEffort !== undefined && (state.dshEffort ?? null) !== dshEffort)
       || (dshTeam !== undefined && (state.dshTeam ?? null) !== dshTeam)
       || (model !== undefined && state.model !== model)
+      || (savingTokens && state[tokenKey] !== changes[tokenKey])
       || (outputDirectory !== undefined && state.outputDirectory !== outputDirectory)) {
       throw new Error(t('请重载窗口后重试保存。', 'Reload the window and save again.'));
     }
@@ -253,7 +262,13 @@ async function refreshPanel(changes = {}) {
     confirmedModel = state.model ?? confirmedModel;
     confirmedDsh = dshSelection(state);
     harness.render(confirmedDsh);
-    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh);
+    confirmedTokens = state[outputTokenKey(confirmedEngine)];
+    if (loadCatalog || savingTokens || document.activeElement !== tokenInput) {
+      tokenInput.value = String(confirmedTokens ?? defaultOutputTokens);
+    }
+    if (loadCatalog || savingTokens) showSettingsFeedback(tokenFeedback, '');
+    const { opencodeMaxOutputTokens, dshMaxOutputTokens } = state;
+    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh, { opencodeMaxOutputTokens, dshMaxOutputTokens });
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     outputDirectorySupported = typeof state.outputDirectory === 'string';
     if (outputDirectorySupported) {
@@ -284,7 +299,10 @@ async function refreshPanel(changes = {}) {
     harness.render(confirmedDsh);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     const message = error.message || String(error);
-    if (outputDirectory !== undefined) {
+    if (savingTokens) {
+      tokenInput.value = String(confirmedTokens);
+      showSettingsFeedback(tokenFeedback, t('保存失败。', 'Could not save. ') + message, 'error');
+    } else if (outputDirectory !== undefined) {
       outputDirectoryInput.value = confirmedOutputDirectory;
       showSettingsFeedback(outputFeedback, t('保存失败。', 'Could not save. ') + message, 'error');
     } else if (language !== undefined) showSettingsFeedback(document.getElementById('switch-feedback'),
@@ -449,6 +467,19 @@ engineChoice.addEventListener('change', (event) => {
   return refreshPanel({ engine });
 });
 refreshModelsButton.addEventListener('click', () => refreshModelCatalog(true));
+tokenInput.addEventListener('change', () => {
+  if (tokenInput.disabled) return;
+  const value = Number(tokenInput.value);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    tokenInput.value = String(confirmedTokens);
+    return showSettingsFeedback(tokenFeedback, t('请输入正整数。', 'Enter a positive whole number.'), 'error');
+  }
+  showSettingsFeedback(tokenFeedback, '');
+  if (value !== confirmedTokens) return refreshPanel({ [outputTokenKey(confirmedEngine)]: value });
+});
+tokenInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) tokenInput.blur();
+});
 outputDirectoryInput.addEventListener('change', () => {
   const outputDirectory = outputDirectoryInput.value.trim();
   if (outputDirectory !== confirmedOutputDirectory) void refreshPanel({ outputDirectory });
@@ -519,6 +550,7 @@ app.ontoolresult = (result) => {
     toggle.checked = false;
     document.getElementById('plugin-current').textContent = 'v' + pkg.version;
     showStatus({ status: 'pending' });
+    confirmedTokens = undefined;
     outputDirectoryInput.value = '';
     showSettingsFeedback(engineFeedback, '');
     showSettingsFeedback(outputFeedback, '');

@@ -32,7 +32,8 @@ function simulate(html, version, keepOpen) {
     ] },
   };
   const data = {
-    opencode_switch: { enabled: true, outputDirectory: '', model: 'studio/auto/flash-preview-v1.0#max', pluginVersion: version, last: { status: 'done', exitCode: 0 } },
+    opencode_switch: { enabled: true, outputDirectory: '', model: 'studio/auto/flash-preview-v1.0#max', pluginVersion: version,
+      dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 128000, last: { status: 'done', exitCode: 0 } },
     opencode_log_policy: { days: 30, last: { days: 30, checkedAt: Date.now(), removed: 0 } },
     opencode_list_models: { models: ['studio/auto/flash-preview-v1.0', 'example/' + 'long-model-name'.repeat(8)],
       names: { 'studio/auto/flash-preview-v1.0': 'Flash Preview v1.0 — Studio · routing group' },
@@ -114,7 +115,7 @@ function simulate(html, version, keepOpen) {
       }
       if (msg.params.name === 'opencode_project' && msg.params.arguments.action === 'read') {
         send({ id: msg.id, result: { content: [], structuredContent: {
-          workspace, global: { engine: info.engine, outputDirectory: '', dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam },
+          workspace, global: { ...data.opencode_switch, engine: info.engine, dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam },
           overrides: { outputDirectory: null, model: null },
           effective: { engine: info.engine, enabled: true },
         } } });
@@ -299,6 +300,7 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'execution-dsh-note');
+      verify(el, 'execution-output-tokens');
       verify(el, 'execution-dsh-model');
       verify(el, 'execution-dsh-model-info');
       if (!byId(el, 'engine-dsh').checked || byId(el, 'engine-opencode').checked) errors.push('switch engine');
@@ -344,6 +346,7 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) {
       verify(el, 'project-engine');
       verify(el, 'project-dsh-note');
+      verify(el, 'project-output-tokens');
       verify(el, 'project-dsh-model');
       verify(el, 'project-dsh-model-info');
       if (!byId(el, 'project-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/')) errors.push('project model inheritance');

@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **4.4.2**。
+当前版本 **4.5.0**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode 或 DeepSeek Harness 按项目设置执行搜索、编辑、构建和测试。
 
@@ -43,7 +43,7 @@ OpenCode 引擎使用 `opencode run --standalone` 为每个任务启动独立服
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.4.2**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.5.0**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -92,6 +92,12 @@ agy plugin list
 **DeepSeek Harness** 在工作目录内通过 `dsh --profile headless` 接收标准输入，逐行输出 JSON 事件。插件按任务使用工作区写权限，需额外审批的操作会被拒绝。仅对本次启动关闭模型生成会话标题的插件，任务本身仍可能需要多步推理。进程正常退出、同一会话给出 completed 结束事件且执行报告符合要求时，才会向 Antigravity 报告执行完成。各引擎共用队列与会话状态卡，Harness 卡片只统计主会话可观察到的事件。
 
 Harness 使用自身 Headless 配置，切换引擎不会把 OpenCode 的供应商、模型 ID 或执行等级传给它。官方后台模式默认不读取桌面版的登录。使用官方 API 时请在本机配置 `DEEPSEEK_API_KEY`，不要把密钥写进交接方案或提交到仓库。桌面会话里的推理等级和团队开关不会自动同步。不同供应商支持的推理等级可能不同。参见 [Headless 官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md)。
+
+### 最大输出 Token
+
+在 **设置 → 全局默认** 中选择执行引擎，修改 **最大输出 Token** 后按回车或点击输入框外保存。OpenCode 和 DeepSeek Harness 分别保存，初始值均为 `128000`。在 **项目配置** 中可单独设置，留空并保存即可继承当前引擎的全局值。
+
+上限针对单次模型请求。推理可能占用部分额度，实际输出还受模型能力、服务商限制和剩余上下文影响。此设置不改变上下文窗口、推理等级或 Magpie 配置。任务详情显示交接时设置的上限。同引擎重试沿用原任务的设置，旧任务没有记录时使用当前设置。要使用刚修改的数值，请重新委托。
 
 ### 选择 Harness 模型、推理等级和智能体团队协作
 
@@ -248,7 +254,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.4.2-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.5.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -264,6 +270,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **4.5.0** OpenCode 和 DeepSeek Harness 可分别设置最大输出 Token，默认均为 128000。支持项目覆盖和任务详情查看。
 - **4.4.2** 侧栏在当前版本旁显示可用的新版本号，并区分安装中、待重载和升级成功。支持窄侧栏、浅色及深色主题和中英文切换。
 - **4.4.1** 插件信息与推荐指令使用英文，概览保留中英文介绍。侧栏和任务卡沿用本机的语言选择。
 - **4.4.0** 点击版本号检查更新，支持稳定版和 Beta 通道、每日提醒、更新说明、确认后下载和安装。安装前备份，失败时尝试回滚。新版生效后提示升级成功，插件概览加入中英介绍和版本号。新增 GitHub Actions 发布流程。

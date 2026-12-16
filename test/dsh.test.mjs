@@ -288,6 +288,19 @@ test('Harness 未加载禁测钩子时不写入真实任务', async (t) => {
   assert.match(result.problem, /未发送任务/);
 });
 
+test('Harness 限制单次请求并保留 Max 和更低的模型或工具上限', async () => {
+  const { apply } = await import(pathToFileURL(path.join(plugin, 'skills/opencode-execute/guard/dsh.mjs')));
+  let handle;
+  apply({
+    on(name, fn) { assert.equal(name, 'agent/request'); handle = fn; },
+    llm: { resolveModelInfo: async (_, model) => model === 'small' ? { defaultMaxTokens: 32000 } : {} },
+  }, { maxOutputTokens: 128000, noTestCode: false });
+  const call = { provider: 'demo', model: 'main', reasoningEffort: 'max' };
+  assert.deepEqual(await handle({}, () => call), { ...call, maxTokens: 128000 });
+  assert.equal((await handle({}, () => ({ ...call, model: 'small' }))).maxTokens, 32000);
+  assert.equal((await handle({}, () => ({ ...call, maxTokens: 1200 }))).maxTokens, 1200);
+});
+
 test('Harness 工具钩子识别原生文件编辑、补丁、终端命令与临时测试页', async (t) => {
   const dir = workspace(t).env.OPENCODE_TASK_TEMP;
   for (const name of ['test-writes.mjs', 'dsh.mjs']) {

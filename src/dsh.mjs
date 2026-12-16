@@ -168,7 +168,7 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
   }
 }
 
-function addGuard(scratch) {
+function addTaskPlugin(scratch, noTestCode, maxOutputTokens) {
   if (existsSync(path.join(scratch, readyFile))) {
     throw new Error('无法初始化 DeepSeek Harness 禁写测试代码的任务目录。');
   }
@@ -176,10 +176,13 @@ function addGuard(scratch) {
     copyFileSync(new URL('../skills/opencode-execute/guard/' + name, import.meta.url),
       path.join(scratch, name), constants.COPYFILE_EXCL);
   }
-  return { insert: [{ id: 'executor-no-test-code', name: './dsh.mjs' }] };
+  return { insert: [{
+    id: noTestCode ? 'executor-no-test-code' : 'executor-output-limit', name: './dsh.mjs',
+    ...(maxOutputTokens != null && { config: { noTestCode, maxOutputTokens } }),
+  }] };
 }
 
-async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort, dshTeam, stopRequested }) {
+async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort, dshTeam, maxOutputTokens, stopRequested }) {
   const scratch = env.OPENCODE_TASK_TEMP;
   if (!scratch || !path.isAbsolute(scratch)) throw new Error('缺少 DeepSeek Harness 任务临时目录。');
   if (dshModel != null && dshModel !== '' && !isDshModel(dshModel)) throw new Error('DeepSeek Harness 模型选项无效。');
@@ -196,7 +199,7 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
     rows.push(...overrides(profile, dshEffort, dshTeam, dshModel));
   }
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
-  if (noTestCode) rows.push(addGuard(scratch));
+  if (noTestCode || maxOutputTokens != null) rows.push(addTaskPlugin(scratch, noTestCode, maxOutputTokens));
   const patch = path.join(scratch, noTestCode ? 'guard.patch.yml' : 'task.patch.yml');
   writeFileSync(patch, stringify(rows, { lineWidth: 0 }), { flag: 'wx' });
   return patch;
@@ -236,12 +239,12 @@ function submitWhenGuarded(child, scratch, prompt) {
 }
 
 export async function startDsh({ workspace, env = process.env, prompt, noTestCode = false,
-  dshModel, dshEffort, dshTeam, stopRequested = () => false }) {
+  dshModel, dshEffort, dshTeam, maxOutputTokens, stopRequested = () => false }) {
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('DeepSeek Harness 任务不能为空。');
   const scratch = env.OPENCODE_TASK_TEMP;
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
   const cli = requireDsh(env);
-  const patch = await taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort, dshTeam, stopRequested });
+  const patch = await taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort, dshTeam, maxOutputTokens, stopRequested });
   const { file, args, options } = command(cli, env, 'run', patch);
   const child = spawn(file, args, { ...options, cwd: workspace, stdio: 'pipe' });
   child.stdin.on('error', () => child.emit('error', new Error('DeepSeek Harness 无法接收任务。')));

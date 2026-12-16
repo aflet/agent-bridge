@@ -34,6 +34,9 @@ function assertHarnessRun(s, id, call, effort, team) {
   assert.equal(task.dshTeam, team);
   assert.equal(task.model, undefined);
   const rows = call.patches.flatMap((text) => parse(text));
+  const plugin = rows.flatMap(row => row.insert ?? []).find(item => item.id === 'executor-output-limit');
+  assert.equal(plugin.config.noTestCode, false);
+  assert.equal(plugin.config.maxOutputTokens, task.maxOutputTokens);
   const model = rows.findLast((row) => row.id === 'agent-default-model')?.config;
   const board = rows.findLast((row) => row.id === 'agent-team')?.config;
   assert.equal(model?.reasoningEffort, effort);
@@ -48,7 +51,7 @@ test('项目独立选用 Harness，单次交接、事件卡、成品和本机检
   const a = await s.start();
   await a.settings({ enabled: true, model: 'example/fast#max', dshEffort: 'low', dshTeam: true });
   const project = await a.call('project', { panel: a.panel, workspace: s.workspace, action: 'save',
-    overrides: { paused: false, engine: 'dsh', model: null, outputDirectory: null, dshEffort: 'max', dshTeam: false } });
+    overrides: { paused: false, engine: 'dsh', model: null, outputDirectory: null, dshEffort: 'max', dshTeam: false, dshMaxOutputTokens: 120123 } });
   assert.ok(!project.isError);
   const request = randomUUID();
   const id = await submit(a, s, '生成文件 中文样例.txt & %PATH% | 中文', request, {
@@ -81,6 +84,7 @@ test('项目独立选用 Harness，单次交接、事件卡、成品和本机检
   assert.equal(status.activity.steps, 1);
   const history = await a.call('history', { panel: a.panel });
   assert.equal(history.structuredContent.items[0].engine, 'dsh');
+  assert.equal(history.structuredContent.items[0].maxOutputTokens, 120123);
   assert.equal(history.structuredContent.items[0].dshEffort, 'max');
   assert.equal(history.structuredContent.items[0].dshTeam, false);
   assert.equal((await a.settings()).structuredContent.last.engine, 'dsh');
@@ -96,7 +100,7 @@ test('Harness 失败后修改全局设置，重试沿用原引擎、方案、推
   assert.equal(first.status, 'failed');
   assert.match(first.problem, /interrupted/);
   assert.doesNotMatch(first.summary || '', /SUCCESS/);
-  await a.settings({ engine: 'opencode', dshEffort: 'low', dshTeam: false });
+  await a.settings({ engine: 'opencode', dshEffort: 'low', dshTeam: false, dshMaxOutputTokens: 64000 });
   fs.writeFileSync(path.join(s.workspace, 'retry-allowed'), '');
   const retry = await a.call('job_retry', { ticket: id });
   assert.ok(!retry.isError, retry.content[0].text);
@@ -108,6 +112,7 @@ test('Harness 失败后修改全局设置，重试沿用原引擎、方案、推
   assert.equal(calls[0].prompt, calls[1].prompt);
   assertHarnessRun(s, id, calls[0], 'high', true);
   assertHarnessRun(s, next, calls[1], 'high', true);
+  assert.equal(read(s.file(next, 'task.json')).maxOutputTokens, 128000);
 });
 
 test('Harness 缺少 final 或进程异常退出均不算完成，缺 CLI 时不回退 OpenCode', windows, async (t) => {

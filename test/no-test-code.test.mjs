@@ -10,6 +10,27 @@ const guard = path.join(plugin, 'skills', 'opencode-execute', 'guard');
 const { writesTestCode } = await import(pathToFileURL(path.join(guard, 'test-writes.mjs')).href);
 const windows = { skip: process.platform !== 'win32' && '需要 Windows PowerShell' };
 
+test('OpenCode 动态目录仅降低过高的输出上限，保留上下文、模型名和 Max 档位', async t => {
+  const { default: taskPlugin } = await import(pathToFileURL(path.join(guard, 'index.js')));
+  const settings = { OPENCODE_TASK_TEMP: guard, AGENT_BRIDGE_OUTPUT_TOKENS: '92000', AGENT_BRIDGE_NO_TEST_CODE: '0' };
+  for (const [key, value] of Object.entries(settings)) {
+    const old = process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    process.env[key] = value;
+  }
+  const models = [
+    { providerID: 'demo', id: 'auto/flash', variants: [{ id: 'max' }], limit: { context: 1000000, output: 128000 } },
+    { providerID: 'demo', id: 'small', limit: { context: 64000, output: 16000 } },
+  ];
+  const expected = structuredClone(models);
+  expected[0].limit.output = 92000;
+  await taskPlugin.setup({ model: { transform: transform => transform({
+    list: () => models,
+    update: (provider, id, edit) => edit(models.find(m => m.providerID === provider && m.id === id)),
+  }) } });
+  assert.deepEqual(models, expected);
+});
+
 test('只启用本轮明确的禁写测试代码约束', () => {
   for (const text of [
     '页面能直接打开。不要写测试代码。', '不允许创建额外的临时测试页', '不要生成测试文件。',

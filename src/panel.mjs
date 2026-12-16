@@ -155,6 +155,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     for (const [label, value] of [
       [t('工作目录', 'Workspace'), item.workspace], [t('执行器版本', 'Plugin version'), item.pluginVersion ? 'v' + item.pluginVersion : t('未记录', 'Not recorded')],
       [t('执行模型', 'Model'), item.workspace && jobModel(item)],
+      [t('最大输出 Token', 'Max output tokens'), item.maxOutputTokens],
       [t('产物目录', 'Output folder'), item.outputDirectory], [t('任务编号', 'Task ID'), item.ticket], [t('重试来源', 'Retry of'), item.retryOf],
       [t('交接方式', 'Handoff'), item.handoffSource === 'fallback' ? t('本地补交', 'Local fallback') : undefined],
       [t('执行统计', 'Activity'), item.activity ? metrics(item) : undefined],

@@ -37,7 +37,7 @@ test('Harness 失败后手动改用 OpenCode，仅切换本次模型，保留原
   const priorResult = read(s.file(parent, 'result.json'));
   assert.deepEqual(s.jobs(), [parent]);
   const settings = await project(a, s.workspace, {
-    engine: 'dsh', model: 'fake/project#max', outputDirectory: '新目录',
+    engine: 'dsh', model: 'fake/project#max', outputDirectory: '新目录', opencodeMaxOutputTokens: 41600,
     verifier: { command: 'throw "unexpected check"', timeoutSeconds: 10 },
   });
   const retry = { ticket: parent, engine: 'opencode' };
@@ -55,6 +55,7 @@ test('Harness 失败后手动改用 OpenCode，仅切换本次模型，保留原
   }
   assert.equal(copy.retryOf, parent);
   assert.equal(copy.model, 'fake/project#max');
+  assert.equal(copy.maxOutputTokens, 41600);
   assert.equal(copy.dshEffort, undefined);
   assert.equal(copy.dshTeam, undefined);
   const { args } = read(path.join(s.workspace, 'calls.jsonl'));

@@ -17,6 +17,12 @@ if (args[0] === 'models') {
 }
 if (args[0] === 'api') {
   if (fs.existsSync('legacy-cli')) process.exit(1);
+  if (args[2].startsWith('/api/config?')) {
+    console.log(JSON.stringify([{ info: { providers: { fake: { models: {
+      'auto/flash': { limit: { output: 192000 } }, small: { limit: { output: 16000 } },
+    } } } } }]));
+    process.exit(0);
+  }
   const entry = (id, levels) => ({
     providerID: 'fake', id, modelID: 'underlying-name', name: '示例模型 · ' + id, enabled: true,
     headers: { example: 'PRIVATE_HEADER' }, variants: levels.map((level) => ({ id: level })),
@@ -54,6 +60,9 @@ if (args.includes('--standalone') && typeof guardPlugin === 'string' &&
   } } }).catch((error) => { console.error(error); process.exitCode = 1; });
 }
 fs.appendFileSync('calls.jsonl', JSON.stringify({ args, plan, temp, tmp: process.env.TMP, winTemp: process.env.TEMP,
+  maxOutputTokens: Number(process.env.AGENT_BRIDGE_OUTPUT_TOKENS) || undefined,
+  flashLimit: config.providers?.fake?.models?.['auto/flash']?.limit,
+  smallLimit: config.providers?.fake?.models?.small?.limit,
   guard: Boolean(before), configPlugins: config.plugins, configModel: config.model }) + '\n');
 if (temp && plan.includes('scratch')) fs.writeFileSync(path.join(temp, '_intermediate.txt'), 'temporary work');
 if (plan.startsWith('只输出一个完整的 HTML 文件') || plan.startsWith('生成PDF')) {

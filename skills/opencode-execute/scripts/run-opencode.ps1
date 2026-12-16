@@ -133,6 +133,53 @@ if ($ListModels -or $CliVersion) {
     exit $openCodeExitCode
 }
 
+function Get-BridgeSection($Parent, [string]$Name) {
+    if ($null -eq $Parent.PSObject.Properties[$Name]) {
+        Add-Member -InputObject $Parent -MemberType NoteProperty -Name $Name -Value ([pscustomobject]@{})
+    }
+    return $Parent.PSObject.Properties[$Name].Value
+}
+
+function Set-BridgeOutputLimit([long]$Maximum) {
+    # OpenCode reapplies limits from config documents AFTER model transforms.
+    # Only lower those explicit limits. The task plugin handles the dynamic catalog.
+    $endpoint = '/api/config?location[directory]=' + [Uri]::EscapeDataString($project.FullName)
+    try {
+        $json = & $openCode 'api' 'GET' $endpoint '--standalone' 2>$null | Out-String
+        if ($LASTEXITCODE -ne 0) { return }
+        $documents = $json | ConvertFrom-Json
+    } catch {
+        # Older CLIs may not expose config documents.
+        return
+    }
+    $limits = @{}
+    foreach ($document in $documents) {
+        foreach ($provider in $document.info.providers.PSObject.Properties) {
+            foreach ($entry in $provider.Value.models.PSObject.Properties) {
+                $output = $entry.Value.limit.output
+                if ($output -gt 0) {
+                    if (!$limits.ContainsKey($provider.Name)) { $limits[$provider.Name] = @{} }
+                    $limits[$provider.Name][$entry.Name] = $output
+                }
+            }
+        }
+    }
+    $config = $null
+    foreach ($provider in $limits.Keys) {
+        foreach ($id in $limits[$provider].Keys) {
+            if ($limits[$provider][$id] -le $Maximum) { continue }
+            if (!$config) { $config = $env:OPENCODE_CONFIG_CONTENT | ConvertFrom-Json }
+            $source = Get-BridgeSection (Get-BridgeSection $config 'providers') $provider
+            $entry = Get-BridgeSection (Get-BridgeSection $source 'models') $id
+            $limit = Get-BridgeSection $entry 'limit'
+            if (!$limit.output -or $limit.output -gt $Maximum) {
+                Add-Member -InputObject $limit -MemberType NoteProperty -Name output -Value $Maximum -Force
+            }
+        }
+    }
+    if ($config) { $env:OPENCODE_CONFIG_CONTENT = ConvertTo-Json -InputObject $config -Depth 100 -Compress }
+}
+
 $plan = Get-Item -LiteralPath $PlanFile
 if ($plan -isnot [System.IO.FileInfo] -or $plan.Length -eq 0) {
     throw "PlanFile must be a nonempty file: $PlanFile"
@@ -173,6 +220,9 @@ try {
         [System.IO.File]::Copy($plan.FullName, $attachmentPath, $false)
     }
     try {
+        if ($managedAttachment -and $env:AGENT_BRIDGE_OUTPUT_TOKENS) {
+            Set-BridgeOutputLimit ([long]$env:AGENT_BRIDGE_OUTPUT_TOKENS)
+        }
         if ($managedAttachment -and $JsonOutput) {
             # The workspace, plan, CLI and arguments are ready. Do not acknowledge before this point.
             [Console]::Out.WriteLine('{"type":"executor_ready"}')

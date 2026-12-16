@@ -6,7 +6,7 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
-import { engineName, harnessOptions } from './engines.mjs';
+import { defaultOutputTokens, engineName, harnessOptions } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,7 @@ function uiLanguage() {
 const engineFile = path.join(dataRoot, 'engine.json');
 const harnessFile = path.join(dataRoot, 'harness.json');
 const modelFile = path.join(dataRoot, 'model.json');
+const tokenFile = path.join(dataRoot, 'output-tokens.json');
 const outputDirectoryFile = path.join(dataRoot, 'output-directory.json');
 const defaultOutputDirectory = 'opencode-output';
 const outputDirectoryHeading = '## 独立产物的默认保存位置';
@@ -62,6 +63,14 @@ const plannedRequest = {
 };
 const workerLease = 30_000;
 const engineSchema = z.enum(['opencode', 'dsh']);
+const tokenCount = z.int().positive();
+const tokenSettings = z.object({
+  opencodeMaxOutputTokens: tokenCount.default(defaultOutputTokens),
+  dshMaxOutputTokens: tokenCount.default(defaultOutputTokens),
+});
+function selectedLimits() {
+  return tokenSettings.parse(existsSync(tokenFile) ? readJson(tokenFile) : {});
+}
 const harnessSchema = z.object({
   dshModel: z.string().refine((value) => value === '' || isDshModel(value), '无效的 Harness 模型标识。').nullable().optional(),
   dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
@@ -97,6 +106,8 @@ const managedChecksSchema = z.array(z.object({
 const overridesSchema = z.object({
   paused: z.boolean(), model: modelSchema.nullable(), outputDirectory: outputDirectorySchema.nullable(),
   engine: engineSchema.nullable().optional(),
+  opencodeMaxOutputTokens: tokenCount.nullable().optional(),
+  dshMaxOutputTokens: tokenCount.nullable().optional(),
   ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
@@ -143,7 +154,7 @@ function selectedHarness() {
 
 function globalSettings() {
   return { enabled: autoExecute(), engine: selectedEngine(), model: selectedModel(),
-    ...selectedHarness(), outputDirectory: configuredOutputDirectory() };
+    ...selectedHarness(), ...selectedLimits(), outputDirectory: configuredOutputDirectory() };
 }
 
 function selectedModel() {
@@ -203,7 +214,7 @@ async function updateRecent(ticket, createdAt) {
   }
 }
 
-function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
+function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort, dshTeam, maxOutputTokens, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
   const directory = path.join(jobsRoot, ticket);
   mkdirSync(jobsRoot, { recursive: true });
   const updating = '正在安装 Agent Bridge 更新，请稍后再提交任务。';
@@ -263,7 +274,7 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
   writeFileSync(path.join(directory, 'plan.md'), handoff, { flag: 'wx' });
   const createdAt = Date.now();
   writeJson(path.join(directory, 'task.json'), {
-    workspace, outputDirectory, engine, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
+    workspace, outputDirectory, engine, maxOutputTokens, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
     ...(engine === 'dsh' && harnessOptions({ dshModel, dshEffort, dshTeam })),
     ...(reviewOwner && { reviewOwner }),
@@ -354,6 +365,7 @@ function jobStatus(job, { includeResult = false } = {}) {
     update.acceptance = includeResult ? state.acceptance : { status, message };
   }
   if (!includeResult) return update;
+  if (job.maxOutputTokens != null) update.maxOutputTokens = job.maxOutputTokens;
   if (job.engine === 'dsh') Object.assign(update, harnessOptions(job));
   if (job.handoffSource) update.handoffSource = job.handoffSource;
   if (job.reviewOwner) update.reviewOwner = job.reviewOwner;
@@ -512,21 +524,26 @@ registerAppTool(server, 'opencode_update', {
 }));
 
 registerAppTool(server, 'opencode_switch', {
-  description: 'Set the engine, models, Harness effort and teams, or output folder. View the latest task status.',
+  description: 'Set the engine, models, per-engine output token limits, Harness effort and teams, or output folder. View the latest task status.',
   inputSchema: {
     panel: ticketSchema,
     language: z.enum(['zh-CN', 'en']).optional(),
     enabled: z.boolean().optional(),
     engine: engineSchema.optional(),
     ...harnessSchema.shape,
+    opencodeMaxOutputTokens: tokenCount.optional(),
+    dshMaxOutputTokens: tokenCount.optional(),
     model: modelSchema.optional(),
     outputDirectory: outputDirectorySchema.optional(),
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory }) => {
+}, handle(({ panel, language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
   requirePanel(panel);
-  if ([language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if ([language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if (limits.dshMaxOutputTokens !== undefined || limits.opencodeMaxOutputTokens !== undefined) {
+    writeJson(tokenFile, tokenSettings.parse({ ...selectedLimits(), ...limits }));
+  }
   if (language !== undefined) writeJson(languageFile, { language });
   if (dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined) {
     const harness = selectedHarness();
@@ -677,6 +694,8 @@ function environmentScope(workspace) {
     autoExecute();
     source = 'model.json';
     const model = selectedModel();
+    source = 'output-tokens.json';
+    selectedLimits();
     source = 'output-directory.json';
     configuredOutputDirectory();
     if (!project) return { engine, harness, model };
@@ -795,6 +814,7 @@ registerAppTool(server, 'opencode_job_retry', {
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
+      maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
       ...(engine === 'dsh' && harnessOptions(harnessSchema.parse(selection))),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     if (createJob(next, task)) startWorker(loadJob(next));
@@ -884,6 +904,7 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
     ]);
   }
   const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId,
+    maxOutputTokens: config.maxOutputTokens,
     ...harnessOptions(config),
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket(task);

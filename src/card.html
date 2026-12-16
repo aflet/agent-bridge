@@ -156,6 +156,13 @@
               <p class="muted" id="project-model-note" role="status" hidden></p>
             </div>
           </div>
+          <div class="project-field" id="project-token-field" hidden>
+            <div class="field-title">
+              <label for="project-output-tokens">最大输出 Token</label>
+              <span class="muted">留空继承全局</span>
+            </div>
+            <input id="project-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
+          </div>
           <div class="project-field">
             <label for="project-output">项目产物目录</label>
             <label class="check-label" id="project-inherit-label"><input type="checkbox" id="project-inherit">继承全局目录</label>
@@ -250,6 +257,15 @@
             <select id="execution-variant" class="field" disabled></select>
             <p id="model-feedback" class="muted" role="status" hidden></p>
           </div>
+        </div>
+        <div class="project-field" id="execution-token-field" hidden>
+          <div class="field-title">
+            <label for="execution-output-tokens">最大输出 Token</label>
+            <span class="muted">随引擎保存</span>
+          </div>
+          <input id="execution-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" aria-describedby="token-hint token-feedback" disabled>
+          <p id="token-hint" class="muted">单次请求的上限。推理可能占用额度，实际输出受模型限制。</p>
+          <p id="token-feedback" role="status" class="muted" hidden></p>
         </div>
         <details class="output-options" id="output-options">
           <summary>

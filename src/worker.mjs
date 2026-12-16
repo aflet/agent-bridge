@@ -21,7 +21,7 @@ const guardPlugin = new URL('../skills/opencode-execute/guard', import.meta.url)
 const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
 const execFileAsync = promisify(execFile);
 
-function guardedConfig() {
+function taskConfig() {
   const raw = process.env.OPENCODE_CONFIG_CONTENT;
   let config;
   try {
@@ -29,7 +29,7 @@ function guardedConfig() {
     if (!config || typeof config !== 'object' || Array.isArray(config) ||
         (config.plugins !== undefined && !Array.isArray(config.plugins))) throw new Error();
   } catch {
-    throw new Error('无法合并 OpenCode 的 OPENCODE_CONFIG_CONTENT。禁写测试代码的任务需要有效的 JSON 配置。');
+    throw new Error('无法合并 OpenCode 的 OPENCODE_CONFIG_CONTENT。请检查 JSON 配置和 plugins 列表。');
   }
   return JSON.stringify({ ...config, plugins: [...(config.plugins ?? []).filter((item) =>
     (typeof item === 'string' ? item : item?.package) !== guardPlugin), guardPlugin] });
@@ -61,12 +61,17 @@ async function run(job) {
   try {
     const temp = createScratch(job);
     const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, OPENCODE_TASK_TEMP: temp };
-    if (job.noTestCode) {
-      if (!harness) env.OPENCODE_CONFIG_CONTENT = guardedConfig();
-      guardMarker = path.join(temp, readyFile);
+    if (job.maxOutputTokens != null && (!Number.isSafeInteger(job.maxOutputTokens) || job.maxOutputTokens <= 0)) {
+      throw new Error('最大输出 Token 须为正整数。');
     }
+    if (!harness && (job.noTestCode || job.maxOutputTokens != null)) {
+      env.OPENCODE_CONFIG_CONTENT = taskConfig();
+      env.AGENT_BRIDGE_NO_TEST_CODE = job.noTestCode ? '1' : '0';
+      if (job.maxOutputTokens != null) env.AGENT_BRIDGE_OUTPUT_TOKENS = String(job.maxOutputTokens);
+    }
+    if (job.noTestCode) guardMarker = path.join(temp, readyFile);
     child = harness ? await startDsh({
-      workspace: job.workspace, env, noTestCode: job.noTestCode,
+      workspace: job.workspace, env, noTestCode: job.noTestCode, maxOutputTokens: job.maxOutputTokens,
       ...harnessOptions(job), stopRequested: () => existsSync(job.stopRequest),
       prompt: readFileSync(job.planFile, 'utf8') + '\n用简体中文简短汇报，只输出约定的逐行标签和交付路径。\n',
     }) : spawn('powershell.exe', [

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { scenario } from './helpers.mjs';
+import { read, scenario, ticket } from './helpers.mjs';
 
 const windows = { skip: process.platform !== 'win32' && '需要 Windows PowerShell' };
 const inherit = { paused: false, model: null, outputDirectory: null };
@@ -22,6 +22,50 @@ function assertHarness(settings, effort, team) {
   assert.equal(settings.dshEffort ?? null, effort);
   assert.equal(settings.dshTeam ?? null, team);
 }
+
+test('按引擎保存最大输出 Token，项目可独立覆盖、继承和清空，非法值不改变原配置', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  const save = changes => project(a, s.workspace, { ...inherit, ...changes });
+  const initial = await panel(a, 'switch');
+  assert.equal(initial.dshMaxOutputTokens, 128000);
+  assert.equal(initial.opencodeMaxOutputTokens, 128000);
+  await panel(a, 'switch', { dshMaxOutputTokens: 100000, dshEffort: 'max', model: 'fake/auto/flash#max' });
+  await panel(a, 'switch', { opencodeMaxOutputTokens: 63000 });
+  for (const value of [0, -1, 0.5, '128K', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.ok((await a.settings({ dshMaxOutputTokens: value })).isError);
+  }
+  assert.equal((await save({ dshMaxOutputTokens: 71234 })).effective.maxOutputTokens, 63000);
+  assert.equal((await save({ engine: 'dsh' })).effective.maxOutputTokens, 71234);
+  assert.equal((await save({ dshMaxOutputTokens: null })).effective.maxOutputTokens, 100000);
+  assert.equal((await save({ engine: null })).saved, false);
+  await a.close();
+  const b = await s.start();
+  const global = await panel(b, 'switch');
+  assert.equal(global.opencodeMaxOutputTokens, 63000);
+  assert.equal(global.dshMaxOutputTokens, 100000);
+  assert.equal(global.dshEffort, 'max');
+  assert.equal(global.model, 'fake/auto/flash#max');
+});
+
+test('OpenCode 任务限制静态目录的输出，保留默认模型、较低上限与上下文', windows, async t => {
+  const s = scenario(t);
+  const config = { model: 'fake/auto/flash#max', providers: { fake: { models: {
+    'auto/flash': { limit: { context: 1000000 } }, small: { limit: { output: 16000 } },
+  } } } };
+  s.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
+  const a = await s.start();
+  await a.settings({ enabled: true, opencodeMaxOutputTokens: 98432 });
+  const id = ticket(await a.delegate('按原要求执行'));
+  assert.equal((await a.until(id, 'done')).maxOutputTokens, 98432);
+  const call = read(path.join(s.workspace, 'calls.jsonl'));
+  assert.equal(call.args.includes('--model'), false);
+  assert.equal(call.configModel, config.model);
+  assert.equal(call.maxOutputTokens, 98432);
+  assert.deepEqual(call.flashLimit, { context: 1000000, output: 98432 });
+  assert.deepEqual(call.smallLimit, { output: 16000 });
+  assert.equal(call.guard, false);
+});
 
 test('旧设置默认使用 OpenCode，切换引擎和重连均保留原有模型、等级及产物目录', windows, async (t) => {
   const s = scenario(t);
@@ -48,7 +92,7 @@ test('旧设置默认使用 OpenCode，切换引擎和重连均保留原有模�
   assert.equal(saved.effective.outputDirectory, '文档');
   await panel(b, 'switch', { engine: 'opencode' });
   assert.equal((await project(b, s.workspace)).effective.model, 'studio/auto/fast#high');
-  assert.deepEqual((await project(b, s.newWorkspace())).effective, { ...previous, engine: 'opencode' });
+  assert.deepEqual((await project(b, s.newWorkspace())).effective, { ...previous, engine: 'opencode', maxOutputTokens: 128000 });
   assert.deepEqual(s.jobs(), []);
 });
 

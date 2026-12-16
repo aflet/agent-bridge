@@ -1,6 +1,9 @@
 import { locale, t } from './i18n.mjs';
 
 export const translations = new Map([
+  ['最大输出 Token', 'Max output tokens'],
+  ['留空继承全局', 'Blank inherits global'],
+  ['单次请求的上限。推理可能占用额度，实际输出受模型限制。', 'Per request. Reasoning may count toward this limit. Model limits apply.'],
   ['插件更新', 'Plugin updates'],
   ['关闭升级提示', 'Dismiss upgrade notice'],
   ['关闭更新面板', 'Close updates'],

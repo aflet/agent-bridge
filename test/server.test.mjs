@@ -115,7 +115,8 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   assert.equal(missing.status, 'unknown');
   assert.equal(missing.retry, undefined);
   assert.deepEqual((await a.settings({ enabled: true })).structuredContent,
-    { enabled: true, language: 'zh-CN', engine: 'opencode', model: '', outputDirectory: '', pluginVersion: version, last: null });
+    { enabled: true, language: 'zh-CN', engine: 'opencode', model: '', opencodeMaxOutputTokens: 128000,
+      dshMaxOutputTokens: 128000, outputDirectory: '', pluginVersion: version, last: null });
   fs.writeFileSync(recent, '{');
   assert.equal((await a.settings({ model: 'fake/b' })).structuredContent.model, 'fake/b');
   fs.mkdirSync(s.file(id, ''), { recursive: true });
@@ -123,7 +124,8 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   fs.writeFileSync(s.file(id, 'task.json'), JSON.stringify({ workspace: s.workspace }));
   fs.writeFileSync(s.file(id, 'result.json'), '{');
   assert.deepEqual((await a.settings({ enabled: false, outputDirectory: '导出' })).structuredContent,
-    { enabled: false, language: 'zh-CN', engine: 'opencode', model: 'fake/b', outputDirectory: '导出', pluginVersion: version, last: null });
+    { enabled: false, language: 'zh-CN', engine: 'opencode', model: 'fake/b', opencodeMaxOutputTokens: 128000,
+      dshMaxOutputTokens: 128000, outputDirectory: '导出', pluginVersion: version, last: null });
   assert.equal(ticket(await a.delegate('已关闭')), null);
 });
 

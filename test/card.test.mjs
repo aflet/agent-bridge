@@ -270,6 +270,85 @@ function panelData(name) {
 
 const panelResult = { _meta: { opencodePanel: 'demo' } };
 
+test('最大输出 Token 随引擎切换，校验失败和写入失败回到已保存的数值', async () => {
+  const state = { ...panelData('opencode_switch'), engine: 'dsh', dshEffort: 'max',
+    dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 64000 };
+  const writes = [];
+  const ui = card((name, args) => {
+    if (name !== 'opencode_switch') return panelData(name);
+    const { panel, ...changes } = args;
+    if (Object.keys(changes).length) writes.push(changes);
+    if (changes.opencodeMaxOutputTokens) throw new Error('只读');
+    return Object.assign(state, changes);
+  });
+  await ui.open(panelResult);
+  const limit = ui.element('execution-output-tokens');
+  assert.equal(ui.element('execution-token-field').hidden, false);
+  assert.equal(limit.value, '128000');
+  for (const value of ['0', '1.5', '', '-100']) {
+    limit.value = value;
+    await limit.listeners.change();
+    assert.equal(limit.value, '128000');
+    assert.match(ui.element('token-feedback').textContent, /正整数/);
+  }
+  limit.value = '112000';
+  await limit.listeners.change();
+  assert.deepEqual(writes, [{ dshMaxOutputTokens: 112000 }]);
+  assert.equal(ui.element('execution-dsh-effort').value, 'max');
+  const engine = ui.element('execution-engine');
+  engine.value = 'opencode';
+  await engine.listeners.change();
+  assert.equal(limit.value, '64000');
+  limit.value = '90000';
+  await limit.listeners.change();
+  assert.equal(limit.value, '64000');
+  assert.match(ui.element('token-feedback').textContent, /只读/);
+  engine.value = 'dsh';
+  await engine.listeners.change();
+  assert.equal(limit.value, '112000');
+  await ui.teardown();
+});
+
+test('项目最大输出 Token 保留两种引擎的草稿，留空恢复继承', async () => {
+  const workspace = 'D:\\演示';
+  const global = { ...panelData('opencode_switch'), engine: 'opencode',
+    dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 64000 };
+  let saved = { paused: false, model: null, outputDirectory: null };
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch') return global;
+    if (name !== 'opencode_project') return panelData(name);
+    if (args.action === 'list') return { projects: [{ workspace }] };
+    if (args.action === 'save') saved = args.overrides;
+    return { workspace, global, overrides: saved, effective: { enabled: true } };
+  });
+  await ui.open(panelResult);
+  await ui.click('scope-project');
+  const list = ui.element('project-list');
+  list.value = workspace;
+  await list.listeners.change();
+  await flush();
+  const input = ui.element('project-output-tokens');
+  const engine = ui.element('project-engine');
+  assert.equal(input.placeholder, '64000');
+  input.value = '32000';
+  input.listeners.input();
+  engine.value = 'dsh';
+  engine.listeners.change();
+  assert.equal(input.value, '');
+  assert.equal(input.placeholder, '128000');
+  input.value = '77000';
+  input.listeners.input();
+  await ui.click('project-save');
+  assert.equal(saved.opencodeMaxOutputTokens, 32000);
+  assert.equal(saved.dshMaxOutputTokens, 77000);
+  input.value = '';
+  input.listeners.input();
+  await ui.click('project-save');
+  assert.equal(saved.dshMaxOutputTokens, null);
+  assert.equal(saved.opencodeMaxOutputTokens, 32000);
+  await ui.teardown();
+});
+
 test('仅可见侧栏设置触发一次后台更新检查，不阻塞现有设置、轮询和任务卡', async () => {
   const calls = [];
   let finish;

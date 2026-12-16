@@ -1,3 +1,6 @@
+export const defaultOutputTokens = 128000;
+export const outputTokenKey = engine => engine === 'dsh' ? 'dshMaxOutputTokens' : 'opencodeMaxOutputTokens';
+
 // Older task records predate the engine selector and always ran with OpenCode.
 export function engineName(engine) {
   return engine === 'dsh' ? 'DeepSeek Harness' : 'OpenCode';

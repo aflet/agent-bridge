@@ -66,6 +66,8 @@ Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge
 
 > /opencode-execute Create a UTF-8 file called greeting.txt in the workspace containing exactly 你好世界. Read it back once and report the path and observed text.
 
+**Max output tokens** defaults to `128000` per request for each engine. Set it in [global settings](docs/agent-bridge-4.5.0.png) or override it for a project. Leave the project field blank to inherit the engine default. Model and provider limits still apply. The context window and reasoning effort are unchanged.
+
 When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local headless profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
 
 Each task keeps its explicit model selection on retry. A missing selection stops execution before the prompt is sent. If you choose **Harness default**, the current headless model applies at launch. A task-specific patch leaves the desktop profile and OpenCode choices unchanged. Team mode can increase token usage.

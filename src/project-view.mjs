@@ -1,5 +1,5 @@
 import { inheritedModel, modelPicker } from './model-view.mjs';
-import { engineName } from './engines.mjs';
+import { engineName, outputTokenKey } from './engines.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 import { t } from './i18n.mjs';
 
@@ -9,6 +9,8 @@ const messages = new Map([
   ['模型列表暂不可用，点击「读取」重试。', 'Model list unavailable. Select Load to try again.'],
   ['请先选择项目或输入绝对路径。', 'Select a project or enter an absolute path.'],
   ['检查时限须为 1 到 300 秒的整数。', 'Enter a whole number from 1 to 300 seconds.'],
+  ['最大输出 Token 须为正整数，或留空继承全局。', 'Enter a positive whole number or leave blank to inherit the global limit.'],
+  ['输出上限未保存，请重载后重试。', 'Output limit not saved. Reload and try again.'],
   ['正在读取项目…', 'Loading project…'], ['正在保存…', 'Saving…'],
   ['引擎未保存，重载窗口后重试。', 'Engine not saved. Reload the window and try again.'],
   ['Harness 设置未保存，重载窗口后重试。', 'Harness settings not saved. Reload the window and try again.'],
@@ -25,6 +27,11 @@ export function projectEditor(request, showFeedback, rememberNames) {
   const editor = byId('project-editor');
   const paused = byId('project-paused');
   const engine = byId('project-engine');
+  const tokens = byId('project-output-tokens');
+  let globalLimits = {};
+  let draftLimits = {};
+  let savedLimits = {};
+  let currentLimitKey;
   const harness = dshPicker('project', showEffective, request);
   const opencode = byId('project-opencode');
   const modelChoice = modelPicker({ project: true });
@@ -63,7 +70,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
 
   function setBusy(busy) {
     editing = busy;
-    for (const el of [list, input, load, save, reset, paused, engine, inherit, verifier, verifierTimeout]) el.disabled = busy;
+    for (const el of [list, input, load, save, reset, paused, engine, tokens, inherit, verifier, verifierTimeout]) el.disabled = busy;
     modelChoice.setDisabled(busy || loading || opencode.hidden);
     harness.display(opencode.hidden && !editor.hidden, busy);
     output.disabled = busy || inherit.checked;
@@ -106,7 +113,8 @@ export function projectEditor(request, showFeedback, rememberNames) {
 
   function showEffective() {
     const selected = engine.value || globalEngine;
-    const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh);
+    const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh) ||
+      Object.keys(draftLimits).some(key => draftLimits[key] !== savedLimits[key]);
     const text = pending ? t('待保存', 'Unsaved') : effective.enabled ? t('当前生效', 'Active') : t('当前已暂停', 'Paused');
     const fields = [text, engineName(selected)];
     if (selected === 'opencode' && engine.value === savedEngine) fields.push(modelChoice.describe(savedModel ?? globalModel));
@@ -121,6 +129,11 @@ export function projectEditor(request, showFeedback, rememberNames) {
 
   function showEngine(refresh = false) {
     inheritedEngine();
+    const key = outputTokenKey(engine.value || globalEngine);
+    byId('project-token-field').hidden = globalLimits[key] == null;
+    if (currentLimitKey !== key) tokens.value = String(draftLimits[key] ?? '');
+    currentLimitKey = key;
+    tokens.placeholder = String(globalLimits[key] ?? '');
     opencode.hidden = (engine.value || globalEngine) === 'dsh';
     harness.inherit(globalDsh);
     harness.display(opencode.hidden, editing);
@@ -130,8 +143,11 @@ export function projectEditor(request, showFeedback, rememberNames) {
     showEffective();
   }
 
-  function setGlobalSelection(value, model, defaults) {
-    if (value === globalEngine && model === globalModel && sameDsh(defaults, globalDsh)) return;
+  function setGlobalSelection(value, model, defaults, limits = {}) {
+    if (value === globalEngine && model === globalModel && sameDsh(defaults, globalDsh) &&
+        limits.opencodeMaxOutputTokens === globalLimits.opencodeMaxOutputTokens &&
+        limits.dshMaxOutputTokens === globalLimits.dshMaxOutputTokens) return;
+    globalLimits = limits;
     globalEngine = value;
     globalModel = model;
     globalDsh = defaults;
@@ -178,9 +194,14 @@ export function projectEditor(request, showFeedback, rememberNames) {
       return feedback(note, '检查时限须为 1 到 300 秒的整数。', 'error');
     }
     const selection = modelChoice.value();
+    if (action === 'save' && Object.values(draftLimits).some(value =>
+      value != null && (!Number.isSafeInteger(value) || value <= 0))) {
+      return feedback(note, '最大输出 Token 须为正整数，或留空继承全局。', 'error');
+    }
     const overrides = action === 'save' ? {
       paused: paused.checked, engine: engine.value || null, model: selection === inheritedModel ? null : selection,
       ...harness.value(),
+      ...draftLimits,
       outputDirectory: inherit.checked ? null : output.value.trim(),
       verifier: command ? { command, timeoutSeconds } : null,
     } : undefined;
@@ -192,6 +213,14 @@ export function projectEditor(request, showFeedback, rememberNames) {
       if (overrides && (state.overrides.engine ?? null) !== overrides.engine) throw new Error('引擎未保存，重载窗口后重试。');
       const settings = dshSelection(state.overrides);
       if (overrides && !sameDsh(settings, overrides)) throw new Error('Harness 设置未保存，重载窗口后重试。');
+      if (overrides && Object.keys(draftLimits).some(key => (state.overrides[key] ?? null) !== draftLimits[key])) {
+        throw new Error('输出上限未保存，请重载后重试。');
+      }
+      globalLimits = state.global;
+      savedLimits = Object.fromEntries(['dshMaxOutputTokens', 'opencodeMaxOutputTokens']
+        .filter(key => globalLimits[key] != null).map(key => [key, state.overrides[key] ?? null]));
+      draftLimits = { ...savedLimits };
+      currentLimitKey = undefined;
       input.value = workspace = state.workspace;
       const message = action === 'read' ? '' : state.saved ? '已保存，下次委托生效。' : '已恢复全局设置。';
       modelChoice.render(state.overrides.model ?? inheritedModel, action === 'read' ? { models: [] } : undefined);
@@ -250,6 +279,10 @@ export function projectEditor(request, showFeedback, rememberNames) {
   defaults.addEventListener('click', showGlobal);
   scope.addEventListener('click', open);
   engine.addEventListener('change', () => showEngine());
+  tokens.addEventListener('input', () => {
+    draftLimits[currentLimitKey] = tokens.validity?.badInput ? NaN : tokens.value === '' ? null : Number(tokens.value);
+    showEffective();
+  });
   input.addEventListener('input', () => {
     ++catalogId;
     harness.reset();
