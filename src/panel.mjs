@@ -166,7 +166,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
       if (value != null) fields.append(node('dt', '', label), node('dd', '', String(value)));
     }
     details.append(fields);
-    if (item.activity?.events?.length) {
+    if (item.activity) {
       const events = node('ol', 'activity-events');
       events.append(...eventRows(item));
       details.append(events);

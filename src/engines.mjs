@@ -21,5 +21,5 @@ export function harnessOptions(settings, defaults = {}) {
 export function describeHarness({ dshModel, dshEffort, dshTeam }) {
   const effort = { off: 'Off', low: 'Low', high: 'High', max: 'Max' }[dshEffort];
   return [dshModel || 'Harness 默认模型', effort && '推理 ' + effort,
-    dshTeam != null && (dshTeam ? '团队开启' : '团队关闭')].filter(Boolean).join(' · ');
+    dshTeam != null && (dshTeam === 'required' ? '团队强制' : dshTeam ? '团队自动' : '团队关闭')].filter(Boolean).join(' · ');
 }

@@ -73,6 +73,12 @@ if (plan.startsWith('只输出一个完整的 HTML 文件') || plan.startsWith('
   fs.writeFileSync(file, html ? '<!doctype html><title>实验产物</title>' : '%PDF-1.7\n%%EOF');
   send({ type: 'step_start' });
   send({ type: 'text', part: { text: '[SUCCESS]\n[CHECK] 已读取文件并核对交付格式\n[FILE] ' + file } });
+} else if (plan.startsWith('observed inline test')) {
+  // Simulate an engine ignoring its hook. Emit evidence only, never run the command.
+  send({ type: 'step_start' });
+  send({ type: 'tool_use', part: { tool: 'shell', state: { status: 'completed',
+    input: { command: 'node -e "console.assert(true)"' } } } });
+  send({ type: 'text', part: { text: '[SUCCESS] OK' } });
 } else if (plan.startsWith('guard regression')) {
   const output = path.resolve('product.html');
   const command = '$tmp=$env:OPENCODE_TASK_TEMP; $p="$tmp\\dbg.html"; ' +

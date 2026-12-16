@@ -14,7 +14,8 @@ import { activityTracker } from './progress.mjs';
 import { dshStream, startDsh } from './dsh.mjs';
 import { dshIssue, dshLogLine } from './dsh-errors.mjs';
 import { engineName, harnessOptions } from './engines.mjs';
-import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
+import { readyFile, writesTestCode } from '../skills/opencode-execute/guard/test-writes.mjs';
+import { taskActivity } from './task-activity.mjs';
 
 const launcher = fileURLToPath(new URL('../skills/opencode-execute/scripts/run-opencode.ps1', import.meta.url));
 const guardPlugin = new URL('../skills/opencode-execute/guard', import.meta.url).href;
@@ -41,6 +42,7 @@ async function run(job) {
   const harness = job.engine === 'dsh' ? dshStream() : null;
   const engine = engineName(job.engine);
   const activity = activityTracker(job.engine);
+  const monitor = taskActivity(job, activity.state);
   const legacy = job.reviewOwner !== 'antigravity';
   const evidence = legacy ? commandEvidence(job.spec) : null;
   const projectEvidence = legacy && job.verifier ? projectCommandEvidence(job.verifier) : null;
@@ -106,6 +108,7 @@ async function run(job) {
   updateProgress();
   let heartbeat = Date.now();
   const control = setInterval(() => {
+    if (active.observedExecution && monitor.read()) dirty = true;
     if (dirty || Date.now() - heartbeat >= 5000) {
       updateProgress();
       heartbeat = Date.now();
@@ -163,6 +166,10 @@ async function run(job) {
     projectEvidence?.observe(event);
     managedEvidence?.observe(event);
     if (activity.observe(event)) dirty = true;
+    if (job.noTestCode && event.type === 'tool_use' && event.part?.state?.status === 'completed' &&
+        writesTestCode(event.part.tool, event.part.state.input, job.scratch)) {
+      activity.state.testViolation = true;
+    }
     active.session ??= event.sessionID ?? event.sessionId ?? event.session_id ?? null;
     if (event.type === 'executor_ready') {
       active.ready = true;
@@ -208,6 +215,7 @@ async function run(job) {
   child.once('close', async (exitCode, signal) => {
     try {
       const stop = await active.stopTask;
+      if (active.observedExecution) monitor.read(true);
       const harnessError = harness?.failure(exitCode, signal, stderrTail);
       if (harness && stderrTail.trim()) {
         log.write(JSON.stringify({ type: 'stderr', message: dshIssue(stderrTail) || '已省略 Harness 诊断原文。' }) + '\n');
@@ -224,6 +232,10 @@ async function run(job) {
       } else if (guardMarker && !existsSync(guardMarker)) {
         active.status = 'failed';
         active.problem = engine + ' 未加载禁写测试代码的工具钩子，无法确认这项限制已生效。';
+      } else if (activity.state.testViolation || monitor.problem()) {
+        active.status = 'failed';
+        active.problem = activity.state.testViolation ? '检测到已执行的工具违反禁写测试代码要求，请检查任务日志。' : monitor.problem();
+        active.summary = '';
       } else {
         let outcome = reportTooLong
           ? { status: 'unknown', problem: '最终执行报告过长，请查看任务日志。' }

@@ -1,4 +1,14 @@
+import { appendFileSync } from 'node:fs';
+import path from 'node:path';
+
 export const readyFile = '.opencode-executor-no-test-code';
+export const activityFile = '.agent-bridge-activity.jsonl';
+export const denial = 'This task prohibits writing test code, including inline simulations, temporary test pages and scripts. Use an existing permitted check or inspect the final artifact directly. Do not retry this test in another form.';
+
+// Side channel shared with the worker. Never record command lines or model messages.
+export function recordActivity(scratch, event) {
+  appendFileSync(path.join(scratch, activityFile), JSON.stringify(event) + '\n');
+}
 
 const sourceExtension = /\.(?:html?|[cm]?[jt]sx?|py|ps1|sh|bat|cmd|rb|rs|go|java|cs|cpp|cc|c|h|swift|kt|php|lua|pl)$/i;
 const testDirectory = /(?:^|\/)(?:__tests__|tests?|specs?)(?:\/|$)/i;
@@ -18,6 +28,8 @@ function isTestSource(file, content, scratch) {
   const normalized = toSlashes(file);
   const name = normalized.split('/').at(-1);
   if (testDirectory.test(normalized) || harnessCode.test(content)) return true;
+  if (typeof content === 'string' && simulation.test(content) &&
+      (assertion.test(content) || /\brunIn(?:New|This)?Context\s*\(/.test(content))) return true;
   if (isScratch(file, scratch)) return testName.test(name) || scratchTestName.test(name);
   // A final page called "test.html" can be a legitimate deliverable.
   return testName.test(name) && !/^test\.html?$/i.test(name);
@@ -32,7 +44,24 @@ const readMethod = /\b(?:readall(?:text|lines|bytes)|readfile(?:sync)?|read_text
 const insertScript = /(?:replace(?:all)?\s*\(|-replace\b|\binsert(?:before|adjacenthtml)?\s*\(|\bappend(?:child)?\s*\()/i;
 const scriptProbe = /<script\b|\b(?:window\.__\w+|dispatchEvent\s*\(|console\.(?:assert|log)\s*\(|document\.title\s*=)|\.evaluate\s*\(/i;
 
+// A here-string or stdin pipeline is a program even when it never touches disk.
+// Require executable inline input AND test behavior. Reading JS or parsing syntax
+// alone, running an existing test suite and taking a screenshot remain allowed.
+const runtime = String.raw`(?:node(?:js)?|bun|deno|python(?:\d+(?:\.\d+)?)?|py|ruby|php|pwsh|powershell)(?:\.exe)?["']?`;
+const inlineRunner = new RegExp(String.raw`(?:\b${runtime}\s+(?:[^\r\n|;]{0,100}\s)?(?:-[ecpr]|-pe|--eval|--print|-command|eval)(?:\s|=|["'])|\|\s*&?\s*["']?(?:[^\r\n|]*[\\/])?${runtime}(?:\s|$)|\b${runtime}\s+(?:-\s*)?<<)`, 'i');
+const simulation = /\b(?:runIn(?:New|This)?Context|createContext|JSDOM|happy-dom|mock(?:DOM|Window|Document|Canvas|WebGL|GL)|fake(?:Window|Document|Canvas|WebGL)|dispatchEvent|simulateEvent|fireEvent)\b|\b(?:playwright|puppeteer|selenium)\b[\s\S]*\b(?:launch|goto|evaluate|click|webdriver)\b/i;
+const assertion = /\b(?:assert(?:ion)?(?:\.\w+)*|expect|assertEquals|assertThat|should)\s*\(|\bassert\s+[\w(]|["'](?:node:)?assert(?:\/strict)?["']|\bAssertionError\b|\bif\s*\([^;\n]{1,240}\)\s*\{?\s*throw\s+new\s+Error\b/i;
+const directTest = /\b(?:Assert-MockCalled|Assert-That)\b|(?:^|[\r\n;|])\s*(?:Describe|It|Context)\s+["'][^\r\n]*["']\s*\{|(?:^|[\s|])Should\s+-\w+/i;
+
+function inlineTest(command, executable = false) {
+  if (directTest.test(command)) return true;
+  if (!executable && !inlineRunner.test(command)) return false;
+  return harnessCode.test(command) || assertion.test(command) || simulation.test(command) ||
+    (/\b(?:eval|Function)\s*\(/.test(command) && /\b(?:requestAnimationFrame|window|document|WebGL)\s*[:=]/i.test(command));
+}
+
 function shellTestWrite(command, scratch) {
+  if (inlineTest(command)) return true;
   const redirections = [...command.matchAll(redirect)].map(([, double, single, bare]) => double ?? single ?? bare);
   if (redirections.some((file) => isTestSource(file, '', scratch))) return true;
   const writes = writeMethod.test(command) || writeCommand.test(command);
@@ -58,18 +87,26 @@ function shellTestWrite(command, scratch) {
 
 export function writesTestCode(tool, input, scratch) {
   if (!input || typeof input !== 'object') return false;
+  if (tool === 'str_replace_editor' && input.command !== 'view') {
+    return writesTestCode('edit', { path: input.path, content: input.new_str ?? input.file_text }, scratch);
+  }
   if (['write', 'edit', 'multi_edit', 'multiedit'].includes(tool)) {
-    const file = input.path ?? input.filePath;
-    const content = input.content ?? input.newString ?? (Array.isArray(input.edits)
+    const file = input.path ?? input.filePath ?? input.file_path;
+    const content = input.content ?? input.newString ?? input.new_string ?? (Array.isArray(input.edits)
       ? input.edits.map((edit) => edit?.newString).join('\n') : '');
     return typeof file === 'string' && isTestSource(file, content, scratch);
   }
-  if (tool === 'apply_patch' && typeof (input.patchText ?? input.patch) === 'string') {
-    const patch = input.patchText ?? input.patch;
-    return [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)]
-      .some(([, file]) => isTestSource(file.trim(), '', scratch));
+  if (tool === 'apply_patch') {
+    const patch = input.patchText ?? input.patch ?? input.input;
+    if (typeof patch !== 'string') return false;
+    return patch.split(/^\*\*\* (?:Add File|Update File|Move to): /m).slice(1).some(section => {
+      const [file, ...lines] = section.split(/\r?\n/);
+      const content = lines.filter(line => line.startsWith('+')).map(line => line.slice(1)).join('\n');
+      return isTestSource(file.trim(), content, scratch);
+    });
   }
-  if (['shell', 'bash', 'execute'].includes(tool)) {
+  if (['shell', 'bash', 'execute', 'pwsh', 'powershell'].includes(tool)) {
+    if (tool === 'execute' && typeof input.code === 'string' && inlineTest(input.code, true)) return true;
     const command = input.command ?? input.code;
     return typeof command === 'string' && shellTestWrite(command, scratch);
   }

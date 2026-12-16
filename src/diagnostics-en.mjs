@@ -102,13 +102,13 @@ function credential(item, report) {
 
 function executable(item, report) {
   const { id, message } = item;
-  const version = /^版本 ([\w.+-]+)(?:。配置为 (Harness 默认模型|\S+)(?: · 推理 (Off|Low|High|Max))?(?: · 团队(开启|关闭))?。未验证模型连接。)?$/.exec(message);
+  const version = /^版本 ([\w.+-]+)(?:。配置为 (Harness 默认模型|\S+)(?: · 推理 (Off|Low|High|Max))?(?: · 团队(开启|自动|强制|关闭))?。未验证模型连接。)?$/.exec(message);
   if (version) {
     const result = ['Version ' + version[1]];
     if (version[2]) {
       result.push(version[2] === 'Harness 默认模型' ? 'Harness default model' : version[2]);
       if (version[3]) result.push('Effort ' + version[3]);
-      if (version[4]) result.push(version[4] === '开启' ? 'Team on' : 'Team off');
+      if (version[4]) result.push({ 开启: 'Team on', 自动: 'Team auto', 强制: 'Team required', 关闭: 'Team off' }[version[4]]);
       result.push('Connection not tested');
     }
     return [result.join(' · ')];

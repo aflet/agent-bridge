@@ -26,6 +26,29 @@ process.stdin.on('end', () => {
   fs.appendFileSync('harness.jsonl', JSON.stringify(call) + '\n');
   send({ type: 'session', sessionId, cwd: process.cwd() });
   send({ type: 'status', phase: 'step_start' });
+  if (prompt.startsWith('协作场景')) {
+    const events = [
+      { type: 'observing' },
+      { type: 'role', id: 'planned', name: 'unused', role: '仅登记' },
+    ];
+    if (prompt.startsWith('协作场景分工')) events.push(
+      { type: 'start', id: 'a', runId: 'first' },
+      { type: 'role', id: 'a', name: 'waves', role: '海浪效果' },
+      { type: 'end', id: 'a', runId: 'first', stopReason: 'completed' },
+      { type: 'start', id: 'a', runId: 'second' },
+      { type: 'end', id: 'a', runId: 'first', stopReason: 'error' },
+      { type: 'end', id: 'a', runId: 'second', stopReason: 'completed' },
+      { type: 'role', id: 'b', name: 'sky', role: '昼夜变化' },
+      { type: 'start', id: 'b', runId: 'other' },
+      { type: 'end', id: 'b', runId: 'other', stopReason: 'completed' },
+    );
+    if (prompt.startsWith('协作场景失败')) events.push(
+      { type: 'start', id: 'c', runId: 'failed' },
+      { type: 'end', id: 'c', runId: 'failed', stopReason: 'error' },
+    );
+    fs.writeFileSync(path.join(process.env.OPENCODE_TASK_TEMP, '.agent-bridge-activity.jsonl'),
+      events.map(event => JSON.stringify(event) + '\n').join(''));
+  }
   send({ type: 'tool_call', tool: 'pwsh', callId: '1', input: { command: 'Get-Location' } });
   send({ type: 'tool_result', callId: '1', result: 'RAW_RESULT', status: 'completed' });
   send({ type: 'text', text: '[ERROR] INTERMEDIATE_TEXT' });

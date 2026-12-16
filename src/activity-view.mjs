@@ -31,12 +31,12 @@ export function setText(element, value) {
 
 const eventKeys = new WeakMap();
 export function updateEvents(element, job) {
-  const events = job.activity?.events ?? [];
-  const key = locale() + JSON.stringify(events);
+  const key = locale() + JSON.stringify(job.activity);
   if (eventKeys.get(element) === key) return;
   eventKeys.set(element, key);
-  element.replaceChildren(...eventRows(job));
-  element.hidden = !events.length;
+  const rows = eventRows(job);
+  element.replaceChildren(...rows);
+  element.hidden = !rows.length;
 }
 
 export function formatDuration(milliseconds) {
@@ -67,6 +67,8 @@ for (const [label, active, action] of [
   ['查看目录', 'Listing directory', 'Directory listing'], ['运行命令', 'Running command', 'Command'],
   ['读取网页', 'Reading web page', 'Page fetch'], ['搜索资料', 'Searching the web', 'Web search'],
   ['处理子任务', 'Running subtask', 'Subtask'], ['更新任务清单', 'Updating task list', 'Task list update'],
+  ['委派子任务', 'Delegating subtask', 'Delegation'], ['等待子智能体', 'Waiting for subagents', 'Wait'],
+  ['创建团队任务', 'Creating team task', 'Team task creation'], ['查看团队', 'Listing agents', 'Agent list'],
   ['等待输入', 'Waiting for input', 'Input request'], ['调用工具', 'Calling tool', 'Tool call'],
   ['检查文件', 'Checking file', 'File check'],
 ]) {
@@ -107,21 +109,47 @@ export function metrics(job) {
     fields.push(label + formatDuration((job.finishedAt || Date.now()) - start));
   }
   if (job.activity) {
-    const { steps, tools } = job.activity;
+    const { steps, tools, team, testBlocked, teamBlocked, repeatBlocked, testViolation } = job.activity;
+    if (team) fields.push(t('智能体 ' + team.total + ' 个（主 1 + 子 ' + team.members.length + '）',
+      team.total + (team.total === 1 ? ' agent' : ' agents') + ' (1 lead + ' + team.members.length + ' delegated)'));
+    else if (job.engine === 'dsh' && steps) fields.push(t('协作人数未记录', 'Agent count unavailable'));
     if (steps) fields.push(steps + t(' 步', steps === 1 ? ' step' : ' steps'));
     if (Number.isFinite(tools)) fields.push(t('工具调用 ' + tools + ' 次', tools + (tools === 1 ? ' tool call' : ' tool calls')));
+    const blocked = (testBlocked || 0) + (teamBlocked || 0) + (repeatBlocked || 0);
+    if (blocked) fields.push(t('已拦截 ' + blocked + ' 次', blocked + ' blocked'));
+    if (testViolation) fields.push(t('违反禁写测试代码要求', 'Test code restriction violated'));
   }
   return fields.join(' · ');
 }
 
 export function eventRows(job) {
-  return (job.activity?.events || []).map((event) => {
+  const { team, testBlocked, teamBlocked, repeatBlocked, events = [] } = job.activity ?? {};
+  const rows = [];
+  function detail(text, style) {
+    const row = document.createElement('li');
+    row.className = style;
+    row.textContent = text;
+    rows.push(row);
+  }
+  if (team) {
+    detail(team.members.length ? t('主智能体 · 统筹与汇总', 'Lead · Coordination and delivery')
+      : t('主智能体 · 独立执行', 'Lead · Working alone'), 'agent-role');
+    team.members.forEach((member, i) => {
+      detail([member.name || t('子智能体 ', 'Agent ') + (i + 1), member.role || t('未提供分工', 'No role provided'),
+        labels[member.status] ?? labels.unknown].join(' · '), 'agent-role');
+    });
+  }
+  if (testBlocked) detail(t('已拦截测试代码 ' + testBlocked + ' 次', 'Test code blocked × ' + testBlocked), 'guard-action');
+  if (teamBlocked) detail(t('已拦截子智能体委派 ' + teamBlocked + ' 次', 'Delegation blocked × ' + teamBlocked), 'guard-action');
+  if (repeatBlocked) detail(t('已拦截重复检查 ' + repeatBlocked + ' 次', 'Repeated check blocked × ' + repeatBlocked), 'guard-action');
+  for (const event of events) {
     const row = document.createElement('li');
     const time = document.createElement('time');
     time.textContent = new Date(event.at).toLocaleTimeString(locale(), { hourCycle: 'h23' });
     row.append(time, activityLabel(event.label));
-    return row;
-  });
+    rows.push(row);
+  }
+  return rows;
 }
 
 export function renderActivity(job) {

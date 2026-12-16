@@ -5,6 +5,8 @@ const actions = {
   glob: '查找文件', grep: '搜索内容', list: '查看目录', bash: '运行命令',
   shell: '运行命令', powershell: '运行命令', webfetch: '读取网页', websearch: '搜索资料', task: '处理子任务',
   todowrite: '更新任务清单', question: '等待输入',
+  subagent: '委派子任务', subagent_fork: '委派子任务', wait_agent: '等待子智能体',
+  team_task_create: '创建团队任务', list_agents: '查看团队',
 };
 
 export function toolExitCode(part) {

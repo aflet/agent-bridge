@@ -70,6 +70,10 @@ Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge
 
 When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local headless profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
 
+**Auto** (previously **On**) delegates when appropriate. **Required** expects at least one subagent to complete work and the lead to wait for results. The task fails if participation cannot be verified. **Off** blocks Harness delegation tools. Expand **Activity** to see the lead and each participating subagent, their assignments and status. Resuming a subagent keeps the same count.
+
+When the plan forbids writing test code, both engines check for inline simulations and assertions as well as test files. Activity shows blocked attempts. This is a pattern-based check. Existing authorized test commands and syntax checks remain available.
+
 Each task keeps its explicit model selection on retry. A missing selection stops execution before the prompt is sent. If you choose **Harness default**, the current headless model applies at launch. A task-specific patch leaves the desktop profile and OpenCode choices unchanged. Team mode can increase token usage.
 
 ## Fix a failed environment check

@@ -135,9 +135,11 @@
             <div id="project-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
             <div class="dsh-team" id="project-dsh-team" role="group" aria-labelledby="project-dsh-team-label">
               <button id="project-dsh-team-default" type="button" aria-pressed="true" disabled>继承全局</button>
-              <button id="project-dsh-team-on" type="button" aria-pressed="false" disabled>开启</button>
+              <button id="project-dsh-team-on" type="button" aria-pressed="false" disabled>自动</button>
+              <button id="project-dsh-team-required" type="button" aria-pressed="false" disabled>强制</button>
               <button id="project-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
             </div>
+            <p class="muted">自动模式按需分工。强制模式要求至少一个子智能体完成工作，可能增加模型用量。</p>
           </div>
           <div id="project-opencode">
             <div class="project-field">
@@ -225,10 +227,11 @@
           <div id="execution-dsh-team-label" class="dsh-team-label">智能体团队协作</div>
           <div class="dsh-team" id="execution-dsh-team" role="group" aria-labelledby="execution-dsh-team-label">
             <button id="execution-dsh-team-default" type="button" aria-pressed="true" disabled>跟随 Harness</button>
-            <button id="execution-dsh-team-on" type="button" aria-pressed="false" disabled>开启</button>
+            <button id="execution-dsh-team-on" type="button" aria-pressed="false" disabled>自动</button>
+            <button id="execution-dsh-team-required" type="button" aria-pressed="false" disabled>强制</button>
             <button id="execution-dsh-team-off" type="button" aria-pressed="false" disabled>关闭</button>
           </div>
-          <p class="muted">开启后可由 Harness 分派子任务，可能增加模型用量。</p>
+          <p class="muted">自动模式按需分工。强制模式要求至少一个子智能体完成工作，可能增加模型用量。</p>
         </div>
         <div id="execution-opencode" class="project-field" hidden>
           <div class="field-title">

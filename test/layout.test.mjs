@@ -324,6 +324,7 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('Harness reselect');
       verify(el, 'execution-dsh-effort');
       verify(el, 'execution-dsh-team-default');
+      verify(el, 'execution-dsh-team-required');
       if (byId(el, 'execution-model').getClientRects().length) errors.push('visible OpenCode controls');
       const effort = byId(el, 'execution-dsh-effort');
       effort.value = 'max';
@@ -352,8 +353,9 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'project-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/')) errors.push('project model inheritance');
       verify(el, 'project-dsh-effort');
       verify(el, 'project-dsh-team-default');
+      verify(el, 'project-dsh-team-required');
       if (!byId(el, 'project-dsh-effort').selectedOptions[0].textContent.includes('Max') ||
-          !byId(el, 'project-dsh-team-default').textContent.includes('开启')) errors.push('project Harness inheritance');
+          !byId(el, 'project-dsh-team-default').textContent.includes('自动')) errors.push('project Harness inheritance');
       if (!byId(el, 'project-engine').selectedOptions[0].textContent.includes('DeepSeek Harness'))
         errors.push('project inheritance');
     }

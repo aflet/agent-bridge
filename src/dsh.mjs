@@ -160,7 +160,7 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
       const id = 'agent-team';
       const config = configOf(id, ['maxTasks', 'defaultEnabled']);
       if (config.maxTasks != null && (!Number.isSafeInteger(config.maxTasks) || config.maxTasks <= 0)) throw new Error();
-      result.push({ id, config: { ...config, defaultEnabled: dshTeam } });
+      result.push({ id, config: { ...config, defaultEnabled: dshTeam !== false } });
     }
     return result;
   } catch {
@@ -168,7 +168,7 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
   }
 }
 
-function addTaskPlugin(scratch, noTestCode, maxOutputTokens) {
+function addTaskPlugin(scratch, noTestCode, maxOutputTokens, dshTeam) {
   if (existsSync(path.join(scratch, readyFile))) {
     throw new Error('无法初始化 DeepSeek Harness 禁写测试代码的任务目录。');
   }
@@ -178,7 +178,8 @@ function addTaskPlugin(scratch, noTestCode, maxOutputTokens) {
   }
   return { insert: [{
     id: noTestCode ? 'executor-no-test-code' : 'executor-output-limit', name: './dsh.mjs',
-    ...(maxOutputTokens != null && { config: { noTestCode, maxOutputTokens } }),
+    ...((maxOutputTokens != null || dshTeam === 'required') &&
+      { config: { noTestCode, maxOutputTokens, observeTeam: true, disableTeam: dshTeam === false } }),
   }] };
 }
 
@@ -189,7 +190,7 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
   if (dshEffort != null && !['off', 'low', 'high', 'max'].includes(dshEffort)) {
     throw new Error('DeepSeek Harness 推理等级无效。');
   }
-  if (dshTeam != null && typeof dshTeam !== 'boolean') throw new Error('DeepSeek Harness 团队协作选项无效。');
+  if (dshTeam != null && dshTeam !== 'required' && typeof dshTeam !== 'boolean') throw new Error('DeepSeek Harness 团队协作选项无效。');
   // The executor already has the plan title. Avoid a separate title inference.
   const rows = [{ id: 'session-title-llm', disabled: true }];
   const profile = await inspectProfile(cli, workspace, env, stopRequested);
@@ -199,7 +200,9 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
     rows.push(...overrides(profile, dshEffort, dshTeam, dshModel));
   }
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
-  if (noTestCode || maxOutputTokens != null) rows.push(addTaskPlugin(scratch, noTestCode, maxOutputTokens));
+  if (noTestCode || maxOutputTokens != null || dshTeam === 'required') {
+    rows.push(addTaskPlugin(scratch, noTestCode, maxOutputTokens, dshTeam));
+  }
   const patch = path.join(scratch, noTestCode ? 'guard.patch.yml' : 'task.patch.yml');
   writeFileSync(patch, stringify(rows, { lineWidth: 0 }), { flag: 'wx' });
   return patch;

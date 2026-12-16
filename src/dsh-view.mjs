@@ -7,7 +7,8 @@ const zh = { off: '关闭', low: '低', high: '高', max: '最大' };
 const followHarness = () => t('跟随 Harness', 'Harness default');
 const effortLabel = (value) => Object.hasOwn(levels, value)
   ? t(zh[value] + '（' + levels[value] + '）', levels[value]) : followHarness();
-const teamLabel = (value) => value == null ? followHarness() : value ? t('开启', 'On') : t('关闭', 'Off');
+const teamLabel = (value) => value == null ? followHarness() : value === 'required' ? t('强制', 'Required')
+  : value ? t('自动', 'Auto') : t('关闭', 'Off');
 
 export function describeHarness(item) {
   if (!isEnglish()) return describeZh(item);
@@ -30,7 +31,8 @@ export function dshPicker(scope, onChange, request) {
   const model = dshModelPicker(scope, request, onChange);
   const container = byId('note');
   const effort = byId('effort');
-  const buttons = [[byId('team-default'), null], [byId('team-on'), true], [byId('team-off'), false]];
+  const buttons = [[byId('team-default'), null], [byId('team-on'), true],
+    [byId('team-required'), 'required'], [byId('team-off'), false]];
   let team, follow, defaults;
 
   function relocalize() {

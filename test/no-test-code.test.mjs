@@ -10,6 +10,35 @@ const guard = path.join(plugin, 'skills', 'opencode-execute', 'guard');
 const { writesTestCode } = await import(pathToFileURL(path.join(guard, 'test-writes.mjs')).href);
 const windows = { skip: process.platform !== 'win32' && '需要 Windows PowerShell' };
 
+test('禁写限制覆盖内联模拟、断言和补丁内容，同时保留现有测试与静态解析', () => {
+  for (const command of [
+    "@'\nconst vm=require('vm'); vm.runInContext(script, ctx);\n'@ | node -",
+    '$source = @"\nconst mockCanvas = {}; vm.createContext({document:{}})\n"@\n$source | node',
+    "node -e \"require('assert').strictEqual(actual, expected)\"",
+    "node --eval \"const {JSDOM}=require('jsdom'); new JSDOM(html)\"",
+    "node <<'JS'\nconsole.assert(x === 42)\nJS",
+    'python -c "assert result == 42"',
+    "python3 - <<'PY'\nimport unittest\nPY",
+    'Describe "page" { It "renders" { $page | Should -Be true } }',
+    "node -e \"if (!ok) throw new Error('failed')\"",
+  ]) {
+    for (const tool of ['pwsh', 'shell', 'bash', 'powershell']) {
+      assert.equal(writesTestCode(tool, { command }), true, command);
+    }
+  }
+  for (const command of [
+    'node --check product.js', 'npm test', 'python -m pytest', 'Invoke-Pester tests',
+    "node -e \"new Function(require('fs').readFileSync('product.js','utf8'))\"",
+    "Get-Content app.js | Select-String 'vm.runInContext'",
+    'node -e "console.log(process.version)"',
+  ]) assert.equal(writesTestCode('pwsh', { command }), false, command);
+  const patchText = "*** Update File: src/product.js\n+import { test } from 'node:test';";
+  assert.equal(writesTestCode('execute', { code: 'vm.runInContext(script, ctx)' }), true);
+  assert.equal(writesTestCode('write', { path: 'a.js', content: 'vm.runInNewContext(code, {document: {}})' }), true);
+  assert.equal(writesTestCode('apply_patch', { patchText }), true);
+  assert.equal(writesTestCode('apply_patch', { patchText: patchText.replace('+import', '-import') }), false);
+});
+
 test('OpenCode 动态目录仅降低过高的输出上限，保留上下文、模型名和 Max 档位', async t => {
   const { default: taskPlugin } = await import(pathToFileURL(path.join(guard, 'index.js')));
   const settings = { OPENCODE_TASK_TEMP: guard, AGENT_BRIDGE_OUTPUT_TOKENS: '92000', AGENT_BRIDGE_NO_TEST_CODE: '0' };
@@ -89,6 +118,7 @@ test('一次禁写测试代码的委托拦截临时页，并对成品只执行�
   const plan = 'guard regression\n交付 product.html。不要写测试代码。\n验收：产物数=1';
   const id = ticket(await a.delegate(plan, 'once'));
   const outcome = await a.until(id, 'done');
+  assert.equal(outcome.activity.testBlocked, 1);
   assert.deepEqual(outcome.artifacts, [path.join(s.workspace, 'product.html')]);
   assert.equal(outcome.projectVerification.source, 'local');
   assert.equal(outcome.projectVerification.status, 'passed');
@@ -114,4 +144,26 @@ test('禁写测试钩子未加载时标记失败，普通任务不启用钩子',
   const records = fs.readFileSync(path.join(s.workspace, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(records.map((record) => record.guard), [false, false]);
   assert.equal(read(s.file(ordinary, 'task.json')).noTestCode, undefined);
+});
+
+test('禁写任务也检查本机托管命令和实际执行记录，未拦截的测试不能判为完成', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  await a.settings({ enabled: true });
+  const command = 'node -e "console.assert(true)"';
+  for (const check of [
+    { command },
+    { command: 'node --check app.js', incremental: { command, file: 'version', sha256: 'f'.repeat(64) } },
+  ]) {
+    const result = await a.call('execute_plan', { workspace: s.workspace, requestId: crypto.randomUUID(),
+      plan: { goal: '不要写测试代码。', steps: ['读取成品'], managedChecks: [{ name: '检查', ...check }] } });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /检查命令包含禁写的测试代码/);
+  }
+  assert.deepEqual(s.jobs(), []);
+  const id = ticket(await a.delegate('observed inline test\n不要写测试代码。'));
+  const failed = await a.until(id, 'failed');
+  assert.equal(failed.activity.testViolation, true);
+  assert.match(failed.problem, /违反禁写测试代码/);
+  assert.equal(failed.exitCode, 0);
 });

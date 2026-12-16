@@ -301,6 +301,41 @@ test('Harness 限制单次请求并保留 Max 和更低的模型或工具上限'
   assert.equal((await handle({}, () => ({ ...call, maxTokens: 1200 }))).maxTokens, 1200);
 });
 
+test('Harness 团队事件仅记录分工，关闭时拒绝委派，成功的语法检查仅在文件未变时复用', async t => {
+  const dir = workspace(t).env.OPENCODE_TASK_TEMP;
+  for (const name of ['test-writes.mjs', 'dsh.mjs']) {
+    fs.copyFileSync(path.join(plugin, 'skills/opencode-execute/guard', name), path.join(dir, name));
+  }
+  const guard = await import(pathToFileURL(path.join(dir, 'dsh.mjs')));
+  const listeners = {};
+  let check;
+  guard.apply({ on(name, fn) { listeners[name] = fn; }, tools: { guard(fn) { check = fn; } } },
+    { observeTeam: true, disableTeam: true, noTestCode: true });
+  for (const name of ['subagent', 'subagent_fork']) assert.match(check({ name }), /disabled/);
+  assert.match(check({ name: 'pwsh', arguments: { command: 'node -e "console.assert(false)"' } }), /prohibits/);
+  listeners['subagent/start']({ id: 'agent', runId: '1' });
+  const observe = (type, data) => listeners['session/event']({ id: 'session' }, { type, data });
+  observe('subagent/catalog', { childId: 'agent', name: 'waves', label: '制作海浪', prompt: 'PRIVATE' });
+  listeners['subagent/end']({ id: 'agent', runId: '1', stopReason: 'completed', lastAssistantMessage: 'PRIVATE' });
+  const file = path.join(dir, 'example.js');
+  fs.writeFileSync(file, 'const x = 1;');
+  const call = { name: 'pwsh', arguments: { command: 'node --check "' + file + '"' } };
+  const finish = isError => {
+    observe('tool/call', { ...call, callId: 'a' });
+    observe('tool/result', { meta: { cwd: process.cwd() }, message: { toolCallId: 'a', isError,
+      content: [{ type: 'text', text: '(no output)' }] } });
+  };
+  finish(true);
+  assert.equal(check(call), undefined);
+  finish(false);
+  assert.match(check(call), /already checked/);
+  fs.writeFileSync(file, 'const x = 2;');
+  assert.equal(check(call), undefined);
+  const events = fs.readFileSync(path.join(dir, '.agent-bridge-activity.jsonl'), 'utf8');
+  assert.match(events, /制作海浪/);
+  assert.doesNotMatch(events, /PRIVATE|console\.assert|example\.js/);
+});
+
 test('Harness 工具钩子识别原生文件编辑、补丁、终端命令与临时测试页', async (t) => {
   const dir = workspace(t).env.OPENCODE_TASK_TEMP;
   for (const name of ['test-writes.mjs', 'dsh.mjs']) {

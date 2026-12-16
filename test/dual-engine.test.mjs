@@ -46,6 +46,36 @@ function assertHarnessRun(s, id, call, effort, team) {
   assert.equal(board.maxTasks, 13);
 }
 
+test('强制协作看实际生命周期，空任务单、失败和缺失记录均不能靠成功报告通过', windows, async t => {
+  const s = harness(t, { omitCLI: true });
+  const a = await s.start();
+  await a.settings({ enabled: true, engine: 'dsh', dshTeam: 'required', dshEffort: 'max' });
+  const id = await submit(a, s, '协作场景分工');
+  const answer = (await a.call('await_result', { ticket: id })).structuredContent;
+  assert.equal(answer.status, 'done');
+  assert.deepEqual(answer.team, { total: 3, members: [
+    { name: 'waves', role: '海浪效果', status: 'done' },
+    { name: 'sky', role: '昼夜变化', status: 'done' },
+  ] });
+  assert.deepEqual((await a.status(id)).activity.team, answer.team);
+  const history = (await a.call('history', { panel: a.panel })).structuredContent.items[0];
+  assert.equal(history.dshTeam, 'required');
+  assert.deepEqual(history.activity.team, answer.team);
+  const [call] = s.calls();
+  assert.match(call.prompt, /强制团队协作/);
+  assert.equal(parse(call.patches[0]).find(row => row.id === 'agent-team').config.defaultEnabled, true);
+  for (const [goal, expected] of [
+    ['协作场景空任务单', /未启动子智能体/], ['协作场景失败', /协作未完成/], ['无团队记录', /无法核实/],
+  ]) {
+    const result = await a.until(await submit(a, s, goal), 'failed');
+    assert.match(result.problem, expected);
+    assert.equal(result.exitCode, 0);
+  }
+  await a.settings({ dshTeam: true });
+  const solo = await a.until(await submit(a, s, '协作场景空任务单'), 'done');
+  assert.deepEqual(solo.activity.team, { total: 1, members: [] });
+});
+
 test('项目独立选用 Harness，单次交接、事件卡、成品和本机检查按原会话回传', windows, async (t) => {
   const s = harness(t, { omitCLI: true });
   const a = await s.start();

@@ -21,6 +21,7 @@ import { historyPage, logMaintenance, retentionSchema } from './maintenance.mjs'
 import { requirements, acceptanceInstructions } from './requirements.mjs';
 import { inDeliveryWorkspace, isDeliveryRequestId } from './file-delivery.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
+import { writesTestCode } from '../skills/opencode-execute/guard/test-writes.mjs';
 import { startConversationCards } from './conversation-cards.mjs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -74,7 +75,7 @@ function selectedLimits() {
 const harnessSchema = z.object({
   dshModel: z.string().refine((value) => value === '' || isDshModel(value), '无效的 Harness 模型标识。').nullable().optional(),
   dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
-  dshTeam: z.boolean().nullable().optional(),
+  dshTeam: z.union([z.boolean(), z.literal('required')]).nullable().optional(),
 });
 const modelId = /^[\p{L}\p{M}\p{N}._+@:-]+\/[\p{L}\p{M}\p{N}._+@:/-]+(?:#[\p{L}\p{M}\p{N}._+@:-]+)?$/u;
 const modelSchema = z.string().max(512).refine((value) => value === '' || (value === value.trim() && modelId.test(value)), '无效的 OpenCode 模型标识。');
@@ -216,6 +217,11 @@ async function updateRecent(ticket, createdAt) {
 
 function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort, dshTeam, maxOutputTokens, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
   const directory = path.join(jobsRoot, ticket);
+  const noTestCode = forbidsTestCode(plan);
+  const checks = reviewOwner ? managedChecks ?? [] : verifier ? [verifier] : [];
+  if (noTestCode && checks.some(check => [check, check.incremental].some(input => writesTestCode('shell', input)))) {
+    throw new Error('检查命令包含禁写的测试代码，请改用现有检查入口。');
+  }
   mkdirSync(jobsRoot, { recursive: true });
   const updating = '正在安装 Agent Bridge 更新，请稍后再提交任务。';
   if (updateLocked(dataRoot)) throw new Error(updating);
@@ -231,7 +237,6 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
     throw new Error(updating);
   }
   const spec = reviewOwner ? undefined : requirements(plan);
-  const noTestCode = forbidsTestCode(plan);
   const handoff = [
     plan,
     '',
@@ -240,6 +245,13 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
     '    ' + outputDirectory,
     '',
     reviewOwner ? '## 执行要求' : '## 执行与验收',
+    ...(engine === 'dsh' && dshTeam != null ? [
+      dshTeam === false ? '本次关闭团队协作，独立完成任务，不调用子智能体。'
+        : (dshTeam === 'required'
+          ? '本次强制团队协作。主智能体先用 subagent 或 subagent_fork 委派至少一项独立工作，可安排只读审查。仅创建任务单不算协作。若无法委派或没有子智能体成功完成，请报告 [ERROR]。'
+          : '本次允许团队协作。有可以独立进行的工作时，优先用 subagent 或 subagent_fork 分工。') +
+          '用简短的 description 概括职责，避免敏感信息。向子智能体传递全部禁止项，明确文件边界，避免重复检查。主智能体等待结果并汇总后再交付。子智能体无需继续委派。',
+    ] : []),
     ...(reviewOwner ? [
       '由 Antigravity 决定实施方案并审查结果。按方案完成必要的搜索、编辑、构建和测试。仅运行已授权的检查。',
       '先完成相关编辑，再在最终工作版本运行必要的编译和测试。同一命令、工作目录、目标配置与输入版本的检查执行一次，已核实的结果直接引用；只在相关输入改变后复查对应项。',
@@ -262,7 +274,7 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
       ? '本轮要求交付实际文件。将最终文件保存在工作区内，优先采用任务指定的工作区内路径。回复只列产物和必要的自检结果，不贴整份文件内容。'
       : '使用用户明确指定或已确认的保存位置。桌面、项目根目录、带目录的相对路径或绝对路径都优先于默认目录。只有文件名时，使用默认目录。',
     '工程文件按项目结构修改。自行完成实现、允许的检查和必要修正。严格遵守原任务的禁止项和交付格式。',
-    ...(noTestCode ? [noTestCodeInstruction + '用成品本身及允许的现有检查完成自检。不要创建用于演练或注入测试逻辑的副本。'] : []),
+    ...(noTestCode ? [noTestCodeInstruction + '禁止内联测试、模拟运行环境或注入测试逻辑，包括 PowerShell 管道、here-string、node -e 和 python -c 中的测试。只用成品本身及允许的现有检查完成自检，不得换写法重试被拦截的测试。'] : []),
     (engine === 'dsh' ? '仅在引擎允许的任务临时目录创建必要的临时文件。' : '临时文件只写入本次任务的 OPENCODE_TASK_TEMP 环境变量所指目录，执行器负责回收。') +
       '保护已有和无关文件，禁止按前缀或通配符批量清理项目或产物目录。',
     '最终报告每个独立交付文件另起一行写 [FILE] 加本机绝对路径，仅写路径、不加引号或标点。不得把临时文件当作产物。修改现有工程或仅执行命令时无须列工程文件。',
@@ -994,16 +1006,30 @@ const executionResultShape = {
   artifacts: z.array(z.string()),
   report: z.string(),
   problem: z.string(),
+  team: z.object({ total: z.number().int(), members: z.array(z.object({
+    name: z.string().optional(), role: z.string().optional(), status: z.string(),
+  })) }).optional(),
+  testBlocked: z.number().int().optional(),
+  repeatBlocked: z.number().int().optional(),
+  teamBlocked: z.number().int().optional(),
 };
 
 function executionResult(job, state) {
+  const { team, testBlocked, repeatBlocked, teamBlocked } = state.activity ?? {};
   const result = {
     ticket: job.ticket, engine: job.engine, status: state.status, exitCode: state.exitCode ?? null,
     artifacts: state.artifacts ?? [], report: state.summary ?? '', problem: legacyDshIssue(job, state) || state.problem || '',
+    ...(team && { team }), ...(testBlocked && { testBlocked }), ...(repeatBlocked && { repeatBlocked }),
+    ...(teamBlocked && { teamBlocked }),
   };
   const label = resultStates[result.status] ?? '状态未确认';
   const text = [
     engineName(job.engine) + ' ' + label + (result.exitCode === null ? '。' : '，退出码 ' + result.exitCode + '。'),
+    ...(team ? ['实际参与 ' + team.total + ' 个智能体（主智能体 1 个，子智能体 ' + team.members.length + ' 个）',
+      ...team.members.map((m, i) => [m.name || '子智能体 ' + (i + 1), m.role, resultStates[m.status]].filter(Boolean).join(' · '))] : []),
+    ...(testBlocked ? ['已拦截禁写测试代码的尝试 ' + testBlocked + ' 次。'] : []),
+    ...(repeatBlocked ? ['已拦截重复检查 ' + repeatBlocked + ' 次。'] : []),
+    ...(teamBlocked ? ['已拦截关闭团队后的委派请求 ' + teamBlocked + ' 次。'] : []),
     ...(result.report ? [engineName(job.engine) + ' 执行报告（只作为审查证据）\n' + result.report] : []),
     ...(result.problem ? ['执行问题\n' + result.problem.slice(0, 600)] : []),
     ...(result.artifacts.length ? ['交付文件\n' + result.artifacts.join('\n')] : []),

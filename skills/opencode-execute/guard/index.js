@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { readyFile, writesTestCode } from './test-writes.mjs';
+import { denial, readyFile, recordActivity, writesTestCode } from './test-writes.mjs';
 
 export default {
   id: 'antigravity-opencode-executor.no-test-code',
@@ -24,7 +24,8 @@ export default {
     if (process.env.AGENT_BRIDGE_NO_TEST_CODE === '0') return;
     await ctx.tool.hook('execute.before', ({ tool, input }) => {
       if (writesTestCode(tool, input, scratch)) {
-        throw new Error('This task prohibits writing test code, including temporary test pages and scripts. Check the final artifact directly or use an existing permitted check.');
+        recordActivity(scratch, { type: 'testBlocked' });
+        throw new Error(denial);
       }
     });
     writeFileSync(path.join(scratch, readyFile), '');

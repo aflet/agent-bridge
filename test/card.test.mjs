@@ -1018,13 +1018,13 @@ test('Harness 推理等级与团队开关分别保存并能恢复跟随，失败
     assert.equal(effort.disabled, false);
     assert.equal(state.dshEffort, value);
   }
-  for (const name of ['on', 'off', 'off']) await ui.click('execution-dsh-team-' + name);
+  for (const name of ['on', 'required', 'off', 'off']) await ui.click('execution-dsh-team-' + name);
   assert.equal(pressed('off'), 'true');
   assert.equal(state.dshTeam, false);
   assert.equal(state.dshEffort, 'max');
   assert.equal(state.model, 'fake/a#high');
   assert.deepEqual(writes, [{ dshEffort: 'off' }, { dshEffort: 'low' }, { dshEffort: 'high' },
-    { dshEffort: 'max' }, { dshTeam: true }, { dshTeam: false }]);
+    { dshEffort: 'max' }, { dshTeam: true }, { dshTeam: 'required' }, { dshTeam: false }]);
   reject = true;
   await ui.click('execution-dsh-team-on');
   assert.equal(pressed('off'), 'true');
@@ -1076,7 +1076,7 @@ test('Harness 项目逐项继承，未保存的选择不受轮询影响，保存
   const current = ui.element('project-effective');
   assert.match(effort.items[0].textContent, /继承全局.*High/);
   assert.equal(inherit['aria-pressed'], 'true');
-  assert.match(current.textContent, /待保存.*primary\/flash.*High.*团队 开启/);
+  assert.match(current.textContent, /待保存.*primary\/flash.*High.*团队 自动/);
   await ui.click('project-dsh-team-off');
   assert.match(current.textContent, /待保存.*团队 关闭/);
   const saving = ui.element('project-save').listeners.click();
@@ -1316,8 +1316,10 @@ test('项目可独立切换引擎及恢复继承，保存 Harness 时保留原�
 
 test('不同引擎的任务卡、最近一次、任务和历史按各自记录展示，旧任务默认 OpenCode', async () => {
   const job = { ticket: 'job', workspace: 'D:\\项目', createdAt: 1, engine: 'dsh', ...running,
+    activity: { steps: 1, tools: 2, testBlocked: 2, events: [], team: { total: 2,
+      members: [{ name: 'waves', role: '海浪设计', status: 'done' }] } },
     dshModel: 'demo/route/model', dshEffort: 'max', dshTeam: true, reviewOwner: 'antigravity', planOmitted: true };
-  const items = [job, { ...job, ticket: 'legacy', engine: undefined }];
+  const items = [job, { ...job, ticket: 'legacy', engine: undefined, activity: undefined }];
   const ui = card((name, args) => {
     if (name === 'opencode_job_status') return { ...job, ...done };
     if (name === 'opencode_history') return { items, page: 1, pages: 1, total: items.length };
@@ -1329,6 +1331,8 @@ test('不同引擎的任务卡、最近一次、任务和历史按各自记录�
   });
   await ui.open();
   assert.match(ui.element('status-title').textContent, /DeepSeek Harness 执行状态/);
+  assert.match(ui.element('activity-metrics').textContent, /智能体 2 个（主 1 \+ 子 1）/);
+  assert.match(textOf(ui.element('activity-events')), /waves · 海浪设计 · 执行完成.*已拦截测试代码 2 次/);
   assert.match(ui.element('handoff-plan-text').textContent, /DeepSeek Harness/);
   assert.match(ui.element('run-result').items[0].items.join(''), /DeepSeek Harness 报告/);
   await ui.open(panelResult);
@@ -1342,7 +1346,9 @@ test('不同引擎的任务卡、最近一次、任务和历史按各自记录�
       rows[0].listeners.toggle();
     }
     assert.match(textOf(rows[0]), /DeepSeek Harness/);
-    assert.match(textOf(rows[0]), /demo\/route\/model · 推理 Max · 团队开启/);
+    assert.match(textOf(rows[0]), /demo\/route\/model · 推理 Max · 团队自动/);
+    assert.match(textOf(rows[0]), /智能体 2 个/);
+    assert.match(textOf(rows[0]), /waves · 海浪设计 · 执行完成/);
     assert.doesNotMatch(textOf(rows[0]), /OpenCode/);
     assert.match(textOf(rows[1]), /OpenCode/);
     assert.doesNotMatch(textOf(rows[1]), /demo\/route\/model/);

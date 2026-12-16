@@ -55,7 +55,8 @@ test('切换语言刷新同一组活动和耗时，仅翻译执行器生成的�
   assert.equal(formatDuration(3_726_000), '1h 2m');
   assert.equal(labels.done, 'Completed');
   assert.equal(describeHarness({ dshEffort: 'max', dshTeam: false }), 'Harness default model · Reasoning Max · Team Off');
-  assert.equal(describeHarness({ dshModel: 'demo/route/flash', dshTeam: true }), 'demo/route/flash · Team On');
+  assert.equal(describeHarness({ dshModel: 'demo/route/flash', dshTeam: true }), 'demo/route/flash · Team Auto');
+  assert.equal(describeHarness({ dshTeam: 'required' }), 'Harness default model · Team Required');
   setLanguage('zh-CN');
   assert.equal(labels.done, '执行完成');
   assert.match(metrics(done), /1 分 1 秒/);

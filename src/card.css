@@ -139,7 +139,8 @@ body[data-view="panel"] main {
   background: linear-gradient(110deg, color-mix(in srgb, #8c9bff 18%, transparent), color-mix(in srgb, #cc8aff 18%, transparent));
 }
 .sections button:hover:enabled, .dsh-team button:hover:enabled { color: var(--ink); }
-.dsh-team button:first-child { flex: 2; overflow-wrap: anywhere; }
+.dsh-team button { min-width: 0; overflow-wrap: anywhere; }
+.dsh-team button:first-child { flex: 2; }
 .dsh-team-label { margin: 14px 0 6px; font-weight: 600; }
 .scope-tabs { display: flex; gap: 18px; margin-bottom: 12px; }
 .scope-tabs button {
@@ -282,6 +283,8 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #activity-metrics { font-weight: 400; font-variant-numeric: tabular-nums; display: inline-block; margin-left: 10px; }
 .activity-events { font-size: 12px; padding: 0; margin: 8px 0 0; list-style: none; border-top: 1px solid var(--hairline); }
 .activity-events li { display: flex; gap: 10px; align-items: baseline; padding-top: 5px; }
+.activity-events .agent-role { overflow-wrap: anywhere; }
+.activity-events .guard-action { color: var(--warning); }
 .activity-events time { color: var(--muted); font-variant-numeric: tabular-nums; }
 #handoff-plan-text { max-height: 13rem; overflow-y: auto; white-space: pre-wrap; }
 #run-result { margin-bottom: 10px; padding: 6px 0 0; line-height: 1.7; }
@@ -363,6 +366,7 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
   .sections button { padding-inline: 0; font-size: 11px; }
   #execution-engine .engine-option { padding-inline: 1px; }
   .dsh-team button { font-size: 11px; }
+  .dsh-team { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toggle-label { gap: 4px; }
   .job-content dl { grid-template-columns: 1fr; gap: 1px; }
   .job-content dd { margin-bottom: 5px; }
