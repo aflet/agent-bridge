@@ -3,7 +3,7 @@
   "name": "opencode-executor",
   "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "4.6.1",
+  "version": "4.6.2",
   "description": "Antigravity plans your changes and reviews the results. OpenCode or DeepSeek Harness edits files and runs tests in the background.",
   "author": { "name": "aflet", "url": "https://github.com/aflet" },
   "homepage": "https://github.com/aflet/agent-bridge#readme",

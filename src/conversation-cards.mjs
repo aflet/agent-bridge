@@ -3,10 +3,13 @@ import path from 'node:path';
 
 const conversationPath = /^\/c\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i;
 
-function conversationTarget(target, port) {
-  if (target.type !== 'page' || !/^[a-f0-9]{32}$/i.test(target.id) || !target.url?.startsWith('https://127.0.0.1:')) return;
+export function conversationTarget(target, port) {
+  // Antigravity desktop serves conversation pages on both HTTP and HTTPS.
+  // Match the literal loopback address and an explicit local port in either case.
+  if (target?.type !== 'page' || !/^[a-f0-9]{32}$/i.test(target.id) ||
+      !/^https?:\/\/127\.0\.0\.1:\d{1,5}\//.test(target.url)) return;
+  if (!URL.canParse(target.url)) return;
   const url = new URL(target.url);
-  if (url.protocol !== 'https:' || url.hostname !== '127.0.0.1') return;
   const address = 'ws://127.0.0.1:' + port + '/devtools/page/' + target.id;
   if (conversationPath.test(url.pathname) && address === target.webSocketDebuggerUrl) {
     return { pathname: url.pathname, address };

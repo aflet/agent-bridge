@@ -1,4 +1,4 @@
-## Agent Bridge v4.6.1
+## Agent Bridge v4.6.2
 
 Antigravity 负责规划和审查，OpenCode 或 DeepSeek Harness 在后台执行任务。进度和结果会回到原会话。点击侧栏顶部的语言菜单，可切换简体中文和英文。
 

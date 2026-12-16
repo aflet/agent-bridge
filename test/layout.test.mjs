@@ -190,14 +190,17 @@ function simulate(html, version, keepOpen) {
     const obsolete = document.createElement('aside');
     obsolete.setAttribute('data-opencode-conversation-status', '');
     document.body.append(conversation, obsolete);
-    function group(toolName) {
+    function group(toolName, combined = false) {
       const wrapper = document.createElement('section');
       const toggle = document.createElement('button');
       const content = document.createElement('article');
       toggle.dataset.testid = 'worked-for-collapsible';
-      toggle['__reactFiber$test'] = { alternate: { memoizedProps: { segment: { steps: [
-        { metadata: { toolCall: { name: 'mcp_opencode-executor_runner_' + toolName, id: toolName } } },
-      ] } } } };
+      const step = (name) => ({ metadata: { toolCall: { name: 'mcp_opencode-executor_runner_' + name, id: name } } });
+      // In a completed turn the host groups the handoff and background wait
+      // under one toggle. A wait by itself must stay collapsed.
+      const steps = combined ? [{}, step(toolName), {}, step('opencode_await_result')] : [step(toolName)];
+      const fiber = { memoizedProps: { segment: { steps } } };
+      toggle['__reactFiber$test'] = combined ? { return: { return: fiber } } : { alternate: fiber };
       function setExpanded(expanded) {
         toggle.setAttribute('aria-expanded', String(expanded));
         if (expanded) wrapper.append(content);
@@ -210,15 +213,17 @@ function simulate(html, version, keepOpen) {
       return { content, setExpanded };
     }
 
-    const handoff = group('opencode_execute_plan');
+    const handoff = group('opencode_execute_plan', true);
+    const legacy = group('opencode_delegate');
     const awaitResult = group('opencode_await_result');
     keepOpen(location.pathname);
-    if (!handoff.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
+    if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
       errors.push('initial inline card visibility');
     await new Promise((resolve) => setTimeout(resolve, 320));
     handoff.setExpanded(false);
     await wait();
-    if (!handoff.content.isConnected || awaitResult.content.isConnected || conversation.querySelectorAll('article').length !== 1)
+    if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected ||
+        conversation.querySelectorAll('article').length !== 2)
       errors.push('inline card visibility after automatic collapse');
     globalThis.opencodeInlineCards.dispose();
     conversation.remove();
