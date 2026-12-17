@@ -17,6 +17,26 @@ function setup(t) {
   return { ...s, cli, calls };
 }
 
+test('Claude 交付文件后附加无错误行时，原始日志保留，任务、历史和交付回执均正常', windows, async t => {
+  const s = setup(t);
+  s.env.FAKE_CLAUDE_EMPTY_ERROR = '1';
+  const a = await s.start();
+  await a.settings({ enabled: true, engine: 'claude' });
+  const receipt = await a.call('execute_plan', { workspace: s.workspace, requestId: randomUUID(),
+    plan: { goal: '生成产物.txt', steps: ['写入文件'] } });
+  const id = ticket(receipt);
+  const done = (await a.call('await_result', { ticket: id })).structuredContent;
+  assert.equal(done.exitCode, 0);
+  assert.equal(done.status, 'done', done.problem);
+  assert.deepEqual(done.artifacts, [path.join(s.workspace, '产物.txt')]);
+  assert.match(done.report, /未在浏览器中打开/);
+  assert.doesNotMatch(done.report, /\[ERROR\]/);
+  assert.equal((await a.status(id)).status, 'done');
+  assert.equal((await a.call('history', { panel: a.panel })).structuredContent.items[0].status, 'done');
+  assert.match(fs.readFileSync(s.file(id, 'opencode.log'), 'utf8'), /\[ERROR\] 无/);
+  assert.match(read(s.calls).prompt, /没有错误时.*省略.*\[ERROR\]/);
+});
+
 test('Claude Code 项目覆盖、ACP 传输、工具钩子、授权检查、历史和重放共用原任务流程', windows, async t => {
   const s = setup(t);
   const a = await s.start();

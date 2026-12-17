@@ -33,6 +33,17 @@ test('只从原任务的验收行读取条件，忽略代码示例，异常输�
   assert.match(acceptanceInstructions([]).join('\n'), /\[CHECK\]/);
 });
 
+test('无错误占位不会替代本机验收，也不会进入结果摘要', () => {
+  const report = '[CHECK] 已检查原配置文件\n[SUCCESS] 设置已更新\n[ERROR] None';
+  const done = evaluate('检查配置', report);
+  assert.equal(done.status, 'done');
+  assert.equal(done.summary, '[SUCCESS] 设置已更新');
+  assert.equal(evaluate('检查配置', report + '\n[UNCHECKED] 缺设备').status, 'unknown');
+  assert.equal(evaluate('验收：产物数=1', report).status, 'unknown');
+  assert.equal(evaluate('验收：文件=不存在的验证文件', report, { workspace: process.cwd() }).status, 'failed');
+  assert.equal(evaluate('检查配置', report + '\n[ERROR] 无法保存').status, 'failed');
+});
+
 test('执行方自检和独立核对分开，缺失、矛盾与未核实情况不显示验收通过', () => {
   const plan = '验收：保留原行为\n验收：交互可用';
   assert.equal(evaluate(plan, '[SUCCESS] 完成').status, 'unknown');
@@ -137,6 +148,7 @@ test('真实交接只执行一次，历史和重连保持验收记录，手动�
   assert.ok(attachment.startsWith(plan));
   assert.match(attachment, /验收行从 1 编号/);
   assert.match(attachment, /只要文件，内部报告仍须保留规定的自检行/);
+  assert.match(attachment, /没有错误时.*省略.*\[ERROR\]/);
   const b = await s.start();
   assert.deepEqual((await b.status(id)).acceptance, verified.acceptance);
   const history = (await b.call('history', { panel: b.panel })).structuredContent;

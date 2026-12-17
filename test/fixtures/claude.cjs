@@ -47,6 +47,7 @@ require('./acp.cjs')({
     if (prompt.includes('没有结果')) process.exit(0);
     fs.writeFileSync(file, 'hello');
     result('w', 'completed', 'PRIVATE_TOOL');
-    text('[SUCCESS] 写入成功\n[CHECK] 产物.txt 已保存到工作区\n[FILE] ' + file);
+    const extra = process.env.FAKE_CLAUDE_EMPTY_ERROR ? '\n[UNCHECKED] 未在浏览器中打开\n[ERROR] 无' : '';
+    text('[SUCCESS] 写入成功\n[CHECK] 产物.txt 已保存到工作区\n[FILE] ' + file + extra);
   },
 });

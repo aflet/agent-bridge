@@ -6,6 +6,10 @@ import { requirements } from './requirements.mjs';
 import { inDeliveryWorkspace } from './file-delivery.mjs';
 import { checkDelivery, failed as reject, unverified } from './acceptance.mjs';
 
+// Only an explicit, whole-field denial of errors is neutral. An empty error
+// or a longer message such as "无法写入" or "NoneType ..." remains a failure.
+const noError = /^(?:无|无错误|无报错|没有错误|未发现错误|none|no[ \t]+errors?(?:[ \t]+(?:found|reported))?)[。.]?$/i;
+
 // A missing receipt for an apparent file delivery is inconclusive. Do not guess
 // a path from explanatory prose, which may mention inputs or example filenames.
 function expectsFile(text) {
@@ -92,18 +96,17 @@ export function evaluateReport(job, summary, observedExecution, commands) {
     const marker = line.match(reportPrefix);
     if (marker) {
       const level = reportLevels[marker[1].toUpperCase()];
+      const detail = line.slice(marker[0].length).trim();
+      if (level === 'error' && noError.test(detail)) continue;
       // An exact standalone marker reports completion but has no text to display.
       if (level === 'success' && line.trim().toUpperCase() === '[SUCCESS]') {
         standaloneSuccess = true;
         continue;
       }
-      if (level === 'error' || line.slice(marker[0].length).trim()) levels.add(level);
+      if (level === 'error' || detail) levels.add(level);
+      if (externalReview) visible.push('[' + level.toUpperCase() + '] ' + detail);
     }
     if (!externalReview) visible.push(line);
-    else if (marker) {
-      const level = reportLevels[marker[1].toUpperCase()];
-      visible.push('[' + level.toUpperCase() + '] ' + line.slice(marker[0].length).trim());
-    }
   }
   if (levels.has('error')) {
     const error = visible.find((line) => reportLevels[line.match(reportPrefix)?.[1]?.toUpperCase()] === 'error');

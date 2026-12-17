@@ -22,6 +22,34 @@ test('执行完成和审查缺口分别记录，缺少完成声明时保留状�
   assert.equal(evaluateReport(job, '[SUCCESS] 已完成\n' + gap + '\n[ERROR] 输出缺失', true).status, 'failed');
 });
 
+test('三个引擎忽略整行无错误声明，保留未核实项，单独的无错误声明不代表完成', () => {
+  for (const engine of ['opencode', 'dsh', 'claude']) {
+    const job = { engine, plan: '检查报告', reviewOwner: 'antigravity' };
+    const report = '[SUCCESS] 已完成\r\n[CHECK] 复核了文件结构\r\n[UNCHECKED] 浏览器渲染未核实';
+    const expected = evaluateReport(job, report, true);
+    assert.equal(expected.status, 'done');
+    assert.match(expected.summary, /\[WARNING\] 未核实/);
+    for (const marker of ['[ERROR] 无', '[ERROR] None', '**[ERROR]** NONE.', '- [错误] 无错误。',
+      '错误：没有错误', '[ERROR] No errors', '[ERROR] no error', '[ERROR]  无  ']) {
+      assert.deepEqual(evaluateReport(job, report + '\r\n' + marker, true), expected, marker);
+      assert.equal(evaluateReport(job, marker, true).status, 'unknown', marker);
+    }
+    assert.equal(evaluateReport({ ...job, fileDelivery: true }, report + '\n[ERROR] 无', true).status, 'unknown');
+  }
+});
+
+test('空错误行、实际错误及包含无或 None 的错误仍会阻止成功，保留第一条真实原因', () => {
+  const job = { engine: 'claude', plan: '检查报告', reviewOwner: 'antigravity' };
+  for (const detail of ['', '无法写入', '无权限', '无，磁盘已满', '无错误日志，但构建失败',
+    'NoneType has no attribute name', 'None of the files were saved', 'No errors except a failed build']) {
+    const report = ['[ERROR] 无', '[SUCCESS] 已完成', '[ERROR] ' + detail, '[ERROR] None'].join('\n');
+    const result = evaluateReport(job, report, true);
+    assert.equal(result.status, 'failed', detail);
+    assert.ok(result.problem.includes(detail || '最终报告包含错误'), result.problem);
+    assert.doesNotMatch(result.summary, /^\[ERROR\] (?:无|None)$/m);
+  }
+});
+
 test('会话只接收带标签的结果，日志和代码块保留在原始记录', () => {
   const job = { reviewOwner: 'antigravity', plan: '生成修改' };
   const result = evaluateReport(job, [
