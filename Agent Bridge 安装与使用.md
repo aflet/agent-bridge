@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.0.0**。
+当前版本 **5.0.1**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode、DeepSeek Harness 或 Claude Code 按项目设置执行搜索、编辑、构建和测试。
 
@@ -45,7 +45,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.0.0**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.0.1**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -270,7 +270,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.0.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.0.1-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -286,6 +286,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.0.1** 修复 OpenCode 模型名称和执行等级偶尔缺失、自检误报不支持 `max` 的问题。模型列表和自检按当前工作目录读取同一服务已加载的供应商信息。
 - **5.0.0** 三款引擎统一通过官方 ACP SDK 执行。新增 Claude Code，可单独设置模型和输出上限。取消工作区交接附件，保留项目配置、历史、队列、检查和手动跨引擎重试。
 - **4.6.3** 原会话中的「重试并审查」会为新任务单独请求审查。重开卡片可查看最近一次重试，旧版重试可补发审查。
 - **4.6.2** 修复 Windows 版 Antigravity 使用本机 HTTP 地址时，「已运行」分组自动收起并隐藏整张执行状态卡的问题。

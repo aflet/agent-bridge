@@ -79,6 +79,26 @@ test('执行等级按工作目录和模型别名读取，旧版 CLI 仍可选模
   assert.equal(s.jobs().length, 0);
 });
 
+test('自检和模型列表共用 OpenCode 已初始化的目录，只认可当前供应商列出的 max', windows, async (t) => {
+  const s = scenario(t);
+  const a = await s.start();
+  const workspace = s.workspace;
+  fs.writeFileSync(path.join(workspace, 'named-models'), '');
+  const check = async (model) => {
+    await a.settings({ model });
+    return (await panelCall(a, 'self_check', { workspace })).checks.find(item => item.id === 'models');
+  };
+  const supported = await check('studio/auto/fast#max');
+  assert.equal(supported.status, 'ok', supported.message);
+  assert.match(supported.message, /studio\/auto\/fast#max/);
+  const catalog = await panelCall(a, 'list_models', { workspace, refresh: true });
+  assert.deepEqual(catalog.variants['studio/auto/fast'], ['max']);
+  const unsupported = await check('other/auto/fast#max');
+  assert.equal(unsupported.status, 'warning');
+  assert.match(unsupported.message, /未列出已选执行等级 max/);
+  assert.equal(s.jobs().length, 0);
+});
+
 test('同名模型按供应商和完整别名分别匹配，名称中的换行不能增加条目，执行仍传原始 ID', windows, async (t) => {
   const s = scenario(t);
   const a = await s.start();

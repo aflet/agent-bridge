@@ -70,17 +70,17 @@ if ($ListModels -or $CliVersion) {
             Write-Output $versionText
             exit $versionCode
         }
-        else {
-            $models = @(& $openCode 'models' '--standalone')
-            $models
-        }
+        # Both reads must use the same OpenCode service. Separate --standalone
+        # processes discard the providers initialized by 'models', leaving the
+        # next /api/model snapshot empty on a cold start.
+        $models = @(& $openCode 'models')
         $openCodeExitCode = $LASTEXITCODE
+        $models
         if (($WithVariants -or $WithNames) -and $openCodeExitCode -eq 0 -and $models.Count) {
-            # 'models' initializes the project's providers before we read their variants.
             # Never forward provider settings, request headers or other catalog metadata.
             $endpoint = '/api/model?location[directory]=' + [Uri]::EscapeDataString($project.FullName)
             try {
-                $json = & $openCode 'api' 'GET' $endpoint '--standalone' 2>$null | Out-String
+                $json = & $openCode 'api' 'GET' $endpoint 2>$null | Out-String
                 if ($LASTEXITCODE -eq 0) {
                     $catalog = $json | ConvertFrom-Json
                     foreach ($entry in $catalog.data) {

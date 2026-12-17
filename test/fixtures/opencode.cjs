@@ -9,6 +9,8 @@ if (args[0] === '--version') {
 }
 if (args[0] === 'models') {
   if (fs.existsSync('named-models')) {
+    // A private server discards its initialized provider catalog on exit.
+    if (!args.includes('--standalone')) fs.writeFileSync('catalog-ready', '');
     console.log('studio/auto/fast\nother/auto/fast\nstudio/alias\nstudio/unnamed');
     process.exit(0);
   }
@@ -28,6 +30,10 @@ if (args[0] === 'api') {
     headers: { example: 'PRIVATE_HEADER' }, variants: levels.map((level) => ({ id: level })),
   });
   if (fs.existsSync('named-models')) {
+    if (args.includes('--standalone') || !fs.existsSync('catalog-ready')) {
+      console.log(JSON.stringify({ data: [] }));
+      process.exit(0);
+    }
     const fast = { ...entry('auto/fast', ['max']), providerID: 'studio', name: 'Flash ——分组 · 快速' };
     console.log(JSON.stringify({ data: [
       fast, { ...fast, providerID: 'other', variants: [{ id: 'low' }] },

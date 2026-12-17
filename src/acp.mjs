@@ -5,6 +5,7 @@ import { Readable, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import pkg from '../package.json' with { type: 'json' };
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
 import { acpEvents } from './acp-events.mjs';
 import { claudeLaunch, claudeIssue } from './claude.mjs';
@@ -127,7 +128,7 @@ export async function runAcp(job, { env, prompt, signal, onChild, observe }) {
   try {
     onChild(child);
     const init = await request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {},
-      clientInfo: { name: 'agent-bridge', version: job.pluginVersion || '5.0.0' } });
+      clientInfo: { name: 'agent-bridge', version: job.pluginVersion || pkg.version } });
     if (init.protocolVersion !== PROTOCOL_VERSION) throw new TaskError(engineName(job.engine) + ' ACP 协议版本不兼容。');
     canClose = Boolean(init.agentCapabilities?.sessionCapabilities?.close);
     phase = '创建会话';
