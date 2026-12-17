@@ -58,8 +58,9 @@ test('Harness 失败后手动改用 OpenCode，仅切换本次模型，保留原
   assert.equal(copy.maxOutputTokens, 41600);
   assert.equal(copy.dshEffort, undefined);
   assert.equal(copy.dshTeam, undefined);
-  const { args } = read(path.join(s.workspace, 'calls.jsonl'));
-  assert.equal(args[args.indexOf('--model') + 1], copy.model);
+  const { args, model: actualModel } = read(path.join(s.workspace, 'calls.jsonl'));
+  assert.deepEqual(args, ['acp']);
+  assert.equal(actualModel, copy.model);
   assert.equal(fs.readFileSync(path.join(s.workspace, 'checked.txt'), 'utf8').trim(), 'once');
   assert.deepEqual(await project(a, s.workspace), settings);
   assert.deepEqual(read(s.file(parent, 'result.json')), priorResult);

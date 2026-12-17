@@ -1,8 +1,8 @@
 # Agent Bridge 安装与使用
 
-当前版本 **4.6.3**。
+当前版本 **5.0.0**。
 
-Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode 或 DeepSeek Harness 按项目设置执行搜索、编辑、构建和测试。
+Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode、DeepSeek Harness 或 Claude Code 按项目设置执行搜索、编辑、构建和测试。
 
 ## Orchestrator模式
 
@@ -23,7 +23,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 - `reuse.inputs` 可列出确定性检查的完整输入文件，`reuse.outputs` 列出后续需要的产物。路径相对工作区根目录。命令、工作目录、所有指定输入和产物都匹配时，执行器引用先前通过的结果。用于构建时要列出必要产物。涉及网络、设备或隐式环境依赖的检查应实际运行。
 - 「设置 → 项目」可保存项目检查命令和时限。方案明确授权时用 `plan.useProjectCheck`，由本机执行器运行一次。
 
-回传内容包括主要改动路径、检查结论、可取得的退出码与未核实项。任务日志保留原始工具输出。复用检查时状态会注明「复用」，执行增量命令时会注明「增量」。
+回传内容包括主要改动路径、检查结论、可取得的退出码与未核实项。任务日志保留工具类别、状态、可用退出码、最终报告和插件检查记录。没有可靠退出码时，不把工具完成当成命令通过。复用检查时状态会注明「复用」，执行增量命令时会注明「增量」。
 
 ## 安装
 
@@ -31,11 +31,13 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 - Windows、Node.js 22 或更新版本，以及系统可调用的 Windows PowerShell（`powershell.exe`）。
 - 已安装并登录 Antigravity App，或已在 VS Code 安装并登录 Google Antigravity 扩展。[VS Code 扩展安装](https://antigravity.google/docs/ide/extensions/vscode/)
-- 按需安装以下两种执行引擎，至少配置一种。使用 OpenCode 时，确保 `opencode.exe` 或 `opencode.cmd` 在 `PATH` 中，并且在目标项目中可以使用所选供应商。[OpenCode 安装](https://opencode.ai/docs/)
+- 按需配置至少一种执行引擎。使用 OpenCode 时，确保 `opencode.exe` 或 `opencode.cmd` 在 `PATH` 中，并且在目标项目中可以使用所选供应商。[OpenCode 安装](https://opencode.ai/docs/)
 
-- 使用 DeepSeek Harness 时，安装支持 Headless 的官方 CLI。已验证的 `@deepseek-ai/dsh@0.3.0-rc.2` 要求 Node.js `^24.22.3 || >=26.13.1`，可用 `npm.cmd install -g @deepseek-ai/dsh@0.3.0-rc.2` 安装，运行 `dsh.cmd --version` 检查。
+- 使用 [Claude Code](https://code.claude.com/docs/en/setup) 时，将 2.1.327 或更新版本的 CLI 和 [Claude ACP 适配器](https://github.com/agentclientprotocol/claude-agent-acp) 加入 PATH。可运行 `npm.cmd install -g @agentclientprotocol/claude-agent-acp@0.118.1`。用 `where.exe claude-agent-acp`、`claude --version` 和 `claude auth status` 核对安装和登录。
 
-OpenCode 引擎使用 `opencode run --standalone` 为每个任务启动独立服务，使「停止执行」可以终止该任务的命令和子进程。
+- 使用 DeepSeek Harness 时，安装支持 ACP 的官方 CLI。已验证的 `@deepseek-ai/dsh@0.3.0-rc.2` 要求 Node.js `^24.22.3 || >=26.13.1`，可用 `npm.cmd install -g @deepseek-ai/dsh@0.3.0-rc.2` 安装，运行 `dsh.cmd --version` 检查。
+
+**升级到 5.0** 后，三款引擎统一使用[官方 ACP SDK](https://github.com/agentclientprotocol/typescript-sdk) 传递任务、接收进度和停止执行。OpenCode 使用 `opencode acp`，Harness 使用 `dsh --profile acp`，Claude Code 使用 `claude-agent-acp`。只需配置你选用的引擎。旧设置和历史记录保留，旧任务重试也会走 ACP。插件不会退回旧命令或自动改用其他引擎。
 
 独立版 Antigravity App 从 2.34.0 起支持 MCP Apps，插件开关和会话状态卡使用这一功能。[Antigravity MCP Apps](https://antigravity.google/docs/mcp-apps/)
 
@@ -43,7 +45,7 @@ OpenCode 引擎使用 `opencode run --standalone` 为每个任务启动独立服
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v4.6.3**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.0.0**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -87,23 +89,31 @@ agy plugin list
 
 ### 选择执行引擎
 
-在 **设置 → 全局默认 → 执行引擎** 选择 OpenCode 或 DeepSeek Harness。首次使用和旧版本升级默认保留 OpenCode。**设置 → 项目配置** 可选择「继承全局引擎」或固定一个引擎，保存后对该项目后续任务生效。控制面板、交接工具名称、默认产物目录和历史数据位置保持兼容。缺少所选 CLI 或执行失败时会显示原因，不会自动把同一任务再发给另一个引擎。
+在 **设置 → 全局默认 → 执行引擎** 选择 OpenCode、DeepSeek Harness 或 Claude Code。首次使用和旧版本升级默认保留 OpenCode。**设置 → 项目配置** 可选择「继承全局引擎」或固定一个引擎，保存后对该项目后续任务生效。控制面板、交接工具名称、默认产物目录和历史数据位置保持兼容。缺少所选 CLI 或执行失败时会显示原因，不会自动把同一任务再发给另一个引擎。
 
-**DeepSeek Harness** 在工作目录内通过 `dsh --profile headless` 接收标准输入，逐行输出 JSON 事件。插件按任务使用工作区写权限，需额外审批的操作会被拒绝。仅对本次启动关闭模型生成会话标题的插件，任务本身仍可能需要多步推理。进程正常退出、同一会话给出 completed 结束事件且执行报告符合要求时，才会向 Antigravity 报告执行完成。各引擎共用队列与会话状态卡，Harness 卡片只统计主会话可观察到的事件。
+每个任务独占一个 ACP 会话。后台执行器先核对协议版本和会话设置，再把方案一次性发给选定引擎。引擎请求额外授权时，插件会拒绝该请求。只有收到当前会话的正常结束响应 `end_turn`，且最终报告和检查符合要求，才会标为完成。点击停止会先取消会话，必要时清理本任务的进程树。
 
-Harness 使用自身 Headless 配置，切换引擎不会把 OpenCode 的供应商、模型 ID 或执行等级传给它。官方后台模式默认不读取桌面版的登录。使用官方 API 时请在本机配置 `DEEPSEEK_API_KEY`，不要把密钥写进交接方案或提交到仓库。桌面会话里的推理等级和团队开关不会自动同步。不同供应商支持的推理等级可能不同。参见 [Headless 官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md)。
+Harness 从 ACP 配置读取模型与团队设置。如果以前将供应商写在独立的 headless 配置内，请将需要的条目迁移到 ACP 配置，刷新模型列表并重新自检。插件按本地 agent-default-model 确定默认路由，仅在任务临时目录调整 ACP 路由，切换引擎不会把 OpenCode 的供应商、模型 ID 或执行等级传给它。官方后台模式默认不读取桌面版的登录。使用官方 API 时请在本机配置 `DEEPSEEK_API_KEY`，不要把密钥写进交接方案或提交到仓库。桌面会话里的推理等级和团队开关不会自动同步。不同供应商支持的推理等级可能不同。参见 [ACP 官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)。
 
 ### 最大输出 Token
 
-在 **设置 → 全局默认** 中选择执行引擎，修改 **最大输出 Token** 后按回车或点击输入框外保存。OpenCode 和 DeepSeek Harness 分别保存，初始值均为 `128000`。在 **项目配置** 中可单独设置，留空并保存即可继承当前引擎的全局值。
+在 **设置 → 全局默认** 中选择执行引擎，修改 **最大输出 Token** 后按回车或点击输入框外保存。各引擎分别保存，初始值均为 `128000`。在 **项目配置** 中可单独设置，留空并保存即可继承当前引擎的全局值。
 
 上限针对单次模型请求。推理可能占用部分额度，实际输出还受模型能力、服务商限制和剩余上下文影响。此设置不改变上下文窗口、推理等级或 Magpie 配置。任务详情显示交接时设置的上限。同引擎重试沿用原任务的设置，旧任务没有记录时使用当前设置。要使用刚修改的数值，请重新委托。
+
+### 使用 Claude Code
+
+选择 **Claude Code** 后，可填写 `sonnet`、`opus` 等别名或完整模型 ID。全局留空沿用本机 CLI 默认模型，项目留空继承全局选择。登录和供应商配置由本机 Claude Code 管理。环境自检核对 CLI 版本和适配器路径，无法判断账号额度、模型权限或网络连接。请按官方说明自行安装或升级 CLI。
+
+插件在创建 ACP 会话时将模型、工具钩子和会话选项传给适配器，要求关闭会话持久化并限制为本次提供的 MCP 配置。输出上限通过本次进程的 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` 设置。
+
+仅在可信项目中使用。`acceptEdits` 允许自动编辑，插件通过 ACP 拒绝需要交互确认的操作。需执行特定编译或测试命令时，建议在方案中明确授权并交给本机执行器检查。禁写测试代码时，插件等待任务钩子就绪再发送方案，通过 PreToolUse 按规则检查编辑和命令。该检查依靠模式匹配，不能替代沙箱。
 
 ### 选择 Harness 模型、推理等级和智能体团队协作
 
 在 **设置 → 全局默认** 将执行引擎选为 **DeepSeek Harness**。以下三项自动保存，对新任务生效。
 
-- **执行模型** 可选「跟随 Harness」或指定一个模型。每项显示模型名称、供应商和完整 ID，例如 `magpie/auto/deepseek-v4.1-flash`。使用模型旁的刷新按钮更新目录。列表来自本机 Headless 配置及可确认的官方模型目录，支持 Magpie 等使用 pi-ai 适配器的供应商。部分需要登录或联网才能发现的模型无法直接列出。选择「跟随 Harness」可沿用启动时的默认模型。
+- **执行模型** 可选「跟随 Harness」或指定一个模型。每项显示模型名称、供应商和完整 ID，例如 `magpie/auto/deepseek-v4.1-flash`。使用模型旁的刷新按钮更新目录。列表来自本机 ACP 配置及可确认的官方模型目录，支持 Magpie 等使用 pi-ai 适配器的供应商。部分需要登录或联网才能发现的模型无法直接列出。选择「跟随 Harness」可沿用启动时的默认模型。
 - **推理等级** 可选「跟随 Harness」、关闭（Off）、低（Low）、高（High）、最大（Max）。Off 关闭推理，仍可执行任务。不同供应商和模型支持的档位可能不同。[DeepSeek 模型适配器](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md)
 - **智能体团队协作** 只有一个开关。开启后，DeepSeek Harness 自行决定是否分工、参与人数和职责。主智能体可以独立完成任务。关闭后，Agent Bridge 会拦截子智能体委派。未设置过开关时沿用 Harness 后台配置。旧版的「自动」和「强制」均按开启处理。[团队协作说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/team/agent-team/README.md)
 
@@ -111,7 +121,7 @@ Harness 使用自身 Headless 配置，切换引擎不会把 OpenCode 的供应�
 
 原会话卡片的执行记录始终展开。树状图显示主智能体和每个子智能体的名字、分工及状态。主智能体独立执行时显示「子智能体 0 个」。缺少协作记录的旧任务显示「子智能体未记录」。同一子智能体多次唤醒只计一次。仅创建任务单不会增加人数。任务管理和历史详情也保留实际分工。
 
-Agent Bridge 在交接时记录这三项选择。排队和同引擎重试沿用记录，任务管理、历史详情和环境自检会显示指定的选项。每次启动 Harness 任务前，插件用本机 CLI 读取一次 Headless 配置，供凭据预检和选项覆盖共用。指定选项时，插件仅在任务临时目录内覆盖所选字段。执行前会重新核对指定模型及其供应商的凭据。若指定模型已移除或无法确认，将在发送任务前停止，保留选择并提示重新选取。读取配置不调用模型，也不会修改 Harness 桌面设置。[CLI 配置说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/reference/README.md)
+Agent Bridge 在交接时记录这三项选择。排队和同引擎重试沿用记录，任务管理、历史详情和环境自检会显示指定的选项。每次启动 Harness 任务前，插件用本机 CLI 读取一次 ACP 配置，供凭据预检和选项覆盖共用。指定选项时，插件仅在任务临时目录内覆盖所选字段。执行前会重新核对指定模型及其供应商的凭据。若指定模型已移除或无法确认，将在发送任务前停止，保留选择并提示重新选取。读取配置不调用模型，也不会修改 Harness 桌面设置。[CLI 配置说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/reference/README.md)
 
 ### 选择 OpenCode 的模型和执行等级
 
@@ -153,7 +163,7 @@ OpenCode 的缓存及会话数据使用其数据目录，可通过 `opencode deb
 
 ### 任务临时目录
 
-每次执行使用本机插件数据目录下独立的 `jobs/<任务 ID>/temp/`。子进程的 `TEMP`、`TMP`、`TMPDIR` 和 `OPENCODE_TASK_TEMP` 均指向该目录。请勿把交付文件放到这里。任务结束、取消或恢复中断记录时，插件核对目录身份，只回收本任务的临时目录和未修改的交接附件。目录被替换或无法确认所有权时，保留文件并显示提示。
+每次执行使用本机插件数据目录下独立的 `jobs/<任务 ID>/temp/`。子进程的 `TEMP`、`TMP`、`TMPDIR` 和 `OPENCODE_TASK_TEMP` 均指向该目录。请勿把交付文件放到这里。任务结束、取消或恢复中断记录时，插件核对目录身份，只回收本任务的临时目录。5.0 通过 ACP 直接传递方案，恢复旧任务时仍会清理未修改的旧版交接附件。目录被替换或无法确认所有权时，保留文件并显示提示。
 
 任务明确禁止编写测试代码时，执行器通过工具钩子拦截常见测试脚本、临时测试页、注入测试逻辑的 HTML 副本，以及 PowerShell 管道、Node 和 Python 命令中的内联模拟与断言。仍可检查成品、运行任务允许的现有检查。执行记录会显示拦截次数。规则按工具参数和代码特征识别，无法覆盖所有脚本写法。Harness 的任务插件也作用于子智能体，同一文件通过 `node --check` 后，内容未变时会拦截相同的直接语法检查。
 
@@ -161,9 +171,9 @@ OpenCode 的缓存及会话数据使用其数据目录，可通过 `opencode deb
 
 打开 **Agent Bridge → 任务历史**，查看本机各工作目录的任务。最新任务排在最前，每页 8 条。展开时才生成详情，可以查看交接方案摘要、工作目录、模型、产物目录、起止时间、耗时和执行结果。旧记录的起止时间会根据任务文件和结果文件的修改时间估算。当前页未结束的任务每 5 秒更新一次。切回历史会保留原页码，点击「刷新历史」可以更新列表。
 
-启动失败或执行失败后，可在原会话卡片或历史详情中点击「重试任务」。请先检查上次留下的改动，确认 Orchestrator模式已开启。重试会创建新任务，保留原任务的完整方案、工作目录、执行引擎、模型选择和产物目录。未记录执行引擎的旧任务按 OpenCode 处理。Harness 在同引擎重试时保留原本指定的模型。旧任务或选择「跟随 Harness」的任务使用重试时的 Headless 默认模型。原任务使用「跟随 OpenCode 默认」时，重试仍跟随该项目的默认模型。旧任务未记录产物目录时，使用工作目录下的 `opencode-output/`。
+启动失败或执行失败后，可在原会话卡片或历史详情中点击「重试任务」。请先检查上次留下的改动，确认 Orchestrator模式已开启。重试会创建新任务，保留原任务的完整方案、工作目录、执行引擎、模型选择和产物目录。未记录执行引擎的旧任务按 OpenCode 处理。Harness 在同引擎重试时保留原本指定的模型。旧任务或选择「跟随 Harness」的任务使用重试时的 ACP 默认模型。原任务使用「跟随 OpenCode 默认」时，重试仍跟随该项目的默认模型。旧任务未记录产物目录时，使用工作目录下的 `opencode-output/`。
 
-要改用另一引擎，请点击「改用 OpenCode 重试」或「改用 DeepSeek Harness 重试」，检查目标引擎后点「确认重试」。仅本次重试使用另一引擎当前的项目或全局选项，沿用原方案、工作目录、产物目录和已授权检查，不改变默认设置。插件不会自动切换。旧会话卡片没有切换按钮时，请在新版「任务历史」中展开对应记录。
+要改用另一引擎，请点击对应引擎的重试按钮，例如「改用 Claude Code 重试」，检查目标引擎后点「确认重试」。仅本次重试使用另一引擎当前的项目或全局选项，沿用原方案、工作目录、产物目录和已授权检查，不改变默认设置。插件不会自动切换。旧会话卡片没有切换按钮时，请在新版「任务历史」中展开对应记录。
 
 在支持发送消息的原会话中，点击「重试并审查」或切换引擎后确认。插件只把新任务编号和固定的审查请求发给本会话。Antigravity 等待新结果并追加审查结论，使用模型额度。之前的失败回复会保留。卡片显示「已发送」或「已读取」时，仍须以 Antigravity 的实际回复为准。
 
@@ -175,11 +185,11 @@ OpenCode 的缓存及会话数据使用其数据目录，可通过 `opencode deb
 
 打开 **Agent Bridge → 环境自检**，留空检查全局，也可选择最近项目或输入项目绝对路径，再点击「运行自检」。全局检查覆盖 Windows 和 Node.js 版本、插件版本与运行位置、插件文件、数据目录读写、Windows PowerShell 和所选引擎。项目检查会按该目录的有效引擎进行，并核对工作目录及产物目录。未创建的产物目录只探测最近一个已存在的上级目录，不预先创建产物目录。
 
-Harness 自检通过 `dsh --version` 和 `--profile headless --dump-config` 区分 CLI 是否可用和模型凭据是否已配置。默认官方接口依次检查启动环境、所选项目的 `.env` 和 Harness 主目录的 `.env`。全局检查跳过项目文件，项目内单独配置了密钥时请填写工作目录再检查。空值会遮蔽后面的配置。
+Harness 自检通过 `dsh --version` 和 `--profile acp --dump-config` 区分 CLI 是否可用和模型凭据是否已配置。默认官方接口依次检查启动环境、所选项目的 `.env` 和 Harness 主目录的 `.env`。全局检查跳过项目文件，项目内单独配置了密钥时请填写工作目录再检查。空值会遮蔽后面的配置。
 
-默认官方接口使用 `DEEPSEEK_API_KEY`。Magpie 等通过 Harness 的 pi-ai 适配器接入时，插件会核对当前 Headless 模型、供应商和它明确指定的 `apiKeyEnv`，并按上述顺序检查对应凭据。能够确定凭据缺失或为空时，任务会在发送方案前停止并显示 `MISSING_CREDENTIAL`。请在对应供应商处完成接入，或手动改用已配置的引擎。托管凭据、动态路由等无法在本机确认时只提示，不拦截。自检只判断是否已配置，不显示密钥，不验证有效性、余额或网络连接。
+默认官方接口使用 `DEEPSEEK_API_KEY`。Magpie 等通过 Harness 的 pi-ai 适配器接入时，插件会核对当前 ACP 模型、供应商和它明确指定的 `apiKeyEnv`，并按上述顺序检查对应凭据。能够确定凭据缺失或为空时，任务会在发送方案前停止并显示 `MISSING_CREDENTIAL`。请在对应供应商处完成接入，或手动改用已配置的引擎。托管凭据、动态路由等无法在本机确认时只提示，不拦截。自检只判断是否已配置，不显示密钥，不验证有效性、余额或网络连接。
 
-OpenCode 自检通过 `opencode --version` 和 `opencode models` 查询本机信息，不发送推理任务。模型出现在列表中仅表示 CLI 能列出它。实际调用还取决于目标项目配置、供应商权限和网络状态。
+OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencode models` 查询本机信息，不发送推理任务。模型出现在列表中仅表示 CLI 能列出它。实际调用还取决于目标项目配置、供应商权限和网络状态。
 
 ### 自检失败时如何修复
 
@@ -214,7 +224,7 @@ OpenCode 自检通过 `opencode --version` 和 `opencode models` 查询本机信
 
 Windows 版 Antigravity App 已启用本地调试连接时，Agent Bridge 会在本机 HTTP 和 HTTPS 会话中自动展开包含任务交接的「已运行」分组。你可以直接查看执行状态、团队分工和结果，执行时可以点击「停止执行」。手动收起仍然有效。没有本地调试连接时，可展开会话里的「已运行」查看原卡，或打开任务管理。
 
-**实时进度**来自所选引擎的执行事件。排队时显示当前位置和等待时间，启动后显示当前阶段、运行时长、已观察到的步骤数和工具调用次数。卡片直接显示最近 5 条活动及时间。活动摘要仅使用事件类型和工具类别，不展示模型推理原文、命令参数或工具原始输出。部分模型不提供步骤事件，此时省略步骤数。没有总步骤数时不会推算百分比。命令返回非零退出码时，活动显示命令失败。已修复的中间错误不会单独导致任务失败。
+**实时进度**来自所选引擎的执行事件。排队时显示当前位置和等待时间，启动后显示当前阶段、运行时长、已观察到的步骤数和工具调用次数。卡片直接显示最近 5 条活动及时间。活动摘要仅使用事件类型和工具类别，不展示模型推理原文、命令参数或工具原始输出。步骤数按可观察到的工具与推理轮次统计，不代表引擎内部的精确步数。没有总步骤数时不会推算百分比。命令返回非零退出码时，活动显示命令失败。已修复的中间错误不会单独导致任务失败。
 
 启动或运行中的任务连续 **5 分钟** 没有新事件时，状态卡、任务管理和历史显示无活动时长。后台进程心跳不会重置这个时间。收到新事件后提醒自动解除。等待期间不会自动中断、重试或发起模型请求。
 
@@ -222,7 +232,7 @@ Windows 版 Antigravity App 已启用本地调试连接时，Agent Bridge 会在
 
 排队时可在会话卡片上点击「取消排队」。启动或执行中可直接点击「停止执行」，先显示「正在停止」，确认任务退出后显示「已停止」。停止前写入的文件和改动会保留。也可以用侧栏的「任务管理」。关闭 Orchestrator模式只影响新任务。
 
-从 2.8.1 开始，每个任务由独立的本地进程管理。关闭卡片或 MCP 服务重连不会主动停止任务。重新打开原会话后，仍可查询结果或停止正在执行的任务。若执行进程本身异常终止，插件会检查遗留记录，标记未收到结果的任务，并清理内容未被修改的临时交接文件。请先检查项目改动和日志，再决定是否重做。
+从 2.8.1 开始，每个任务由独立的本地进程管理。关闭卡片或 MCP 服务重连不会主动停止任务。重新打开原会话后，仍可查询结果或停止正在执行的任务。若执行进程本身异常终止，插件会检查遗留记录，标记未收到结果的任务，并按归属回收任务临时目录。请先检查项目改动和日志，再决定是否重做。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -246,7 +256,7 @@ Windows 版 Antigravity App 已启用本地调试连接时，Agent Bridge 会在
 
 - 插件或状态卡未出现时，先确认当前客户端支持 MCP Apps，并在重载后发起一轮新的本地实施任务。
 - Orchestrator模式已开启、任务却由 Antigravity 执行时，确认会话关联了本机工作目录，再检查本轮是否有「Orchestrator模式 · 执行方案」（`opencode_execute_plan`）工具步骤。
-- OpenCode 启动失败时，在目标项目目录检查 `opencode --version` 和供应商配置。修改 `PATH` 后重启客户端，让插件进程读取新的环境。
+- OpenCode 启动失败时，在目标项目目录检查 `opencode acp --help` 和供应商配置。修改 `PATH` 后重启客户端，让插件进程读取新的环境。
 - 已启动但执行失败时，在「任务历史」展开记录找到任务编号，在插件数据目录的 `jobs/<任务 ID>/` 查看 `result.json` 和保留期内的 `opencode.log`。最近一次任务的 ID 也可从 `recent.json` 的 `ticket` 字段找到。默认数据目录是 `%USERPROFILE%\.gemini\antigravity\plugin_data\opencode-executor`，宿主提供 `PLUGIN_DATA` 时使用该路径。反馈问题时附上插件版本、客户端版本和相关的脱敏日志片段。
 
 ## 开发和发布
@@ -260,7 +270,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-4.6.3-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode 和 Harness CLI 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.0.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -276,6 +286,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.0.0** 三款引擎统一通过官方 ACP SDK 执行。新增 Claude Code，可单独设置模型和输出上限。取消工作区交接附件，保留项目配置、历史、队列、检查和手动跨引擎重试。
 - **4.6.3** 原会话中的「重试并审查」会为新任务单独请求审查。重开卡片可查看最近一次重试，旧版重试可补发审查。
 - **4.6.2** 修复 Windows 版 Antigravity 使用本机 HTTP 地址时，「已运行」分组自动收起并隐藏整张执行状态卡的问题。
 - **4.6.1** 团队协作简化为开关，开启后由 Harness 自行分工。执行记录始终展开，树状图显示子智能体人数、分工和状态。

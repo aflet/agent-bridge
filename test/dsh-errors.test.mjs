@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { dshStream } from '../src/dsh.mjs';
-import { dshIssue, dshLogLine, legacyDshIssue } from '../src/dsh-errors.mjs';
+import { acpFailure } from '../src/acp.mjs';
+import { fileURLToPath } from 'node:url';
+import { dshIssue, legacyDshIssue } from '../src/dsh-errors.mjs';
 import { scenario, read, ticket } from './helpers.mjs';
 
 const session = { type: 'session', sessionId: 'session-test' };
@@ -17,22 +18,12 @@ const stderr = 'dsh: ' + missing.code + ': ' + missing.message;
 const legacy = 'DeepSeek Harness · 任务未完成，结束原因 error。';
 const official = /MISSING_CREDENTIAL.*DEEPSEEK_API_KEY/;
 
-test('Harness 识别终态结构化错误，缺少细节时读取 turn_end 或 stderr，不回显供应商原文', () => {
-  for (const [events, tail] of [
-    [[turn, final], stderr], [[final], ''], [[turn], ''],
-    [[turn, { ...final, reason: { kind: 'error' } }], ''],
-    [[{ type: 'error', message: 'PRIVATE' }, final], ''],
-    [[{ type: 'error', message: stderr }], ''],
-    [[{ type: 'error', message: 'PRIVATE' }], stderr], [[], stderr],
-  ]) {
-    const stream = dshStream();
-    stream.observe(session);
-    for (const event of events) {
-      assert.doesNotMatch(dshLogLine(event, JSON.stringify(event)), /PRIVATE/);
-      assert.doesNotMatch(JSON.stringify(stream.observe(event)), /PRIVATE/);
-    }
-    assert.match(stream.failure(1, null, tail), official);
-    assert.doesNotMatch(stream.failure(1, null, tail), /PRIVATE/);
+test('Harness 从 ACP 错误和诊断尾部提取认证提示，不回显供应商原文', () => {
+  for (const [error, tail] of [[{ data: { error: missing } }, ''], [{ data: missing }, ''],
+    [{ message: stderr }, ''], [{ message: 'PRIVATE' }, stderr], [{}, stderr]]) {
+    const message = acpFailure('dsh', error, tail, '执行任务');
+    assert.match(message, official);
+    assert.doesNotMatch(message, /PRIVATE/);
   }
   for (const text of ['no credential for provider route "custom"', 'no API key for deepseek-official; store CUSTOM_KEY']) {
     const issue = dshIssue({ code: missing.code, message: text });
@@ -49,38 +40,15 @@ test('Harness 按标准错误码区分供应商、额度、限流、连接和模
     ['TRANSPORT', /连接/], ['TIMEOUT', /超时/], ['UNKNOWN_MODEL', /模型不可用/],
     ['UNSUPPORTED_REASONING_EFFORT', /推理等级/],
   ]) {
-    const stream = dshStream();
-    stream.observe(session);
     const message = 'PRIVATE HTTP 401, Authorization: PRIVATE';
-    const result = stream.observe({ ...final, reason: { kind: 'error', error: { code, message } } });
-    const problem = stream.failure(1, null, stderr);
-    assert.equal(result.error.message, problem);
+    const problem = acpFailure('dsh', { data: { code, message } }, stderr, '执行任务');
     assert.ok(problem.includes(code));
     assert.match(problem, expected);
     assert.doesNotMatch(problem, /PRIVATE/);
   }
   assert.match(dshIssue('request ECONNRESET: PRIVATE'), /网络/);
   assert.match(dshIssue('HTTP 429: PRIVATE'), /频率/);
-  for (const event of [{ type: 'error', code: 'PRIVATE', message: 'PRIVATE' },
-    { ...final, reason: { kind: 'PRIVATE' } }]) {
-    const stream = dshStream();
-    stream.observe(session);
-    assert.doesNotMatch(stream.observe(event).error.message, /PRIVATE/);
-    assert.doesNotMatch(stream.failure(1), /PRIVATE/);
-  }
-});
-
-test('普通工具结果、模型生成的文本和成功进程的 stderr 不触发供应商告警', () => {
-  const stream = dshStream();
-  stream.observe(session);
-  stream.observe({ type: 'tool_call', callId: '1', tool: 'pwsh' });
-  const result = { type: 'tool_result', callId: '1', status: 'error', error: missing, result: 'raw evidence' };
-  const line = JSON.stringify(result);
-  assert.equal(dshLogLine(result, line), line);
-  stream.observe(result);
-  stream.observe({ type: 'text', text: stderr });
-  stream.observe({ ...final, reason: { kind: 'completed' }, text: '[SUCCESS] 完成' });
-  assert.equal(stream.failure(0, null, stderr), '');
+  assert.doesNotMatch(acpFailure('dsh', { message: 'PRIVATE' }, 'PRIVATE', '执行任务'), /PRIVATE/);
 });
 
 test('v4.2.0 旧失败记录只识别同一会话日志末尾的 final，清理后回退原提示', (t) => {
@@ -115,11 +83,12 @@ test('Harness 运行时失败在卡片、历史、回传和日志中均保留安
     'if (process.argv.includes("--dump-config")) {',
     '  console.log("- id: agent-default-model\\n  config: {provider: custom, model: test}"); return;',
     '}',
-    'process.stdin.resume().on("end", () => {',
-    '  console.log(' + JSON.stringify(raw) + ');',
+    'const serve = require(' + JSON.stringify(fileURLToPath(new URL('./fixtures/acp.cjs', import.meta.url))) + ');',
+    'serve({sessionId: "session-test", prompt({ fail }) {',
+    '  fail("PRIVATE", ' + JSON.stringify(missing) + ');',
     '  console.error(' + JSON.stringify(stderr) + ');',
     '  process.exitCode = 1;',
-    '});',
+    '} });',
   ].join('\n'));
   const client = await s.start();
   await client.settings({ enabled: true, engine: 'dsh' });

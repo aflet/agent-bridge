@@ -1,5 +1,5 @@
 import { inheritedModel, modelPicker } from './model-view.mjs';
-import { engineName, outputTokenKey } from './engines.mjs';
+import { engineName, isClaudeModel, outputTokenKey, outputTokenKeys } from './engines.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 import { t } from './i18n.mjs';
 
@@ -14,6 +14,8 @@ const messages = new Map([
   ['正在读取项目…', 'Loading project…'], ['正在保存…', 'Saving…'],
   ['引擎未保存，重载窗口后重试。', 'Engine not saved. Reload the window and try again.'],
   ['Harness 设置未保存，重载窗口后重试。', 'Harness settings not saved. Reload the window and try again.'],
+  ['Claude Code 模型标识无效。', 'Invalid Claude Code model ID.'],
+  ['Claude Code 模型未保存。', 'Could not save the Claude Code model.'],
   ['已保存，下次委托生效。', 'Saved. Applies to the next task.'],
   ['已恢复全局设置。', 'Restored global settings.'],
 ]);
@@ -28,11 +30,14 @@ export function projectEditor(request, showFeedback, rememberNames) {
   const paused = byId('project-paused');
   const engine = byId('project-engine');
   const tokens = byId('project-output-tokens');
-  let globalLimits = {};
+  let globalSettings = {};
   let draftLimits = {};
   let savedLimits = {};
   let currentLimitKey;
   const harness = dshPicker('project', showEffective, request);
+  const claude = byId('project-claude');
+  const claudeInput = byId('project-claude-model');
+  let savedClaude = '';
   const opencode = byId('project-opencode');
   const modelChoice = modelPicker({ project: true });
   const modelNote = byId('project-model-note');
@@ -72,7 +77,8 @@ export function projectEditor(request, showFeedback, rememberNames) {
     editing = busy;
     for (const el of [list, input, load, save, reset, paused, engine, tokens, inherit, verifier, verifierTimeout]) el.disabled = busy;
     modelChoice.setDisabled(busy || loading || opencode.hidden);
-    harness.display(opencode.hidden && !editor.hidden, busy);
+    harness.display((engine.value || globalEngine) === 'dsh' && !editor.hidden, busy);
+    claudeInput.disabled = busy || claude.hidden;
     output.disabled = busy || inherit.checked;
   }
 
@@ -113,41 +119,45 @@ export function projectEditor(request, showFeedback, rememberNames) {
 
   function showEffective() {
     const selected = engine.value || globalEngine;
-    const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh) ||
+    const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh) || claudeInput.value.trim() !== savedClaude ||
       Object.keys(draftLimits).some(key => draftLimits[key] !== savedLimits[key]);
     const text = pending ? t('待保存', 'Unsaved') : effective.enabled ? t('当前生效', 'Active') : t('当前已暂停', 'Paused');
     const fields = [text, engineName(selected)];
     if (selected === 'opencode' && engine.value === savedEngine) fields.push(modelChoice.describe(savedModel ?? globalModel));
     if (selected === 'dsh') fields.push(harness.describe(globalDsh));
+    if (selected === 'claude') fields.push(claudeInput.value.trim() || globalSettings.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'));
     fields.push(effective.outputDirectory || 'opencode-output');
     byId('project-effective').textContent = fields.join(' · ');
   }
 
   function inheritedEngine() {
+    claudeInput.placeholder = t('继承全局 · ', 'Inherit · ') + (globalSettings.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'));
     byId('project-engine-inherit').textContent = t('继承全局 · ', 'Inherit · ') + engineName(globalEngine);
   }
 
   function showEngine(refresh = false) {
     inheritedEngine();
-    const key = outputTokenKey(engine.value || globalEngine);
-    byId('project-token-field').hidden = globalLimits[key] == null;
+    const selected = engine.value || globalEngine;
+    const key = outputTokenKey(selected);
+    byId('project-token-field').hidden = globalSettings[key] == null;
     if (currentLimitKey !== key) tokens.value = String(draftLimits[key] ?? '');
     currentLimitKey = key;
-    tokens.placeholder = String(globalLimits[key] ?? '');
-    opencode.hidden = (engine.value || globalEngine) === 'dsh';
+    tokens.placeholder = String(globalSettings[key] ?? '');
+    opencode.hidden = selected !== 'opencode';
+    claude.hidden = selected !== 'claude';
+    claudeInput.disabled = editing || claude.hidden;
     harness.inherit(globalDsh);
-    harness.display(opencode.hidden, editing);
-    if (opencode.hidden) harnessRequest = harness.load(panel, workspace, refresh);
-    else if (!catalogRequested || (refresh && !loading)) modelRequest = loadModels(refresh);
+    harness.display(selected === 'dsh', editing);
+    if (selected === 'dsh') harnessRequest = harness.load(panel, workspace, refresh);
+    if (!opencode.hidden && (!catalogRequested || (refresh && !loading))) modelRequest = loadModels(refresh);
     modelChoice.setDisabled(editing || loading || opencode.hidden);
     showEffective();
   }
 
   function setGlobalSelection(value, model, defaults, limits = {}) {
     if (value === globalEngine && model === globalModel && sameDsh(defaults, globalDsh) &&
-        limits.opencodeMaxOutputTokens === globalLimits.opencodeMaxOutputTokens &&
-        limits.dshMaxOutputTokens === globalLimits.dshMaxOutputTokens) return;
-    globalLimits = limits;
+        limits.claudeModel === globalSettings.claudeModel && outputTokenKeys.every(key => limits[key] === globalSettings[key])) return;
+    globalSettings = limits;
     globalEngine = value;
     globalModel = model;
     globalDsh = defaults;
@@ -194,6 +204,10 @@ export function projectEditor(request, showFeedback, rememberNames) {
       return feedback(note, '检查时限须为 1 到 300 秒的整数。', 'error');
     }
     const selection = modelChoice.value();
+    const claudeModel = action === 'save' ? claudeInput.value.trim() || null : null;
+    if (action === 'save' && claudeModel && !isClaudeModel(claudeModel)) {
+      return feedback(note, 'Claude Code 模型标识无效。', 'error');
+    }
     if (action === 'save' && Object.values(draftLimits).some(value =>
       value != null && (!Number.isSafeInteger(value) || value <= 0))) {
       return feedback(note, '最大输出 Token 须为正整数，或留空继承全局。', 'error');
@@ -201,6 +215,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
     const overrides = action === 'save' ? {
       paused: paused.checked, engine: engine.value || null, model: selection === inheritedModel ? null : selection,
       ...harness.value(),
+      claudeModel,
       ...draftLimits,
       outputDirectory: inherit.checked ? null : output.value.trim(),
       verifier: command ? { command, timeoutSeconds } : null,
@@ -213,12 +228,13 @@ export function projectEditor(request, showFeedback, rememberNames) {
       if (overrides && (state.overrides.engine ?? null) !== overrides.engine) throw new Error('引擎未保存，重载窗口后重试。');
       const settings = dshSelection(state.overrides);
       if (overrides && !sameDsh(settings, overrides)) throw new Error('Harness 设置未保存，重载窗口后重试。');
+      if (overrides && (state.overrides.claudeModel ?? null) !== claudeModel) throw new Error('Claude Code 模型未保存。');
       if (overrides && Object.keys(draftLimits).some(key => (state.overrides[key] ?? null) !== draftLimits[key])) {
         throw new Error('输出上限未保存，请重载后重试。');
       }
-      globalLimits = state.global;
-      savedLimits = Object.fromEntries(['dshMaxOutputTokens', 'opencodeMaxOutputTokens']
-        .filter(key => globalLimits[key] != null).map(key => [key, state.overrides[key] ?? null]));
+      globalSettings = state.global;
+      savedLimits = Object.fromEntries(outputTokenKeys
+        .filter(key => globalSettings[key] != null).map(key => [key, state.overrides[key] ?? null]));
       draftLimits = { ...savedLimits };
       currentLimitKey = undefined;
       input.value = workspace = state.workspace;
@@ -228,6 +244,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
       globalEngine = state.global.engine ?? 'opencode';
       globalModel = state.global.model ?? state.effective.model;
       savedDsh = settings;
+      savedClaude = claudeInput.value = state.overrides.claudeModel ?? '';
       globalDsh = dshSelection(state.global);
       harness.render(savedDsh);
       savedEngine = engine.value = state.overrides.engine ?? '';
@@ -248,6 +265,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
       if (action === 'read') editor.hidden = true;
       if (action === 'save') {
         harness.render(savedDsh);
+        claudeInput.value = savedClaude;
         showEffective();
       }
       feedback(note, error.message, 'error');
@@ -268,10 +286,10 @@ export function projectEditor(request, showFeedback, rememberNames) {
       // Preserve unsaved project fields when a diagnostic points back to the same editor.
       showEngine(models);
     }
-    if (models && !editor.hidden) await (opencode.hidden ? harnessRequest : modelRequest);
+    if (models && !editor.hidden && claude.hidden) await (opencode.hidden ? harnessRequest : modelRequest);
     if (!active() || byId('project-settings').hidden || input.value !== path) return;
     if (editor.hidden) input.focus();
-    else if (models) byId(opencode.hidden ? 'project-dsh-model' : 'project-model').focus();
+    else if (models) (claude.hidden ? byId(opencode.hidden ? 'project-dsh-model' : 'project-model') : claudeInput).focus();
     else (inherit.checked ? inherit : output).focus();
   }
 
@@ -279,6 +297,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
   defaults.addEventListener('click', showGlobal);
   scope.addEventListener('click', open);
   engine.addEventListener('change', () => showEngine());
+  claudeInput.addEventListener('input', showEffective);
   tokens.addEventListener('input', () => {
     draftLimits[currentLimitKey] = tokens.validity?.badInput ? NaN : tokens.value === '' ? null : Number(tokens.value);
     showEffective();

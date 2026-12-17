@@ -36,7 +36,7 @@ function fixture(t) {
     if (state.broken.includes(target)) throw new Error('private-stderr');
     if (target === ps) return { stdout: args.at(-1).includes('GetEnvironmentVariable') ? state.userPath : '5.1.123.0' };
     if (target === nodePath) return { stdout: state.node };
-    if (args.at(-1).includes('--help')) return { stdout: state.legacy.includes(target) ? 'old' : '  --standalone Help' };
+    if (args.at(-1).includes('--help')) return { stdout: state.legacy.includes(target) ? 'old' : '  acp Help' };
     if (target.endsWith('dsh.cmd') || target.endsWith('dsh.exe')) return { stdout: 'dsh 0.3.0-rc.2' };
     if (target.includes('opencode')) return { stdout: 'opencode v2.5.1' };
     throw new Error('Unexpected command');

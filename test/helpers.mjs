@@ -86,8 +86,10 @@ export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = fal
     release();
     for (const client of clients) await client.close();
     const deadline = Date.now() + 8000;
-    while (attachments().length && Date.now() < deadline
-        && jobs().some((id) => fs.existsSync(file(id, 'progress.json')) && !fs.existsSync(file(id, 'result.json')))) {
+    while (Date.now() < deadline && jobs().some(id => {
+      if (fs.existsSync(file(id, 'result.json'))) return false;
+      try { return Boolean(read(file(id, 'progress.json')).workerPid); } catch { return false; }
+    })) {
       await delay(100);
     }
     assert.equal(path.dirname(root), path.resolve(os.tmpdir()));

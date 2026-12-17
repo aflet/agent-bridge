@@ -111,7 +111,7 @@ test('English errors cover prerequisite, project scope, CLI and catalog failures
     failure('settings', '无法读取 projects 下该项目的配置，原配置已保留。', {
       guide: '请先备份 ' + workspace + '，检查相应文件是否可读、JSON 格式是否完整，或从备份恢复该文件。无需删除任务记录。' }),
     failure('shell', 'powershell.exe 启动超时。'), failure('cli', '已跳过版本检查。', { status: 'warning' }),
-    failure('cli', '当前 OpenCode 未提供任务所需的 --standalone 选项。'),
+    failure('cli', '当前 OpenCode 不支持 opencode acp。'),
     failure('models', '未列出模型，请检查 OpenCode 供应商配置。'), failure('models', '模型列表输出过大。'),
     failure('models', '读取模型列表超时。'), failure('models', 'CLI 暂不可用，已跳过模型检查。'),
   ]) {

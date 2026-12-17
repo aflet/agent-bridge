@@ -50,6 +50,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     projectNames.set(key, names);
   });
   const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
+    : item.engine === 'claude' ? item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default')
     : describeModel(item.model, projectNames.get(item.workspace?.toLowerCase()));
   const tasks = taskCenter(request, labels, feedback, jobModel);
   const retention = byId('retention-days');
@@ -111,7 +112,8 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     if (target === 'models') await refreshModels();
     if (!active() || byId('global-settings').hidden) return;
     if (target === 'output') byId('output-options').open = true;
-    const modelId = byId('execution-opencode').hidden ? 'execution-dsh-model' : 'execution-model';
+    const modelId = !byId('execution-claude').hidden ? 'execution-claude-model'
+      : byId('execution-opencode').hidden ? 'execution-dsh-model' : 'execution-model';
     const field = byId(target === 'models' ? modelId : 'output-directory');
     (field.disabled ? byId('execution-engine') : field).focus();
   }

@@ -11,7 +11,7 @@ const targets = {
   workspace: ['更改工作目录', 'Change workspace'],
 };
 const linkLabels = {
-  node: 'Download Node.js', opencode: 'Install OpenCode', harness: 'Headless configuration',
+  node: 'Download Node.js', opencode: 'Install OpenCode', harness: 'ACP configuration', claude: 'Install Claude Code',
   providers: 'Configure providers', models: 'Models and effort levels', plugins: 'Install Agent Bridge',
   powershell: 'Windows PowerShell help',
 };
@@ -20,6 +20,8 @@ const help = [
     'Configure a provider in OpenCode, then refresh the model list in Settings.'],
   ['harness', '使用官方 API 时，在本机设置 DEEPSEEK_API_KEY 并重启宿主。请勿在此粘贴密钥。',
     'For the official API, set DEEPSEEK_API_KEY locally and restart the host. Never paste your key here.'],
+  ['claude', '运行 claude --version 和 claude auth status 检查版本和登录状态。',
+    'Run claude --version and claude auth status to check your installation and sign-in.'],
   ['node', '按所选引擎的要求安装 Node.js，重启宿主后重新自检。',
     'Install a Node.js version supported by your engine, restart the host, then run the check again.'],
   ['plugins', '重装时先结束任务，解压完整安装包，再从包含 plugin.json 的目录安装。',

@@ -29,6 +29,8 @@ async function submit(a, s, goal, requestId = randomUUID(), extra = {}) {
 
 function assertHarnessRun(s, id, call, effort, team) {
   const task = read(s.file(id, 'task.json'));
+  assert.equal(call.controls.reasoning_effort, effort);
+  assert.deepEqual(call.args.slice(0, 3), ['--profile', 'acp', '--patch']);
   assert.equal(task.engine, 'dsh');
   assert.equal(task.dshEffort, effort);
   assert.equal(task.dshTeam, team);
@@ -188,7 +190,7 @@ test('Harness 失败后修改全局设置，重试沿用原引擎、方案、推
   const id = await submit(a, s, '首次失败');
   const first = await a.until(id);
   assert.equal(first.status, 'failed');
-  assert.match(first.problem, /interrupted/);
+  assert.match(first.problem, /cancelled/);
   assert.doesNotMatch(first.summary || '', /SUCCESS/);
   await a.settings({ engine: 'opencode', dshEffort: 'low', dshTeam: false, dshMaxOutputTokens: 64000 });
   fs.writeFileSync(path.join(s.workspace, 'retry-allowed'), '');
@@ -205,7 +207,7 @@ test('Harness 失败后修改全局设置，重试沿用原引擎、方案、推
   assert.equal(read(s.file(next, 'task.json')).maxOutputTokens, 128000);
 });
 
-test('Harness 缺少 final 或进程异常退出均不算完成，缺 CLI 时不回退 OpenCode', windows, async (t) => {
+test('Harness 缺少 ACP 结束响应或进程异常退出均不算完成，缺 CLI 时不回退 OpenCode', windows, async (t) => {
   const s = harness(t);
   const a = await s.start();
   await a.settings({ enabled: true, engine: 'dsh' });
@@ -246,7 +248,8 @@ test('Harness 与 OpenCode 共用工作区排队，切换设置不改变在途�
   assert.equal(after.status, 'done', after.problem);
   assert.equal(s.calls().length, 1);
   assertHarnessRun(s, id, s.calls()[0], 'off', false);
-  const { args } = read(path.join(s.workspace, 'calls.jsonl'));
-  assert.equal(args[args.indexOf('--model') + 1], model);
+  const { args, model: actualModel } = read(path.join(s.workspace, 'calls.jsonl'));
+  assert.deepEqual(args, ['acp']);
+  assert.equal(actualModel, model);
   assert.ok(!args.includes('--patch'));
 });

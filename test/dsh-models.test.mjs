@@ -48,7 +48,7 @@ test('列出所有有效 pi-ai 路由，过滤非模型字段、动态表达式�
   const dynamic = parseDocument('- name: "' + adapter + '"\n  config:\n    providers:\n      demo:\n' +
     '        models: [{ id: !!js ctx.PRIVATE }, { id: demo, name: !!js ctx.PRIVATE }]', { logLevel: 'silent' });
   assert.deepEqual(await dshCatalog(dynamic), { models: ['demo/demo'], names: {}, defaultModel: '' });
-  await assert.rejects(dshCatalog(null), /headless/);
+  await assert.rejects(dshCatalog(null), /ACP/);
 });
 
 test('不猜测目录，支持实际配置的默认模型，显式空目录不能复活已撤销的选择', async () => {

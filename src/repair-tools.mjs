@@ -197,7 +197,7 @@ export function createRepairTools({ dataRoot, env = process.env, run = execute, 
     const { stdout } = await check(args);
     const version = stdout.match(/\bv?(\d+\.\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)/)?.[1];
     if (!version) return;
-    if (tool === 'opencode' && !/^\s*--standalone\b/m.test((await check(['run', '--help'])).stdout)) return;
+    if (tool === 'opencode' && !/(?:^|\s)acp\b|Agent Client Protocol/i.test((await check(['acp', '--help'])).stdout)) return;
     return version;
   }
 

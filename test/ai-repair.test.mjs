@@ -57,7 +57,7 @@ test('AI 修复仅发送固定中英文分类，排除路径、模型、凭据�
     for (const [name, status, prefix = '', thirdParty] of [
       ['runtime', 'error'], ['files', 'warning'], ['files', 'error'], ['settings', 'error'],
       ['data', 'error', '可用空间'], ['workspace', 'error', '路径被文件占用'], ['output', 'error'],
-      ['shell', 'error'], ['cli', 'warning'], ['cli', 'error', '--standalone'], ['cli', 'error', '超时'],
+      ['shell', 'error'], ['cli', 'warning'], ['cli', 'error', 'opencode acp'], ['cli', 'error', '超时'],
       ['credential', 'warning'], ['credential', 'error', '', true], ['credential', 'error'],
       ['models', 'warning', 'CLI 暂不可用'], ['models', 'warning', '执行等级'], ['models', 'warning'], ['models', 'error'],
     ]) {
@@ -214,7 +214,7 @@ test('隔离 MCP 仅找回模拟 Harness，模型工具只接受授权编号，�
     assert.ok((await apply()).isError);
     assert.deepEqual(fs.readdirSync(path.join(s.data, 'repair')), ['dsh.json']);
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split(/\r?\n/),
-      ['--version', '--version', '--version', '--profile headless --dump-config']);
+      ['--version', '--version', '--version', '--profile acp --dump-config']);
     assert.deepEqual(s.jobs(), []);
     assert.deepEqual(fs.readdirSync(s.workspace), []);
   });

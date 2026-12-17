@@ -12,7 +12,7 @@ export function dshMissingCredential(officialKey = false) {
 const advice = new Map([
   [['INVALID_CREDENTIAL', 'AUTH', 'HTTP_401'], '供应商认证失败，请检查当前凭据是否有效。'],
   [['ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID'], '当前供应商需要重新登录，请检查 Harness 的账号授权。'],
-  [['NO_CREDENTIAL_STORE'], '当前供应商的凭据存储不可用，请检查 Harness 的 headless 配置。'],
+  [['NO_CREDENTIAL_STORE'], '当前供应商的凭据存储不可用，请检查 Harness 的 ACP 配置。'],
   [['HTTP_403'], '供应商拒绝访问，请检查账号和模型权限。'],
   [['QUOTA', 'ACCOUNT_QUOTA', 'HTTP_402'], '可用额度或余额不足，请检查当前供应商的用量和额度。'],
   [['RATE_LIMIT', 'HTTP_429'], '供应商限制了请求频率，请稍后重试或降低并发数。'],
@@ -22,7 +22,7 @@ const advice = new Map([
   [['UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'NO_ADAPTER'], '当前模型不可用，请检查 Harness 的供应商和模型设置。'],
   [['UNSUPPORTED_REASONING_EFFORT'], '模型不支持所选推理等级，请调整等级后重试。'],
   [['CONTEXT_WINDOW_EXCEEDED'], '超出模型上下文长度，请缩短任务或选用更大上下文的模型。'],
-  [['INVALID_CONFIG'], 'Harness 配置无效，请检查 headless 配置。'],
+  [['INVALID_CONFIG'], 'Harness 配置无效，请检查 ACP 配置。'],
   [['CLIENT_UPGRADE_REQUIRED'], '供应商要求升级 Harness，请更新 CLI 后重试。'],
   [['CONTENT_REFUSED'], '供应商拒绝了请求内容，请检查任务要求。'],
 ].flatMap(([codes, detail]) => codes.map(code => [code, detail])));
@@ -47,20 +47,6 @@ export function dshIssue(error) {
     return dshMissingCredential(/\bdeepseek-official\b/i.test(text) && /\bDEEPSEEK_API_KEY\b/.test(text));
   }
   return advice.has(code) ? code + ' · ' + advice.get(code) : '';
-}
-
-// Keep ordinary JSONL lines (including tool evidence) intact. Error envelopes
-// are duplicated across turn_end, final and stderr, with arbitrary payloads.
-export function dshLogLine(event, line) {
-  if (event.type === 'error') {
-    return JSON.stringify({ type: 'error', message: dshIssue(event.error) || dshIssue(event) || '执行异常。' });
-  }
-  if ((event.type === 'status' || event.type === 'final') && (event.reason?.kind === 'error' || event.reason?.error)) {
-    const message = dshIssue(event.reason.error) || '模型请求失败。';
-    return JSON.stringify({ type: event.type, ...(event.phase === 'turn_end' && { phase: 'turn_end' }),
-      reason: { kind: 'error', error: { message } } });
-  }
-  return line;
 }
 
 const recent = new Map();

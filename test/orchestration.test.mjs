@@ -196,7 +196,7 @@ test('后台委托失败会返回执行事实，开关关闭时不创建任务',
   const receipt = await a.call('execute_plan', request);
   const failure = await a.call('await_result', { ticket: ticket(receipt) });
   assert.equal(failure.structuredContent.status, 'startup_failed');
-  assert.match(failure.structuredContent.problem, /OpenCode CLI was not found/);
+  assert.match(failure.structuredContent.problem, /未找到 OpenCode CLI/);
 });
 
 test('原会话停止任务后，Windows 临时文件解锁即自动清理，完工订阅收到已停止', windows, async (t) => {
@@ -209,7 +209,7 @@ test('原会话停止任务后，Windows 临时文件解锁即自动清理，完
   const id = ticket(receipt);
   await a.until(id, 'running');
   const call = JSON.parse(fs.readFileSync(path.join(s.workspace, 'calls.jsonl'), 'utf8').trim());
-  assert.ok(call.args.includes('--standalone'));
+  assert.deepEqual(call.args, ['acp']);
   const { pid } = read(s.file(id, 'progress.json'));
   const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     "$file = [IO.File]::Open($env:OPENCODE_TEST_LOCK, 'CreateNew', 'Write', 'None'); " +

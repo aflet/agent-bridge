@@ -51,12 +51,15 @@ function dataDirectory(info) {
   return path.join(appData, 'plugin_data', 'opencode-executor');
 }
 
-function enabled(dataRoot, workspace) {
+function activeEngine(dataRoot, workspace) {
   try {
     const global = readJson(path.join(dataRoot, 'preferences.json'));
     if (global.autoExecute !== true) return false;
     const project = path.join(dataRoot, 'projects', hash(workspace.toLowerCase()) + '.json');
-    return !existsSync(project) || readJson(project).overrides?.paused === false;
+    const overrides = existsSync(project) ? readJson(project).overrides : { paused: false };
+    if (overrides?.paused !== false) return false;
+    const engine = path.join(dataRoot, 'engine.json');
+    return overrides.engine || (existsSync(engine) ? readJson(engine).engine : 'opencode');
   } catch { return false; }
 }
 
@@ -154,14 +157,15 @@ function routeFileDelivery(input) {
   }
   if (!uuid.test(input?.conversationId ?? '') || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
   if (!tool && input.hookEventName !== 'PreInvocation') return {};
-  const delivery = isFileDelivery(prompt);
-  const keepTestRestriction = Boolean(tool) && forbidsTestCode(prompt);
-  if (!delivery && !keepTestRestriction && !tool?.planned) return {};
   const workspace = localWorkspace(input);
   if (!workspace) return {};
   const info = transcript(input);
   const dataRoot = dataDirectory(info);
-  if (!enabled(dataRoot, workspace)) return {};
+  const engine = activeEngine(dataRoot, workspace);
+  if (!engine) return {};
+  const delivery = isFileDelivery(prompt, engine);
+  const keepTestRestriction = Boolean(tool) && forbidsTestCode(prompt);
+  if (!delivery && !keepTestRestriction && !tool?.planned) return {};
   const userStep = requestStep(info, prompt);
   const promptHash = hash(prompt);
   const overwrite = {};

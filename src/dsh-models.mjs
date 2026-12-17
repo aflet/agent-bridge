@@ -76,7 +76,7 @@ export function piProviders(rows) {
   if (adapter) return routes;
 }
 
-// The headless dump omits the API adapter's built-in catalog. Only use the
+// The ACP dump omits the API adapter's built-in catalog. Only use the
 // defaults verified in @deepseek-ai/dsh-llm-deepseek/src/models.ts for this
 // exact installation. Do not import CLI code or request a network listing.
 async function officialDefaults(cli) {
@@ -102,7 +102,7 @@ async function officialDefaults(cli) {
 }
 
 export async function dshCatalog(doc, cli) {
-  if (!doc || doc.errors.length || !isSeq(doc.contents)) throw new Error('无法读取 DeepSeek Harness 的 headless 配置。');
+  if (!doc || doc.errors.length || !isSeq(doc.contents)) throw new Error('无法读取 DeepSeek Harness 的 ACP 配置。');
   const rows = doc.contents.items;
   const row = profileRow(rows, 'agent-default-model');
   const config = row?.get('config', true);

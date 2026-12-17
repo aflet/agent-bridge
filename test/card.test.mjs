@@ -295,6 +295,68 @@ function panelData(name) {
 
 const panelResult = { _meta: { opencodePanel: 'demo' } };
 
+test('Claude Code 模型可全局设置、项目覆盖和清空，不查询其他引擎的模型列表', async () => {
+  const global = { ...panelData('opencode_switch'), engine: 'claude', claudeMaxOutputTokens: 5000 };
+  let overrides = { model: null, outputDirectory: null, paused: false };
+  let queries = 0;
+  const ui = card((name, args) => {
+    if (name === 'opencode_list_models') queries++;
+    if (name === 'opencode_switch') return Object.assign(global, args);
+    if (name !== 'opencode_project') return panelData(name);
+    if (args.action === 'list') return { projects: [] };
+    if (args.action === 'save') overrides = args.overrides;
+    return { workspace: args.workspace, global, overrides, saved: true, effective: { enabled: true } };
+  });
+  await ui.open(panelResult);
+  const field = ui.element('execution-claude-model');
+  assert.equal(field.disabled, false);
+  assert.equal(ui.element('execution-output-tokens').value, '5000');
+  field.value = 'sonnet';
+  await field.listeners.change();
+  assert.equal(global.claudeModel, 'sonnet');
+  field.value = '--help';
+  await field.listeners.change();
+  assert.equal(field.value, 'sonnet');
+  await ui.click('scope-project');
+  ui.element('project-path').value = 'D:\\项目';
+  await ui.click('project-load');
+  const model = ui.element('project-claude-model');
+  assert.equal(model.disabled, false);
+  assert.match(model.placeholder, /sonnet/);
+  model.value = 'opus';
+  model.listeners.input();
+  assert.match(ui.element('project-effective').textContent, /待保存.*Claude Code.*opus/);
+  await ui.click('project-save');
+  assert.equal(overrides.claudeModel, 'opus');
+  model.value = '';
+  await ui.click('project-save');
+  assert.equal(overrides.claudeModel, null);
+  assert.equal(queries, 0);
+  await ui.teardown();
+});
+
+test('失败卡片提供所有可切换引擎，取消后仍能确认使用 Claude Code 重试', async () => {
+  const attempts = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_retry') {
+      attempts.push({ ...args });
+      return { ticket: 'next', engine: args.engine };
+    }
+    return args.ticket === 'job' ? { status: 'failed', engine: 'opencode', canRetry: true,
+      retryEngines: ['dsh', 'claude'], retryEngine: 'dsh' } : { ...done, engine: 'claude', retryOf: 'job' };
+  });
+  await ui.open();
+  const options = ui.element('retry-note');
+  await control(options, '改用 DeepSeek Harness 重试')();
+  await control(options, '取消')();
+  await control(options, '改用 Claude Code 重试')();
+  assert.deepEqual(attempts, []);
+  await control(options, '确认重试')();
+  assert.deepEqual(attempts, [{ ticket: 'job', engine: 'claude' }]);
+  assert.match(ui.element('status-title').textContent, /Claude Code/);
+  await ui.teardown();
+});
+
 test('最大输出 Token 随引擎切换，校验失败和写入失败回到已保存的数值', async () => {
   const state = { ...panelData('opencode_switch'), engine: 'dsh', dshEffort: 'max',
     dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 64000 };
@@ -823,9 +885,10 @@ test('解决步骤和配置帮助只在点击后打开固定官方链接，宿�
   help.open = true;
   help.listeners.toggle();
   help.listeners.toggle();
-  assert.equal(guides.childElementCount, 4);
+  assert.equal(guides.childElementCount, 5);
   await control(guides, helpLinks.harness.label)();
-  assert.deepEqual(urls, [helpLinks.providers.url, helpLinks.harness.url]);
+  await control(guides, helpLinks.claude.label)();
+  assert.deepEqual(urls, [helpLinks.providers.url, helpLinks.harness.url, helpLinks.claude.url]);
   await ui.teardown();
 });
 

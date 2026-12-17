@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { probeDsh, probeDshCredential } from './dsh.mjs';
+import { findCli } from './cli.mjs';
+import { probeClaude } from './claude.mjs';
 import { describeHarness } from './engines.mjs';
 import { helpLinks } from './help-links.mjs';
 
@@ -168,12 +170,12 @@ async function checkHarnessModel(add, project, dshModel) {
     credential = await probeDshCredential({ workspace: project?.workspace, dshModel });
   } catch {
     credential = dshModel
-      ? { status: 'error', invalidModel: true, message: '无法核对所选 Harness 模型，请检查 Headless 配置后重试。' }
-      : { status: 'warning', message: '读取 Headless 配置失败，无法确认凭据。' };
+      ? { status: 'error', invalidModel: true, message: '无法核对所选 Harness 模型，请检查 ACP 配置后重试。' }
+      : { status: 'warning', message: '读取 ACP 配置失败，无法确认凭据。' };
   }
   if (credential.invalidModel) {
     add('models', '执行模型', 'error', credential.message, {
-      guide: '请核对当前工作目录的 Harness Headless 配置，刷新模型列表并重新选择可用模型。',
+      guide: '请核对当前工作目录的 Harness ACP 配置，刷新模型列表并重新选择可用模型。',
       link: helpLinks.harness, navigate: 'models',
     });
     return;
@@ -184,7 +186,7 @@ async function checkHarnessModel(add, project, dshModel) {
   const guide = credential.status === 'error'
     ? advice +
       (project ? '' : '如仅在项目中配置，请填写项目工作目录后复检。') + '不要在对话中粘贴密钥。'
-    : '请在 Harness 中核对当前供应商、认证方式和 Headless 配置。此提示不会阻止执行。';
+    : '请在 Harness 中核对当前供应商、认证方式和 ACP 配置。此提示不会阻止执行。';
   add('credential', 'Harness 模型凭据', credential.status, credential.message,
     { ...(credential.thirdParty && { thirdParty: true }), ...(credential.status !== 'ok' && { guide, link: helpLinks.harness }) });
 }
@@ -228,6 +230,25 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
       link: helpLinks.powershell,
     });
   }
+  if (engine === 'claude') {
+    const guide = '在新终端运行 where.exe claude 和 claude --version。请使用 2.1.327 或更高版本，并通过 claude auth status 核对登录。' + reload;
+    try {
+      const version = await probeClaude({ workspace: project?.workspace });
+      const [major, minor, patch] = version.split('.').map(Number);
+      if (major < 2 || (major === 2 && (minor < 1 || (minor === 1 && patch < 327)))) {
+        add('cli', 'Claude Code CLI', 'error', '请升级 Claude Code CLI 至 2.1.327 或更高版本。', { guide, link: helpLinks.claude });
+      } else if (!findCli('claude-agent-acp')) {
+        add('cli', 'Claude Code CLI', 'error', '未找到 claude-agent-acp。', {
+          guide: '运行 npm install -g @agentclientprotocol/claude-agent-acp@0.118.1，并用 where.exe claude-agent-acp 核对 PATH。' + reload,
+          link: helpLinks.claude,
+        });
+      } else add('cli', 'Claude Code CLI', 'ok', '版本 ' + version + '。未验证登录或模型连接。');
+    } catch (error) {
+      add('cli', 'Claude Code CLI', 'error', timedOut(error)
+        ? 'claude --version 运行超时。' : '无法读取 claude --version，请检查安装和 PATH。', { guide, link: helpLinks.claude });
+    }
+    return { checks, checkedAt: Date.now(), pluginVersion, project, engine };
+  }
   if (engine === 'dsh') {
     try {
       const version = await probeDsh({ workspace: project?.workspace });
@@ -236,7 +257,7 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
       const reason = timedOut(error) ? 'dsh --version 运行超时。' : '无法读取 dsh --version，请检查安装和 PATH。';
       // The CLI may use a different Node installation from this plugin.
       add('cli', 'DeepSeek Harness CLI', 'error', reason, {
-        guide: '在新终端运行 where.exe dsh、node -v 和 dsh --version。确认 PATH 指向支持 headless 的版本。' +
+        guide: '在新终端运行 where.exe dsh、node -v 和 dsh --version。确认 PATH 指向支持 ACP 的版本。' +
           harnessNode + reload,
         link: helpLinks.harness,
       });
@@ -251,9 +272,9 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
     try {
       const output = await powershell(['-File', launcher, '-CliVersion',
         ...(project ? ['-Workspace', project.workspace] : [])]);
-      if (output === 'UNSUPPORTED_STANDALONE') {
-        add('cli', 'OpenCode CLI', 'error', '当前 OpenCode 未提供任务所需的 --standalone 选项。', {
-          guide: '请安装支持独立运行的 OpenCode CLI，运行 opencode run --help，确认能看到 --standalone。', link: helpLinks.opencode,
+      if (output === 'UNSUPPORTED_ACP') {
+        add('cli', 'OpenCode CLI', 'error', '当前 OpenCode 不支持 opencode acp。', {
+          guide: '请升级 OpenCode CLI 并用 opencode acp --help 检查 ACP 支持。', link: helpLinks.opencode,
         });
       } else {
         const version = versionLine(output);

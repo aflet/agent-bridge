@@ -1,6 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const send = (event) => console.log(JSON.stringify(event));
 const sessionId = 'session-local-test';
 const args = process.argv.slice(2);
 if (args.includes('--dump-config')) {
@@ -16,16 +15,12 @@ if (args.includes('--dump-config')) {
   ].join('\n'));
   return;
 }
-const input = [];
-process.stdin.on('data', chunk => input.push(chunk));
-process.stdin.on('end', () => {
-  const prompt = Buffer.concat(input).toString('utf8');
+if (args.slice(0, 3).join(' ') !== '--profile acp --patch') process.exit(10);
+require('./acp.cjs')({ sessionId, prompt({ prompt, controls, text: reply, tool, result }) {
   // Record the overlays received by the CLI before the worker removes its scratch directory.
   const patches = args.flatMap((arg, i) => arg === '--patch' ? [fs.readFileSync(args[i + 1], 'utf8')] : []);
-  const call = { prompt, args, patches, cwd: process.cwd(), attachments: fs.readdirSync('.').filter(f => f.startsWith('.opencode-handoff-')) };
+  const call = { prompt, args, controls, patches, cwd: process.cwd(), attachments: fs.readdirSync('.').filter(f => f.startsWith('.opencode-handoff-')) };
   fs.appendFileSync('harness.jsonl', JSON.stringify(call) + '\n');
-  send({ type: 'session', sessionId, cwd: process.cwd() });
-  send({ type: 'status', phase: 'step_start' });
   if (prompt.startsWith('协作场景')) {
     const events = [
       { type: 'observing' },
@@ -49,24 +44,19 @@ process.stdin.on('end', () => {
     fs.writeFileSync(path.join(process.env.OPENCODE_TASK_TEMP, '.agent-bridge-activity.jsonl'),
       events.map(event => JSON.stringify(event) + '\n').join(''));
   }
-  send({ type: 'tool_call', tool: 'pwsh', callId: '1', input: { command: 'Get-Location' } });
-  send({ type: 'tool_result', callId: '1', result: 'RAW_RESULT', status: 'completed' });
-  send({ type: 'text', text: '[ERROR] INTERMEDIATE_TEXT' });
-  if (prompt.startsWith('等待停止')) {
-    const timer = setInterval(() => {
-      if (fs.existsSync('finish')) clearInterval(timer);
-    }, 100);
-    return;
-  }
-  if (prompt.startsWith('模拟缺失')) return;
+  tool('pwsh', 'in_progress', { command: 'Get-Location' }, undefined, '1');
+  result('1', 'completed', 'RAW_RESULT');
+  reply('[ERROR] INTERMEDIATE_TEXT', 'draft');
+  if (prompt.startsWith('等待停止')) return 'wait';
+  if (prompt.startsWith('模拟缺失')) process.exit(0);
   const bad = prompt.startsWith('首次失败') && !fs.existsSync('retry-allowed');
-  send({ type: 'status', phase: 'step_end' });
   let text = '[SUCCESS] 已完成修改\n[CHECK] 检查工作目录';
   if (prompt.startsWith('生成文件')) {
     const artifact = path.resolve('中文样例.txt');
     fs.writeFileSync(artifact, '预期内容', 'utf8');
     text += '\n[FILE] ' + artifact;
   }
-  send({ type: 'final', sessionId, text, reason: { kind: bad ? 'interrupted' : 'completed' } });
+  reply(text);
   if (prompt.startsWith('异常退出')) process.exitCode = 3;
-});
+  if (bad) return 'cancelled';
+} });

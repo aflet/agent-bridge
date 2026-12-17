@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { engineIds } from './engines.mjs';
 
 export function processIsRunning(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -84,7 +85,7 @@ export function loadJob(directory) {
   if (!existsSync(taskFile)) throw new Error('这张执行卡片的任务记录找不到。');
   const task = readJson(taskFile);
   const engine = task.engine === undefined ? 'opencode' : task.engine;
-  if (engine !== 'opencode' && engine !== 'dsh') throw new Error('任务记录中的执行引擎不可用。');
+  if (!engineIds.includes(engine)) throw new Error('任务记录中的执行引擎不可用。');
   const attachmentName = '.opencode-handoff-' + ticket.replaceAll('-', '') + '.md';
   return {
     ...task, engine, ticket, directory, attachmentName,
@@ -150,8 +151,8 @@ export function cleanupJob(job, record, options) {
 
 // A user may have edited or replaced the file during execution. Only remove our own copy.
 export function cleanupAttachment(job) {
-  // Harness receives its plan on stdin and never owns a workspace attachment.
-  if (job.engine === 'dsh') return;
+  // Only pre-ACP workers created workspace attachments.
+  if (job.engine !== 'opencode' || Number(job.pluginVersion?.split('.')[0]) >= 5) return;
   if (!existsSync(job.attachmentPath)) return;
   const file = lstatSync(job.attachmentPath);
   if (file.isFile() && file.size === lstatSync(job.planFile).size

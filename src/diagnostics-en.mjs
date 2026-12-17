@@ -38,11 +38,11 @@ function directory(item) {
 
 function modelList(item) {
   const { message } = item;
-  const harnessGuide = 'Check the Harness headless profile in the current directory, refresh the model list and select an available model.';
-  if (message === '所选 Harness 模型不在当前 Headless 模型列表中，请刷新列表并重新选择。') {
-    return ['The selected Harness model is missing from the headless model list.', harnessGuide];
+  const harnessGuide = 'Check the Harness ACP profile in the current directory, refresh the model list and select an available model.';
+  if (message === '所选 Harness 模型不在当前 ACP 模型列表中，请刷新列表并重新选择。') {
+    return ['The selected Harness model is missing from the ACP model list.', harnessGuide];
   }
-  if (message === '无法核对所选 Harness 模型，请检查 Headless 配置后重试。') {
+  if (message === '无法核对所选 Harness 模型，请检查 ACP 配置后重试。') {
     return ['Could not check the selected Harness model.', harnessGuide];
   }
   const count = /^已列出 (\d+) 个模型。(?:(?:包含当前选择 (.+))|跟随 OpenCode 默认设置)。未验证模型连接。$/.exec(message);
@@ -68,8 +68,8 @@ function modelList(item) {
 }
 
 const credentialReasons = {
-  '无法读取 Headless 配置': 'Could not read the headless profile.',
-  '读取 Headless 配置失败': 'Could not read the headless profile.',
+  '无法读取 ACP 配置': 'Could not read the ACP profile.',
+  '读取 ACP 配置失败': 'Could not read the ACP profile.',
   '默认模型配置不可用': 'The default model configuration is unavailable.',
   '供应商或模型使用动态配置': 'The provider or model uses a dynamic configuration.',
   '无法核对供应商或模型标识': 'Could not verify the provider or model ID.',
@@ -85,7 +85,7 @@ function credential(item, report) {
   if (status === 'warning') {
     const reason = credentialReasons[detail.split('，', 1)[0]] || 'The credential source is unknown.';
     return [label + reason + ' Could not verify credentials locally.',
-      'Check the provider, authentication method and headless profile in Harness. This warning does not block execution.'];
+      'Check the provider, authentication method and ACP profile in Harness. This warning does not block execution.'];
   }
   const external = item.thirdParty || detail.includes('当前供应商');
   if (status === 'ok') return [label + (external ? 'Provider credentials configured.' : 'DEEPSEEK_API_KEY configured.') +
@@ -102,6 +102,15 @@ function credential(item, report) {
 
 function executable(item, report) {
   const { id, message } = item;
+  if (id === 'cli' && report.engine === 'claude') {
+    if (message.includes('claude-agent-acp')) return ['Could not find claude-agent-acp.',
+      'Run npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 and check where.exe claude-agent-acp.' + restart];
+    const version = /^版本 ([\d.]+)。/.exec(message);
+    if (version) return ['Version ' + version[1] + '. Sign-in and model connection not checked.'];
+    return [message.includes('升级') ? 'Update Claude Code CLI to 2.1.327 or later.'
+      : message.includes('超时') ? 'claude --version timed out.' : 'Could not read claude --version. Check the installation and PATH.',
+    'Run where.exe claude and claude --version in a new terminal. Use 2.1.327 or later and check sign-in with claude auth status.' + restart];
+  }
   const version = /^版本 ([\w.+-]+)(?:。配置为 (Harness 默认模型|\S+)(?: · 推理 (Off|Low|High|Max))?(?: · 团队(开启|关闭))?。未验证模型连接。)?$/.exec(message);
   if (version) {
     const result = ['Version ' + version[1]];
@@ -118,9 +127,9 @@ function executable(item, report) {
     'In a new terminal, run where.exe powershell.exe and powershell.exe -NoProfile -Command Get-Host. Check Windows PowerShell and PATH or ask your administrator about policy restrictions.' + restart];
   if (report.engine === 'dsh' || item.title === 'DeepSeek Harness CLI') return [
     timeout ? 'dsh --version timed out.' : 'Could not read dsh --version. Check the installation and PATH.',
-    'In a new terminal, run where.exe dsh, node -v and dsh --version. Check that PATH points to a version with headless support.' + harnessNode + restart];
-  if (message.includes('--standalone')) return ['OpenCode lacks the required --standalone option.',
-    'Install an OpenCode CLI with standalone support. Run opencode run --help and look for --standalone.'];
+    'In a new terminal, run where.exe dsh, node -v and dsh --version. Check that PATH points to a version with ACP support.' + harnessNode + restart];
+  if (message.includes('acp')) return ['OpenCode does not support ACP.',
+    'Update OpenCode and check opencode acp --help.'];
   if (item.status === 'warning') return ['Version check skipped.', 'Restore powershell.exe as described above, then check again.'];
   return [timeout ? 'The OpenCode version check timed out.' : 'Could not read the OpenCode version. Check PATH and the launcher.',
     'In a new terminal, run where.exe opencode and opencode --version. Check that PATH includes the folder containing opencode.cmd or opencode.exe. Check the launcher permissions and working directory.' + restart];

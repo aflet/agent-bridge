@@ -37,7 +37,7 @@ function simulate(html, version, keepOpen) {
   };
   const data = {
     opencode_switch: { enabled: true, outputDirectory: '', model: 'studio/auto/flash-preview-v1.0#max', pluginVersion: version,
-      dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 128000, last: { status: 'done', exitCode: 0 } },
+      claudeMaxOutputTokens: 128000, dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 128000, last: { status: 'done', exitCode: 0 } },
     opencode_log_policy: { days: 30, last: { days: 30, checkedAt: Date.now(), removed: 0 } },
     opencode_list_models: { models: ['studio/auto/flash-preview-v1.0', 'example/' + 'long-model-name'.repeat(8)],
       names: { 'studio/auto/flash-preview-v1.0': 'Flash Preview v1.0 — Studio · routing group' },
@@ -136,7 +136,7 @@ function simulate(html, version, keepOpen) {
         } } });
         return;
       }
-      if (msg.params.name === 'opencode_list_models' && info.engine === 'dsh') errors.push('unexpected OpenCode lookup');
+      if (msg.params.name === 'opencode_list_models' && ['dsh', 'claude'].includes(info.engine)) errors.push('unexpected OpenCode lookup');
       if (info.credentialFailure && (msg.params.name === 'opencode_job_retry' ||
           (msg.params.name === 'opencode_job_status' && msg.params.arguments.ticket === retryTicket))) {
         send({ id: msg.id, result: { content: [], structuredContent: {
@@ -328,6 +328,13 @@ function simulate(html, version, keepOpen) {
     failedChat.remove();
     for (const el of panels) {
       if (!byId(el, 'engine-opencode').checked) errors.push('initial radio');
+      byId(el, 'engine-claude').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'execution-claude-model');
+      if (!byId(el, 'engine-claude').checked || !byId(el, 'execution-dsh-note').hidden ||
+          !byId(el, 'execution-opencode').hidden) errors.push('Claude Code settings');
       byId(el, 'engine-dsh').click();
     }
     await wait();

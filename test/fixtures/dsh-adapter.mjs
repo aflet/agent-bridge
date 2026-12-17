@@ -1,3 +1,4 @@
+import serve from './acp.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +12,7 @@ if (process.env.DSH_FIXTURE_COUNT) {
   fs.appendFileSync(process.env.DSH_FIXTURE_COUNT, args.includes('--dump-config') ? 'inspect\n' : 'run\n');
 }
 if (args.includes('--dump-config')) {
-  if (args.join(' ') !== '--profile headless --dump-config') process.exit(10);
+  if (args.join(' ') !== '--profile acp --dump-config') process.exit(10);
   if (process.env.DSH_FIXTURE_WAIT) {
     // Simulate a dump still in progress. Terminate when the parent closes
     // its pipe, including on Windows hosts where taskkill is restricted.
@@ -23,11 +24,8 @@ if (args.includes('--dump-config')) {
     console.log(process.env.DSH_FIXTURE_PROFILE ?? '[]');
     process.exitCode = Number(process.env.DSH_FIXTURE_DUMP_CODE ?? 0);
   }
-} else if (process.env.DSH_FIXTURE_SKIP_GUARD) {
-  process.stdin.on('data', () => process.exit(7));
-  setTimeout(() => process.exit(0), 250);
 } else {
-  if (args.includes('--patch')) {
+  if (!process.env.DSH_FIXTURE_SKIP_GUARD && args.includes('--patch')) {
     const patch = args[args.indexOf('--patch') + 1];
     const name = fs.readFileSync(patch, 'utf8').match(/name: (.+)/)?.[1];
     if (name) {
@@ -35,6 +33,7 @@ if (args.includes('--dump-config')) {
       guard.apply({ tools: { guard() {} } });
     }
   }
-  const prompt = fs.readFileSync(0, 'utf8');
-  console.log(JSON.stringify({ cwd: process.cwd(), mode: process.env.DSH_PERMISSION_MODE, args, prompt }));
+  serve({ prompt({ prompt, text }) {
+    text(JSON.stringify({ cwd: process.cwd(), mode: process.env.DSH_PERMISSION_MODE, args, prompt }));
+  } });
 }

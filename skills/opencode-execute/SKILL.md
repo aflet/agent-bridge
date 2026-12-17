@@ -1,6 +1,6 @@
 ---
 name: opencode-execute
-description: Run the current plan with OpenCode or DeepSeek Harness and return the results to Antigravity for review.
+description: Run the current plan with OpenCode, DeepSeek Harness or Claude Code and return the results to Antigravity for review.
 ---
 
 # Orchestrator模式

@@ -145,8 +145,8 @@ test('PowerShell、OpenCode 失败或超时只报告固定提示，跳过依赖�
   responses.shell = failure('ETIMEDOUT');
   assert.match((await check()).shell.message, /超时/);
   responses.shell = '5.1';
-  responses.cli = 'UNSUPPORTED_STANDALONE';
-  assert.match((await check()).cli.message, /--standalone/);
+  responses.cli = 'UNSUPPORTED_ACP';
+  assert.match((await check()).cli.message, /acp/);
   responses.cli = failure('ENOENT');
   const cli = (await check()).cli;
   assert.match(cli.message, /PATH/);

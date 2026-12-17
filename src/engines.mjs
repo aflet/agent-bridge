@@ -1,9 +1,22 @@
+const names = { opencode: 'OpenCode', dsh: 'DeepSeek Harness', claude: 'Claude Code' };
+export const engineIds = Object.keys(names);
 export const defaultOutputTokens = 128000;
-export const outputTokenKey = engine => engine === 'dsh' ? 'dshMaxOutputTokens' : 'opencodeMaxOutputTokens';
+export const outputTokenKey = engine => engine + 'MaxOutputTokens';
+export const outputTokenKeys = engineIds.map(outputTokenKey);
 
 // Older task records predate the engine selector and always ran with OpenCode.
 export function engineName(engine) {
-  return engine === 'dsh' ? 'DeepSeek Harness' : 'OpenCode';
+  return Object.hasOwn(names, engine) ? names[engine] : names.opencode;
+}
+
+// Claude accepts aliases and complete model IDs, including the [1m] suffix.
+export const isClaudeModel = value => typeof value === 'string' && value.length <= 256 &&
+  /^[a-z0-9][a-z0-9._+@:/-]*(?:\[1m\])?$/i.test(value);
+
+export function engineOptions(engine, settings, defaults = {}) {
+  if (engine === 'dsh') return harnessOptions(settings, defaults);
+  const claudeModel = settings.claudeModel || defaults.claudeModel;
+  return engine === 'claude' && claudeModel ? { claudeModel } : {};
 }
 
 // v4.6.0 saved this value in settings and job snapshots. Treat it as permission

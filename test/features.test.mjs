@@ -98,8 +98,9 @@ test('同名模型按供应商和完整别名分别匹配，名称中的换行�
   const result = await a.call('execute_plan', { workspace, requestId: randomUUID(),
     plan: { goal: '验证模型别名', steps: ['读取设置'] } });
   await a.until(ticket(result), 'done');
-  const { args } = read(path.join(workspace, 'calls.jsonl'));
-  assert.equal(args[args.indexOf('--model') + 1], selection);
+  const { args, model: actualModel } = read(path.join(workspace, 'calls.jsonl'));
+  assert.deepEqual(args, ['acp']);
+  assert.equal(actualModel, selection);
   assert.equal((await panelCall(a, 'history')).items[0].model, selection);
 });
 
@@ -124,7 +125,7 @@ test('Orchestrator 交接传入项目执行等级，恢复继承后使用全局�
   await a.settings({ model: 'fake/a' });
   assert.equal(await run(), 'fake/a');
   const calls = fs.readFileSync(path.join(workspace, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.map(({ args }) => args[args.indexOf('--model') + 1]), ['fake/a#custom', 'fake/a#low', 'fake/a']);
+  assert.deepEqual(calls.map(call => call.model), ['fake/a#custom', 'fake/a#low', 'fake/a']);
 });
 function put(file, data, time = Date.now()) {
   fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data));

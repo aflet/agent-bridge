@@ -121,11 +121,11 @@ test('缺失 PowerShell 时恢复系统路径，旧 OpenCode 不支持独立任�
   fs.mkdirSync(available, { recursive: true });
   const stub = (version, help) => '@echo off\r\n' +
     'if "%1"=="--version" echo ' + version + '\r\n' +
-    'if "%1 %2"=="run --help" echo ' + help + '\r\n' +
+    'if "%1 %2"=="acp --help" echo ' + help + '\r\n' +
     'if "%1"=="models" echo fake/a\r\nexit /b 0\r\n';
   const legacy = stub('1.19.6', '--file');
   fs.writeFileSync(path.join(bin, 'opencode.cmd'), legacy);
-  fs.writeFileSync(path.join(available, 'opencode.cmd'), stub('2.5.1', '--standalone'));
+  fs.writeFileSync(path.join(available, 'opencode.cmd'), stub('2.5.1', 'acp'));
   const a = await s.start();
   const first = await checked(a);
   const byId = (report, name) => report.checks.find((item) => item.id === name);
@@ -139,7 +139,7 @@ test('缺失 PowerShell 时恢复系统路径，旧 OpenCode 不支持独立任�
   };
   const next = await fix(first, 'shell');
   assert.equal(byId(next, 'shell').status, 'ok');
-  assert.match(byId(next, 'cli').message, /--standalone/);
+  assert.match(byId(next, 'cli').message, /acp/);
   const last = await fix(next, 'cli');
   assert.match(byId(last, 'cli').message, /2\.5\.1/);
   assert.equal(byId(last, 'models').status, 'ok');

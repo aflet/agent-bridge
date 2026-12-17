@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "4.6.3",
+  "version": "5.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
     "package": "npm run build && npm test && powershell.exe -NoLogo -NoProfile -File scripts/package.ps1"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "yaml": "2.9.1",

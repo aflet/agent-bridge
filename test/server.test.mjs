@@ -41,8 +41,9 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   assert.equal(state.summary, '[SUCCESS] 中文结果');
   assert.equal(state.plan, '中文任务');
   assert.equal(read(s.file(id, 'task.json')).outputDirectory, path.join(s.workspace, '文档 目录'));
-  const { args } = read(path.join(s.workspace, 'calls.jsonl'));
-  assert.equal(args[args.indexOf('--model') + 1], 'fake/a');
+  const { args, model: actualModel } = read(path.join(s.workspace, 'calls.jsonl'));
+  assert.deepEqual(args, ['acp']);
+  assert.equal(actualModel, 'fake/a');
   assert.deepEqual(s.attachments(), []);
   assert.equal((await a.settings()).structuredContent.last.status, 'done');
   const id2 = ticket(await a.delegate('中文任务'));
@@ -83,25 +84,23 @@ test('同一委托跨服务并发重试只启动一次，改变模型、目录�
   assert.deepEqual(s.attachments(), []);
 });
 
-test('附件写入被拒绝时，委托直接返回错误且不启动 CLI', windows, async (t) => {
+test('拒绝写入交接附件时 ACP 仍可直接传递计划', windows, async (t) => {
   const s = scenario(t, { failCopy: true });
   const a = await s.start();
   await a.settings({ enabled: true });
-  const result = await a.delegate('失败交接');
-  assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /EACCES/);
-  assert.equal((await a.status(ticket(result))).status, 'startup_failed');
-  assert.equal(fs.existsSync(path.join(s.workspace, 'calls.jsonl')), false);
+  const result = await a.delegate('只通过 ACP 交接');
+  await a.until(ticket(result), 'done');
+  assert.equal(read(path.join(s.workspace, 'calls.jsonl')).plan, '只通过 ACP 交接');
   assert.deepEqual(s.attachments(), []);
 });
 
-test('CLI 缺失时，PowerShell 的启动错误返回到原委托', windows, async (t) => {
+test('CLI 缺失时，ACP 的启动错误返回到原委托', windows, async (t) => {
   const s = scenario(t, { omitCLI: true });
   const a = await s.start();
   await a.settings({ enabled: true });
   const result = await a.delegate('缺少 CLI');
   assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /OpenCode CLI was not found/);
+  assert.match(result.content[0].text, /未找到 OpenCode CLI/);
   assert.deepEqual(s.attachments(), []);
 });
 
@@ -116,7 +115,8 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   assert.equal(missing.retry, undefined);
   assert.deepEqual((await a.settings({ enabled: true })).structuredContent,
     { enabled: true, language: 'zh-CN', engine: 'opencode', model: '', opencodeMaxOutputTokens: 128000,
-      dshMaxOutputTokens: 128000, outputDirectory: '', pluginVersion: version, last: null });
+      dshMaxOutputTokens: 128000, claudeModel: null, claudeMaxOutputTokens: 128000,
+      outputDirectory: '', pluginVersion: version, last: null });
   fs.writeFileSync(recent, '{');
   assert.equal((await a.settings({ model: 'fake/b' })).structuredContent.model, 'fake/b');
   fs.mkdirSync(s.file(id, ''), { recursive: true });
@@ -125,7 +125,8 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   fs.writeFileSync(s.file(id, 'result.json'), '{');
   assert.deepEqual((await a.settings({ enabled: false, outputDirectory: '导出' })).structuredContent,
     { enabled: false, language: 'zh-CN', engine: 'opencode', model: 'fake/b', opencodeMaxOutputTokens: 128000,
-      dshMaxOutputTokens: 128000, outputDirectory: '导出', pluginVersion: version, last: null });
+      dshMaxOutputTokens: 128000, claudeModel: null, claudeMaxOutputTokens: 128000,
+      outputDirectory: '导出', pluginVersion: version, last: null });
   assert.equal(ticket(await a.delegate('已关闭')), null);
 });
 
@@ -179,6 +180,6 @@ test('无事件退出及模型错误不会误报执行完成', windows, async (t
   await a.settings({ enabled: true });
   const [quiet, error] = (await Promise.all([a.delegate('quiet'), a.delegate('error')])).map(ticket);
   assert.equal((await a.until(quiet)).status, 'unknown');
-  assert.equal((await a.until(error)).problem, '模型错误');
+  assert.match((await a.until(error, 'failed')).problem, /OpenCode ACP 执行任务失败/);
   assert.deepEqual(s.attachments(), []);
 });

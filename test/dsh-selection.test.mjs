@@ -212,6 +212,7 @@ test('Harness 模型、等级与团队开关共同进入任务快照、执行补
   const calls = fs.readFileSync(path.join(s.workspace, 'harness.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(calls.length, 2);
   for (const call of calls) {
+    assert.equal(call.controls.model, JSON.stringify(['magpie', 'auto/b']));
     const rows = call.patches.flatMap((text) => parse(text));
     const config = (id) => rows.find((row) => row.id === id).config;
     assert.deepEqual(config('agent-default-model'), { provider: 'magpie', model: 'auto/b', reasoningEffort: 'max' });

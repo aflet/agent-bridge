@@ -6,7 +6,7 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
-import { defaultOutputTokens, engineName, harnessOptions, teamSetting } from './engines.mjs';
+import { defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,7 @@ function uiLanguage() {
 }
 const engineFile = path.join(dataRoot, 'engine.json');
 const harnessFile = path.join(dataRoot, 'harness.json');
+const claudeFile = path.join(dataRoot, 'claude.json');
 const modelFile = path.join(dataRoot, 'model.json');
 const tokenFile = path.join(dataRoot, 'output-tokens.json');
 const outputDirectoryFile = path.join(dataRoot, 'output-directory.json');
@@ -63,12 +64,11 @@ const plannedRequest = {
   requestId: z.string().trim().min(1).max(128),
 };
 const workerLease = 30_000;
-const engineSchema = z.enum(['opencode', 'dsh']);
+const engineSchema = z.enum(engineIds);
 const tokenCount = z.int().positive();
-const tokenSettings = z.object({
-  opencodeMaxOutputTokens: tokenCount.default(defaultOutputTokens),
-  dshMaxOutputTokens: tokenCount.default(defaultOutputTokens),
-});
+const tokenFields = schema => Object.fromEntries(outputTokenKeys.map(key => [key, schema]));
+const tokenSettings = z.object(tokenFields(tokenCount.default(defaultOutputTokens)));
+const claudeModelSchema = z.string().refine(isClaudeModel, 'Claude Code 模型标识无效。').nullable().optional();
 function selectedLimits() {
   return tokenSettings.parse(existsSync(tokenFile) ? readJson(tokenFile) : {});
 }
@@ -109,8 +109,8 @@ const managedChecksSchema = z.array(z.object({
 const overridesSchema = z.object({
   paused: z.boolean(), model: modelSchema.nullable(), outputDirectory: outputDirectorySchema.nullable(),
   engine: engineSchema.nullable().optional(),
-  opencodeMaxOutputTokens: tokenCount.nullable().optional(),
-  dshMaxOutputTokens: tokenCount.nullable().optional(),
+  ...tokenFields(tokenCount.nullable().optional()),
+  claudeModel: claudeModelSchema,
   ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
@@ -155,9 +155,13 @@ function selectedHarness() {
   return existsSync(harnessFile) ? harnessOptions(storedHarness.parse(readJson(harnessFile))) : {};
 }
 
+function selectedClaude() {
+  return existsSync(claudeFile) ? claudeModelSchema.parse(readJson(claudeFile).claudeModel) : null;
+}
+
 function globalSettings() {
   return { enabled: autoExecute(), engine: selectedEngine(), model: selectedModel(),
-    ...selectedHarness(), ...selectedLimits(), outputDirectory: configuredOutputDirectory() };
+    claudeModel: selectedClaude(), ...selectedHarness(), ...selectedLimits(), outputDirectory: configuredOutputDirectory() };
 }
 
 function selectedModel() {
@@ -171,13 +175,13 @@ function configuredOutputDirectory() {
 }
 
 // Optional client idempotency keys survive MCP reconnects. A new request has its own stop target.
-function jobTicket({ requestId, workspace, plan, model, dshModel, outputDirectory, reviewOwner, engine }) {
+function jobTicket({ requestId, workspace, plan, model, dshModel, claudeModel, outputDirectory, reviewOwner, engine }) {
   if (!requestId) return randomUUID();
   if (reviewOwner === 'antigravity') return stableTicket([reviewOwner, requestId, workspace.toLowerCase()]);
   if (isDeliveryRequestId(requestId)) return stableTicket([requestId, workspace.toLowerCase()]);
-  const selected = engine === 'dsh' ? dshModel || '' : model;
+  const selected = dshModel || claudeModel || model;
   const fields = [requestId, workspace.toLowerCase(), plan, selected, outputDirectory];
-  if (engine === 'dsh') fields.push(engine);
+  if (engine !== 'opencode') fields.push(engine);
   return stableTicket(fields);
 }
 
@@ -217,7 +221,9 @@ async function updateRecent(ticket, createdAt) {
   }
 }
 
-function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort, dshTeam, maxOutputTokens, outputDirectory, retryOf, verifier, fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks }) {
+function createJob(ticket, task) {
+  const { workspace, plan, engine, model, maxOutputTokens, outputDirectory, retryOf, verifier,
+    fileDelivery, handoffSource, reviewOwner, conversationId, managedChecks } = task;
   const directory = path.join(jobsRoot, ticket);
   const noTestCode = forbidsTestCode(plan);
   const checks = reviewOwner ? managedChecks ?? [] : verifier ? [verifier] : [];
@@ -283,7 +289,7 @@ function createJob(ticket, { workspace, plan, engine, model, dshModel, dshEffort
   writeJson(path.join(directory, 'task.json'), {
     workspace, outputDirectory, engine, maxOutputTokens, plan, spec, createdAt, retryOf, conversationId, pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
-    ...(engine === 'dsh' && harnessOptions({ dshModel, dshEffort, dshTeam })),
+    ...engineOptions(engine, task),
     ...(reviewOwner && { reviewOwner }),
     ...(managedChecks?.length && { managedChecks }),
     ...(fileDelivery && { fileDelivery, handoffSource }),
@@ -375,7 +381,7 @@ function jobStatus(job, { includeResult = false } = {}) {
   if (state.finishedAt) update.finishedAt = state.finishedAt;
   if (!includeResult) return update;
   if (job.maxOutputTokens != null) update.maxOutputTokens = job.maxOutputTokens;
-  if (job.engine === 'dsh') Object.assign(update, harnessOptions(job));
+  Object.assign(update, engineOptions(job.engine, job));
   if (job.handoffSource) update.handoffSource = job.handoffSource;
   if (job.reviewOwner) update.reviewOwner = job.reviewOwner;
   if (state.verifying) update.verifying = true;
@@ -404,7 +410,8 @@ function jobStatus(job, { includeResult = false } = {}) {
       update.canRetry = true;
       // Old hosts silently ignore unknown arguments. Advertise the switch
       // on the live status rather than guessing support from the task version.
-      update.retryEngine = job.engine === 'dsh' ? 'opencode' : 'dsh';
+      update.retryEngines = engineIds.filter(id => id !== job.engine);
+      update.retryEngine = update.retryEngines[0]; // Older cards accept a single target.
     }
   }
   if (existsSync(job.result)) {
@@ -542,20 +549,21 @@ registerAppTool(server, 'opencode_switch', {
     enabled: z.boolean().optional(),
     engine: engineSchema.optional(),
     ...harnessSchema.shape,
-    opencodeMaxOutputTokens: tokenCount.optional(),
-    dshMaxOutputTokens: tokenCount.optional(),
+    claudeModel: claudeModelSchema,
+    ...tokenFields(tokenCount.optional()),
     model: modelSchema.optional(),
     outputDirectory: outputDirectorySchema.optional(),
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
+}, handle(({ panel, language, enabled, engine, model, claudeModel, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
   requirePanel(panel);
-  if ([language, enabled, engine, model, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
-  if (limits.dshMaxOutputTokens !== undefined || limits.opencodeMaxOutputTokens !== undefined) {
+  if ([language, enabled, engine, model, claudeModel, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if (outputTokenKeys.some(key => limits[key] !== undefined)) {
     writeJson(tokenFile, tokenSettings.parse({ ...selectedLimits(), ...limits }));
   }
   if (language !== undefined) writeJson(languageFile, { language });
+  if (claudeModel !== undefined) writeJson(claudeFile, { claudeModel });
   if (dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined) {
     const harness = selectedHarness();
     if (dshModel !== undefined) harness.dshModel = dshModel;
@@ -582,7 +590,7 @@ function modelCatalogs() {
 let catalogs = modelCatalogs();
 registerAppTool(server, 'opencode_list_models', {
   description: 'List local model names, providers and IDs for an engine. Defaults to OpenCode and its effort levels.',
-  inputSchema: { panel: ticketSchema, engine: engineSchema.optional(), workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
+  inputSchema: { panel: ticketSchema, engine: z.enum(Object.keys(catalogs)).optional(), workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
 }, handle(async ({ panel, engine = 'opencode', workspace, refresh }) => {
@@ -591,7 +599,7 @@ registerAppTool(server, 'opencode_list_models', {
     const catalog = await catalogs[engine](workspace && localDirectory(workspace), refresh);
     return respond(engineName(engine) + ' 模型列表', { structuredContent: catalog });
   } catch {
-    if (engine === 'dsh') throw new Error('无法读取模型列表。请确认本机 DeepSeek Harness CLI 和 Headless 配置可用，再重新加载列表。');
+    if (engine === 'dsh') throw new Error('无法读取模型列表。请确认本机 DeepSeek Harness CLI 和 ACP 配置可用，再重新加载列表。');
     throw new Error('无法读取模型列表。请确认本机 OpenCode CLI 和供应商配置可用，再重新加载列表。');
   }
 }));
@@ -701,6 +709,8 @@ function environmentScope(workspace) {
     engine = selectedEngine();
     source = 'harness.json';
     const harness = selectedHarness();
+    source = 'claude.json';
+    selectedClaude();
     source = 'preferences.json';
     autoExecute();
     source = 'model.json';
@@ -712,7 +722,7 @@ function environmentScope(workspace) {
     if (!project) return { engine, harness, model };
     source = 'projects 下该项目的配置';
     const config = projects.get(project.workspace).effective;
-    project = { ...project, engine: config.engine, model: config.model, ...harnessOptions(config),
+    project = { ...project, engine: config.engine, model: config.model, ...engineOptions(config.engine, config),
       outputDirectory: path.resolve(project.workspace, config.outputDirectory || defaultOutputDirectory) };
     return { engine: project.engine, project, harness: project, model: project.model };
   } catch {
@@ -828,6 +838,7 @@ registerAppTool(server, 'opencode_job_retry', {
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
       maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
       ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
+      ...(engine === 'claude' && { claudeModel: claudeModelSchema.parse(selection.claudeModel) }),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     created = createJob(next, task);
     if (created) startWorker(loadJob(next));
@@ -918,7 +929,7 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
   }
   const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId,
     maxOutputTokens: config.maxOutputTokens,
-    ...harnessOptions(config),
+    ...engineOptions(config.engine, config),
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket(task);
   const created = createJob(ticket, task);
@@ -1047,7 +1058,7 @@ function executionResult(job, state) {
 
 registerAppTool(server, 'opencode_execute_plan', {
   title: 'Orchestrator mode · Hand off plan',
-  description: 'Send the plan to OpenCode or DeepSeek Harness and show progress in this chat. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
+  description: 'Send the plan to the selected engine and show progress in this chat. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
   inputSchema: executionPlanSchema.shape,
   outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['accepted', 'skipped']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },

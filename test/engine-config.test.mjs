@@ -205,7 +205,7 @@ test('环境自检只探测所选引擎，Harness 不读取 OpenCode 模型也�
   const calls = path.join(bin, 'dsh-calls');
   const opencode = path.join(bin, 'opencode.cmd');
   fs.writeFileSync(opencode, '@echo off\r\n>>"%~dp0opencode-calls" echo %1\r\n' +
-    'if "%1"=="--version" echo 2.4.5\r\nif "%1"=="models" echo fake/a\r\nexit /b 0\r\n');
+    'if "%1"=="--version" echo 2.4.5\r\nif "%1"=="acp" echo opencode acp\r\nif "%1"=="models" echo fake/a\r\nexit /b 0\r\n');
   await panel(a, 'switch', { engine: 'dsh', model: 'fake/a' });
   const missing = await panel(a, 'self_check');
   assert.equal(missing.engine, 'dsh');
@@ -231,7 +231,7 @@ test('环境自检只探测所选引擎，Harness 不读取 OpenCode 模型也�
   assert.equal(override.checks.find((item) => item.id === 'models').status, 'ok', JSON.stringify(override.checks));
   assert.match(fs.readFileSync(path.join(bin, 'opencode-calls'), 'utf8'), /models/);
   assert.equal(report.checks.find((item) => item.id === 'credential').status, 'warning');
-  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), ['--version', '--profile headless --dump-config']);
+  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), ['--version', '--profile acp --dump-config']);
   assert.deepEqual(s.jobs(), []);
   assert.deepEqual(fs.readdirSync(s.workspace), []);
 });

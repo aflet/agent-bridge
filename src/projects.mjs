@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { readJson, writeJson } from './jobs.mjs';
-import { harnessOptions, outputTokenKey } from './engines.mjs';
+import { engineOptions, outputTokenKey, outputTokenKeys } from './engines.mjs';
 
 export function projectStore(root, schema, defaults) {
   const folder = path.join(root, 'projects');
@@ -23,9 +23,9 @@ export function projectStore(root, schema, defaults) {
         enabled: global.enabled && !overrides.paused,
         engine,
         maxOutputTokens: overrides[outputTokenKey(engine)] ?? global[outputTokenKey(engine)],
-        // Keep OpenCode's choice for switching back, but don't send it to Harness.
+        // Keep the inactive engines' choices out of the task snapshot.
         model: engine === 'opencode' ? overrides.model ?? global.model : '',
-        ...(engine === 'dsh' && harnessOptions(overrides, global)),
+        ...engineOptions(engine, overrides, global),
         outputDirectory: overrides.outputDirectory ?? global.outputDirectory,
         ...(overrides.verifier && { verifier: overrides.verifier }),
       },
@@ -40,7 +40,7 @@ export function projectStore(root, schema, defaults) {
     }
     if (!overrides || (!overrides.paused && !overrides.engine && !overrides.verifier &&
         !overrides.dshModel && overrides.dshEffort == null && overrides.dshTeam == null &&
-        overrides.opencodeMaxOutputTokens == null && overrides.dshMaxOutputTokens == null &&
+        !overrides.claudeModel && outputTokenKeys.every(key => overrides[key] == null) &&
         overrides.model === null && overrides.outputDirectory === null)) {
       rmSync(file, { force: true });
     } else {

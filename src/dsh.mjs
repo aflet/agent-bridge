@@ -1,31 +1,17 @@
 import { execFile, spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, statSync, watch, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml';
 import { checkDshCredential } from './dsh-credentials.mjs';
 import { dshCatalog, isDshModel } from './dsh-models.mjs';
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
-import { dshIssue } from './dsh-errors.mjs';
+import { cliCommand, findCli } from './cli.mjs';
 
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
-const shellTools = new Set(['bash', 'powershell', 'shell']);
 
-export function findDsh(env = process.env) {
-  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter);
-  for (const dir of dirs) {
-    const root = dir.trim().replace(/^"(.*)"$/, '$1');
-    if (!path.isAbsolute(root) || /["\r\n]/.test(root)) continue;
-    for (const name of windows ? ['dsh.exe', 'dsh.cmd'] : ['dsh']) {
-      const file = path.join(root, name);
-      try {
-        if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
-      } catch { /* Skip unreadable PATH entries. */ }
-    }
-  }
-  return '';
-}
+export const findDsh = env => findCli('dsh', env);
 
 function requireDsh(env) {
   const file = findDsh(env);
@@ -33,22 +19,10 @@ function requireDsh(env) {
   return file;
 }
 
-// Only static switches and quoted, single-pass path variables reach cmd.exe.
-// In particular the plan and the OpenCode model are never command arguments.
 function command(file, env, mode, patch) {
-  // Match the profile's deployment default to the per-session CLI preset.
-  const version = mode === 'version';
-  const options = { env: version ? env : { ...env, DSH_PERMISSION_MODE: 'workspace-write' }, windowsHide: true };
-  const args = version ? ['--version'] : mode === 'dump' ? ['--profile', 'headless', '--dump-config'] : [
-    '--profile', 'headless', '--patch', patch,
-    '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--json', '-',
-  ];
-  if (!windows || !file.endsWith('.cmd')) return { file, args, options };
-  const cmd = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
-  options.windowsVerbatimArguments = true;
-  options.env = { ...options.env, EXECUTOR_DSH_CMD: file, EXECUTOR_DSH_PATCH: patch ?? '' };
-  const switches = args.map((arg) => arg === patch ? '"%EXECUTOR_DSH_PATCH%"' : arg);
-  return { file: cmd, args: ['/d', '/v:off', '/s', '/c', '""%EXECUTOR_DSH_CMD%" ' + switches.join(' ') + '"'], options };
+  const args = mode === 'version' ? ['--version'] : ['--profile', 'acp',
+    ...(mode === 'dump' ? ['--dump-config'] : ['--patch', patch])];
+  return cliCommand(file, args, mode === 'version' ? env : { ...env, DSH_PERMISSION_MODE: 'workspace-write' });
 }
 
 export async function probeDsh({ workspace, env = process.env } = {}) {
@@ -98,7 +72,7 @@ function readProfile(cli, workspace, env, stopRequested) {
     child.once('close', (code) => {
       clearTimeout(timer);
       clearInterval(control);
-      if (problem || code !== 0) reject(new Error(problem || '无法读取 DeepSeek Harness 的 headless 配置。'));
+      if (problem || code !== 0) reject(new Error(problem || '无法读取 DeepSeek Harness 的 ACP 配置。'));
       else resolve(output);
     });
   });
@@ -143,7 +117,8 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
       return config.toJSON();
     }
     const result = [];
-    if (dshEffort != null || dshModel) {
+    const hasAcp = doc.contents.items.some(row => isMap(row) && row.get('id') === 'acp');
+    if (dshEffort != null || dshModel || hasAcp) {
       const id = 'agent-default-model';
       const config = configOf(id, ['provider', 'model', 'reasoningEffort']);
       if (![config.provider, config.model].every((value) => typeof value === 'string' && value.trim())) throw new Error();
@@ -154,7 +129,16 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
       }
       if (dshEffort != null) config.reasoningEffort = dshEffort;
       if (config.reasoningEffort != null && typeof config.reasoningEffort !== 'string') throw new Error();
-      result.push({ id, config });
+      if (dshModel || dshEffort != null) result.push({ id, config });
+      // Harness ships a separate hard-coded ACP route. Start the session on
+      // the same provider/model that the credential check and subagents use.
+      if (hasAcp) {
+        const acp = configOf('acp', ['provider', 'model', 'sessionListPageSize']);
+        if (acp.sessionListPageSize != null && (!Number.isSafeInteger(acp.sessionListPageSize) || acp.sessionListPageSize < 1)) throw new Error();
+        if (acp.provider !== config.provider || acp.model !== config.model) {
+          result.push({ id: 'acp', config: { ...acp, provider: config.provider, model: config.model } });
+        }
+      }
     }
     if (dshTeam != null) {
       const id = 'agent-team';
@@ -166,7 +150,7 @@ function overrides(doc, dshEffort, dshTeam, dshModel) {
     }
     return result;
   } catch {
-    throw new Error('无法保留 DeepSeek Harness 当前模型或团队配置，请检查 headless 配置或改用引擎默认设置。');
+    throw new Error('无法保留 DeepSeek Harness 当前模型或团队配置，请检查 ACP 配置或改用引擎默认设置。');
   }
 }
 
@@ -198,7 +182,8 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
   const profile = await inspectProfile(cli, workspace, env, stopRequested);
   const credential = await checkDshCredential(profile, { workspace, env, dshModel, cli });
   if (credential.status === 'error') throw new Error(credential.message);
-  if (dshModel || dshEffort != null || dshTeam != null) {
+  if (dshModel || dshEffort != null || dshTeam != null || (isSeq(profile?.contents) &&
+      profile.contents.items.some(row => isMap(row) && row.get('id') === 'acp'))) {
     rows.push(...overrides(profile, dshEffort, dshTeam, dshModel));
   }
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
@@ -210,137 +195,9 @@ async function taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort,
   return patch;
 }
 
-// Some Harness versions can skip an optional plugin at launch. Withhold the
-// task until the guard itself confirms registration, even in that case.
-function submitWhenGuarded(child, scratch, prompt) {
-  const marker = path.join(scratch, readyFile);
-  let watcher;
-  let pending = true;
-  // On Windows a cold start can take over 30 seconds while plugins are being loaded.
-  const timer = setTimeout(fail, 90_000);
-  function dispose() {
-    pending = false;
-    clearTimeout(timer);
-    watcher?.close();
-  }
-  function fail() {
-    if (!pending) return;
-    dispose();
-    child.stdin.end();
-    child.emit('error', new Error('DeepSeek Harness 未加载禁写测试代码的工具钩子，未发送任务。'));
-  }
-  function check() {
-    if (!pending || !existsSync(marker)) return;
-    dispose();
-    child.stdin.end(prompt, 'utf8');
-  }
-  child.once('close', fail);
-  try {
-    watcher = watch(scratch, check).on('error', fail);
-    check();
-  } catch {
-    setImmediate(fail);
-  }
-}
-
-export async function startDsh({ workspace, env = process.env, prompt, noTestCode = false,
-  dshModel, dshEffort, dshTeam, maxOutputTokens, stopRequested = () => false }) {
-  if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('DeepSeek Harness 任务不能为空。');
-  const scratch = env.OPENCODE_TASK_TEMP;
+export async function dshLaunch({ workspace, env = process.env, stopRequested = () => false, ...settings }) {
   if (stopRequested()) throw new Error('已取消 DeepSeek Harness 交接。');
   const cli = requireDsh(env);
-  const patch = await taskPatch(cli, workspace, env, { noTestCode, dshModel, dshEffort, dshTeam, maxOutputTokens, stopRequested });
-  const { file, args, options } = command(cli, env, 'run', patch);
-  const child = spawn(file, args, { ...options, cwd: workspace, stdio: 'pipe' });
-  child.stdin.on('error', () => child.emit('error', new Error('DeepSeek Harness 无法接收任务。')));
-  if (noTestCode) submitWhenGuarded(child, scratch, prompt);
-  else child.stdin.end(prompt, 'utf8');
-  return child;
-}
-
-// Headless reports shell failures as a trailing marker in the model-facing
-// output. A completed tool alone never supplies an exit code or a test pass.
-function toolResult(call, event) {
-  const state = { input: call.input, status: event.status === 'completed' && !event.error ? 'completed' : 'error' };
-  if (shellTools.has(call.tool) && !event.truncated && typeof event.result === 'string') {
-    const marker = event.result.match(/(?:^|\n)\[exit code: (-?\d+|null)\]\s*$/);
-    if (marker && marker[1] !== '0') {
-      state.status = 'error';
-      if (Number.isSafeInteger(Number(marker[1]))) state.exitCode = Number(marker[1]);
-    }
-  }
-  return state;
-}
-
-// See @deepseek-ai/dsh-headless/src/json-stream.ts. Only the final event
-// contains the complete answer. Intermediate text and thinking stay in logs.
-export function dshStream() {
-  const calls = new Map();
-  let sessionId;
-  let finished = false;
-  let problem = '';
-  let issue = '';
-  let turnIssue = '';
-  function error(message, detail = '') {
-    issue ||= detail;
-    problem ||= message;
-    return { type: 'error', error: { message: 'DeepSeek Harness · ' + (issue || problem) } };
-  }
-  function observe(event) {
-    if (!event || typeof event !== 'object') return null;
-    if (finished) return error('结束事件后仍收到数据，无法确认任务状态。');
-    switch (event.type) {
-      case 'session':
-        if (sessionId || typeof event.sessionId !== 'string' || !event.sessionId || event.truncated) {
-          return error('会话编号缺失或重复。');
-        }
-        sessionId = event.sessionId;
-        return { type: 'executor_ready', sessionId };
-      case 'status':
-        if (event.phase === 'step_start') return { type: 'step_start' };
-        if (event.phase === 'step_end') return { type: 'step_finish' };
-        // Recover a cause if final is absent or its details were truncated.
-        if (event.phase === 'turn_end') {
-          turnIssue = event.reason?.kind === 'error' ? dshIssue(event.reason.error) : '';
-        }
-        return null;
-      case 'thinking': return { type: 'reasoning' };
-      case 'tool_call': {
-        if (typeof event.callId !== 'string' || typeof event.tool !== 'string') return null;
-        const call = { tool: event.tool === 'pwsh' ? 'powershell' : event.tool,
-          input: event.truncated ? undefined : event.input };
-        calls.set(event.callId, call);
-        return { type: 'tool_use', part: { tool: call.tool, callID: event.callId, state: { status: 'running' } } };
-      }
-      case 'tool_result': {
-        const call = calls.get(event.callId);
-        if (!call) return null;
-        calls.delete(event.callId);
-        return { type: 'tool_use', part: { tool: call.tool, callID: event.callId, state: toolResult(call, event) } };
-      }
-      case 'error':
-        return error('执行异常，请检查 Harness 配置。', dshIssue(event.error) || dshIssue(event));
-      case 'final': {
-        finished = true;
-        if (!sessionId || event.sessionId !== sessionId) return error('结束事件与当前会话不匹配。');
-        const kind = event.reason?.kind;
-        if (kind === 'error') return error('模型请求失败，请检查供应商设置。', dshIssue(event.reason.error) || turnIssue);
-        if (kind !== 'completed') {
-          const known = ['aborted', 'interrupted', 'max-tokens', 'blocked', 'forked'].includes(kind);
-          return error('任务未完成，结束原因 ' + (known ? kind : '未知') + '。');
-        }
-        if (event.truncated || typeof event.text !== 'string') return error('最终报告不完整。');
-        return problem ? null : { type: 'text', text: event.text, sessionId };
-      }
-      default: return null;
-    }
-  }
-  function failure(exitCode, signal, stderr = '') {
-    if (finished && !problem && !signal && exitCode === 0) return '';
-    const detail = issue || turnIssue || dshIssue(stderr) || problem;
-    if (detail) return 'DeepSeek Harness · ' + detail;
-    if (signal || exitCode !== 0) return 'DeepSeek Harness 异常退出（' + (signal ?? exitCode ?? '未知') + '）。';
-    return finished ? '' : 'DeepSeek Harness 未返回最终完成事件。';
-  }
-  return { observe, failure };
+  const patch = await taskPatch(cli, workspace, env, { noTestCode: false, ...settings, stopRequested });
+  return command(cli, env, 'acp', patch);
 }

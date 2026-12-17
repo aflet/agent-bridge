@@ -6,7 +6,7 @@ import { retryDelay, visiblePoll } from './poll.mjs';
 import { createPanelTools } from './panel.mjs';
 import { modelPicker } from './model-view.mjs';
 import { reportLevels, reportPrefix } from './report.mjs';
-import { defaultOutputTokens, engineName, outputTokenKey } from './engines.mjs';
+import { defaultOutputTokens, engineIds, engineName, isClaudeModel, outputTokenKey } from './engines.mjs';
 import { retryJob, retryOptions, retryReview } from './retry-view.mjs';
 import { dshPicker, dshSelection } from './dsh-view.mjs';
 import { t, locale, setLanguage } from './i18n.mjs';
@@ -20,7 +20,8 @@ const updates = updateView(request);
 const toggle = document.getElementById('auto-execute');
 const modeHint = document.getElementById('hint');
 const engineChoice = document.getElementById('execution-engine');
-const engineOptions = ['opencode', 'dsh'].map(id => [id, document.getElementById('engine-' + id)]);
+const engineOptions = engineIds.map(id => [id, document.getElementById('engine-' + id)]);
+const claudeInput = document.getElementById('execution-claude-model');
 const engineFeedback = document.getElementById('engine-feedback');
 const harness = dshPicker('execution', refreshPanel, request);
 const modelChoice = modelPicker({
@@ -68,6 +69,7 @@ let catalogGeneration = 0;
 let confirmedEnabled = false;
 let confirmedEngine = 'opencode';
 let confirmedDsh = dshSelection();
+let confirmedClaude = '';
 let confirmedModel = '';
 let confirmedOutputDirectory = '';
 let outputDirectorySupported = false;
@@ -177,7 +179,7 @@ async function request(name, args, options) {
   return result.structuredContent;
 }
 
-// Mirror the current selection on the group so a failed save restores both radios.
+// Mirror the selection on the group so a failed save restores the radios.
 function displayEngine(value) {
   engineChoice.value = value;
   for (const [id, radio] of engineOptions) radio.checked = id === value;
@@ -191,6 +193,9 @@ function updatePanelControls() {
   const opencode = panelReady && engineChoice.value === 'opencode';
   document.getElementById('execution-opencode').hidden = !opencode;
   harness.display(panelReady && engineChoice.value === 'dsh', saving);
+  const claude = panelReady && engineChoice.value === 'claude';
+  document.getElementById('execution-claude').hidden = !claude;
+  claudeInput.disabled = !claude || saving;
   tokenInput.disabled = !panelReady || saving || confirmedTokens == null;
   document.getElementById('execution-token-field').hidden = !panelReady || confirmedTokens == null;
   modelChoice.setDisabled(!opencode || saving || loadingModels);
@@ -235,13 +240,13 @@ async function refreshPanel(changes = {}) {
   poll.cancel();
   readingPanel = true;
   let wait = 15_000;
-  const { enabled, engine, model, outputDirectory, dshModel, dshEffort, dshTeam, language } = changes;
+  const { enabled, engine, model, outputDirectory, dshModel, dshEffort, dshTeam, claudeModel, language } = changes;
   const savingDsh = dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined;
   const tokenKey = outputTokenKey(confirmedEngine);
   const savingTokens = changes[tokenKey] !== undefined;
   saving = Object.keys(changes).length > 0;
   updatePanelControls();
-  if (engine !== undefined || savingDsh) showSettingsFeedback(engineFeedback, t('正在保存…', 'Saving…'));
+  if (engine !== undefined || savingDsh || claudeModel !== undefined) showSettingsFeedback(engineFeedback, t('正在保存…', 'Saving…'));
   if (model !== undefined) showSettingsFeedback(modelFeedback, t('正在保存…', 'Saving…'));
   if (savingTokens) showSettingsFeedback(tokenFeedback, t('正在保存…', 'Saving…'));
   if (outputDirectory !== undefined) showSettingsFeedback(outputFeedback, t('正在保存…', 'Saving…'));
@@ -253,6 +258,7 @@ async function refreshPanel(changes = {}) {
       || (dshModel !== undefined && (state.dshModel || null) !== dshModel)
       || (dshEffort !== undefined && (state.dshEffort ?? null) !== dshEffort)
       || (dshTeam !== undefined && (state.dshTeam ?? null) !== dshTeam)
+      || (claudeModel !== undefined && (state.claudeModel ?? null) !== claudeModel)
       || (model !== undefined && state.model !== model)
       || (savingTokens && state[tokenKey] !== changes[tokenKey])
       || (outputDirectory !== undefined && state.outputDirectory !== outputDirectory)) {
@@ -271,13 +277,14 @@ async function refreshPanel(changes = {}) {
     confirmedModel = state.model ?? confirmedModel;
     confirmedDsh = dshSelection(state);
     harness.render(confirmedDsh);
+    confirmedClaude = state.claudeModel ?? '';
+    if (loadCatalog || claudeModel !== undefined || document.activeElement !== claudeInput) claudeInput.value = confirmedClaude;
     confirmedTokens = state[outputTokenKey(confirmedEngine)];
     if (loadCatalog || savingTokens || document.activeElement !== tokenInput) {
       tokenInput.value = String(confirmedTokens ?? defaultOutputTokens);
     }
     if (loadCatalog || savingTokens) showSettingsFeedback(tokenFeedback, '');
-    const { opencodeMaxOutputTokens, dshMaxOutputTokens } = state;
-    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh, { opencodeMaxOutputTokens, dshMaxOutputTokens });
+    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh, state);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     outputDirectorySupported = typeof state.outputDirectory === 'string';
     if (outputDirectorySupported) {
@@ -292,9 +299,9 @@ async function refreshPanel(changes = {}) {
     panelReady = true;
     if (loadCatalog) {
       if (confirmedEngine === 'dsh') void harness.load(panel);
-      else void refreshModelCatalog();
+      else if (confirmedEngine === 'opencode') void refreshModelCatalog();
     }
-    if (engine !== undefined || savingDsh) showSettingsFeedback(engineFeedback, '');
+    if (engine !== undefined || savingDsh || claudeModel !== undefined) showSettingsFeedback(engineFeedback, '');
     if (model !== undefined) showSettingsFeedback(modelFeedback, '');
     if (outputDirectory !== undefined) showSettingsFeedback(outputFeedback, '');
     setText(title, t('最近一次执行', 'Latest task') + (state.last ? ' · ' + engineName(state.last.engine) : ''));
@@ -306,6 +313,7 @@ async function refreshPanel(changes = {}) {
     toggle.checked = confirmedEnabled;
     displayEngine(confirmedEngine);
     harness.render(confirmedDsh);
+    claudeInput.value = confirmedClaude;
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     const message = error.message || String(error);
     if (savingTokens) {
@@ -318,6 +326,7 @@ async function refreshPanel(changes = {}) {
       t('语言设置未保存。', 'Could not save language. ') + message, 'error');
     else if (engine !== undefined) showSettingsFeedback(engineFeedback, t('引擎切换失败。', 'Could not change engine. ') + message, 'error');
     else if (savingDsh) showSettingsFeedback(engineFeedback, t('Harness 设置未保存。', 'Could not save Harness settings. ') + message, 'error');
+    else if (claudeModel !== undefined) showSettingsFeedback(engineFeedback, t('Claude Code 模型未保存。', 'Could not save Claude Code model. ') + message, 'error');
     else if (model !== undefined) showSettingsFeedback(modelFeedback, t('保存失败。', 'Could not save. ') + message, 'error');
     else if (enabled !== undefined) showSettingsFeedback(document.getElementById('switch-feedback'), t('模式切换失败。', 'Could not change mode. ') + message, 'error');
     else showError(message);
@@ -471,7 +480,8 @@ const panelTools = createPanelTools({
   request, labels, feedback: showSettingsFeedback, resultLines,
   openLink: (url) => app.openLink({ url }),
   chat,
-  refreshModels: () => confirmedEngine === 'dsh' ? harness.load(panel, undefined, true) : refreshModelCatalog(true),
+  refreshModels: () => confirmedEngine === 'dsh' ? harness.load(panel, undefined, true)
+    : confirmedEngine === 'opencode' && refreshModelCatalog(true),
   describeModel: modelChoice.describe,
   onSection(section) {
     settingsVisible = section === 'settings';
@@ -491,6 +501,19 @@ engineChoice.addEventListener('change', (event) => {
   return refreshPanel({ engine });
 });
 refreshModelsButton.addEventListener('click', () => refreshModelCatalog(true));
+claudeInput.addEventListener('change', () => {
+  if (claudeInput.disabled) return;
+  const value = claudeInput.value.trim();
+  if (value && !isClaudeModel(value)) {
+    claudeInput.value = confirmedClaude;
+    return showSettingsFeedback(engineFeedback, t('Claude Code 模型标识无效。', 'Invalid Claude Code model ID.'), 'error');
+  }
+  claudeInput.value = value;
+  if (value !== confirmedClaude) return refreshPanel({ claudeModel: value || null });
+});
+claudeInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) claudeInput.blur();
+});
 tokenInput.addEventListener('change', () => {
   if (tokenInput.disabled) return;
   const value = Number(tokenInput.value);
@@ -566,6 +589,7 @@ app.ontoolresult = (result) => {
     displayEngine(confirmedEngine);
     confirmedDsh = dshSelection();
     harness.render(confirmedDsh);
+    confirmedClaude = claudeInput.value = '';
     confirmedModel = '';
     confirmedEnabled = false;
     confirmedOutputDirectory = '';

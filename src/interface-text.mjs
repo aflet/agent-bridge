@@ -59,6 +59,8 @@ export const translations = new Map([
   ['执行模型', 'Model'],
   ['随引擎保存', 'Saved per engine'],
   ['跟随 OpenCode 默认', 'OpenCode default'],
+  ['跟随 Claude Code 默认', 'Claude Code default'],
+  ['需安装 claude-agent-acp。可填 sonnet、opus 或完整模型 ID，留空使用本机默认模型。', 'Requires claude-agent-acp. Enter sonnet, opus or a full model ID. Leave blank for the local default.'],
   ['刷新模型列表', 'Refresh model list'],
   ['执行等级', 'Effort'],
   ['随模型切换', 'Varies by model'],

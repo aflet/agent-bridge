@@ -129,7 +129,7 @@ test('跨服务共用上限，排队重试去重，取消不启动 CLI，原服�
   const third = ticket(await a.delegate('wait third'));
   assert.equal((await b.status(second)).position, 1);
   assert.equal((await b.status(third)).position, 2);
-  assert.equal(s.attachments().length, 1);
+  assert.deepEqual(s.attachments(), []);
   assert.equal(jobCalls(s).length, 1);
   await a.stop(third);
   assert.equal((await b.until(third, 'stopped')).cancelledBeforeStart, true);
@@ -143,7 +143,7 @@ test('跨服务共用上限，排队重试去重，取消不启动 CLI，原服�
   await c.until(second, 'running');
   const calls = jobCalls(s);
   assert.deepEqual(calls.map((row) => row.plan), ['wait first', 'wait second']);
-  assert.ok(calls[1].args.includes('fake/a'));
+  assert.equal(calls[1].model, 'fake/a');
   s.release();
   await c.until(second, 'done');
   assert.deepEqual(s.attachments(), []);

@@ -130,19 +130,22 @@ test('一次禁写测试代码的委托拦截临时页，并对成品只执行�
   assert.equal(calls[0].configPlugins[0], 'fixture-existing-plugin');
   assert.equal(calls[0].configPlugins[1], pathToFileURL(guard).href);
   assert.equal(calls[0].configModel, 'fixture/default');
-  assert.match(fs.readFileSync(s.file(id, 'opencode.log'), 'utf8'), /"status":"error","error":"This task prohibits writing test code/);
+  assert.match(fs.readFileSync(s.file(id, 'opencode.log'), 'utf8'), /"testBlocked":1/);
 });
 
 test('禁写测试钩子未加载时标记失败，普通任务不启用钩子', windows, async (t) => {
   const s = scenario(t);
   const a = await s.start();
   await a.settings({ enabled: true });
+  fs.writeFileSync(path.join(s.workspace, 'skip-guard'), '');
   const guarded = ticket(await a.delegate('guard regression skip guard\n不要写测试代码。'));
-  assert.match((await a.until(guarded, 'failed')).problem, /未加载禁写测试代码的工具钩子/);
+  assert.match((await a.until(guarded, 'startup_failed')).problem, /未加载禁写测试代码的工具钩子/);
+  assert.ok(!fs.existsSync(path.join(s.workspace, 'calls.jsonl')));
+  fs.unlinkSync(path.join(s.workspace, 'skip-guard'));
   const ordinary = ticket(await a.delegate('probe review\n交付独立产物。'));
   await a.until(ordinary, 'done');
   const records = fs.readFileSync(path.join(s.workspace, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(records.map((record) => record.guard), [false, false]);
+  assert.deepEqual(records.map((record) => record.guard), [false]);
   assert.equal(read(s.file(ordinary, 'task.json')).noTestCode, undefined);
 });
 

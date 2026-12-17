@@ -53,7 +53,7 @@ function setup(t) {
   return { s, home, local, global, inspect };
 }
 
-test('官方 Headless 仅检查本机是否配置，遵守启动环境、工作区、Harness 主目录的优先级', async (t) => {
+test('官方 ACP 仅检查本机是否配置，遵守启动环境、工作区、Harness 主目录的优先级', async (t) => {
   const { s, local, global, inspect } = setup(t);
   assert.match((await inspect()).message, /MISSING_CREDENTIAL.*DEEPSEEK_API_KEY/);
   fs.writeFileSync(local, '# DEEPSEEK_API_KEY=ignored\nOTHER=' + hidden);

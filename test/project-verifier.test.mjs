@@ -141,6 +141,9 @@ test('停止项目验收会结束本地命令，跳过执行中断的任务', wi
   assert.equal(outcome.acceptance, undefined);
   assert.match(outcome.projectVerification.message, /停止/);
   assert.equal(fs.existsSync(s.file(id, 'temp')), false);
-  const failed = await a.until(ticket(await a.delegate('error')), 'startup_failed');
+  const failed = await a.until(ticket(await a.delegate('error')), 'failed');
   assert.equal(failed.projectVerification, undefined);
+  fs.unlinkSync(path.join(s.env.PATH.split(path.delimiter)[0], 'opencode.cmd'));
+  const unavailable = await a.until(ticket(await a.delegate('缺少引擎')), 'startup_failed');
+  assert.equal(unavailable.projectVerification, undefined);
 });

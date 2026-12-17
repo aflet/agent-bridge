@@ -9,10 +9,10 @@ import { dshCatalog, isDshModel, modelId, piProviders, plain, profileRow, scalar
 const officialKey = 'DEEPSEEK_API_KEY';
 const unknown = (reason) => ({ status: 'warning', message: reason + '，无法在本机确认凭据。' });
 const invalid = (unreadable = false) => ({ status: 'error', invalidModel: true, message: unreadable
-  ? '无法核对所选 Harness 模型，请检查 Headless 配置后重试。'
-  : '所选 Harness 模型不在当前 Headless 模型列表中，请刷新列表并重新选择。' });
+  ? '无法核对所选 Harness 模型，请检查 ACP 配置后重试。'
+  : '所选 Harness 模型不在当前 ACP 模型列表中，请刷新列表并重新选择。' });
 
-// Match the headless launch environment without applying .env to this process
+// Match the ACP launch environment without applying .env to this process
 // or returning a secret, path, parser diagnostic, or masked preview to the UI.
 function field(values, name) {
   if (process.platform !== 'win32') return Object.hasOwn(values, name) ? values[name] : undefined;
@@ -69,7 +69,7 @@ function deepSeekCredential(route) {
 export async function checkDshCredential(doc, { workspace, env = process.env, dshModel, cli } = {}) {
   const selected = dshModel != null && dshModel !== '';
   if (selected && !isDshModel(dshModel)) return invalid();
-  if (!doc || doc.errors.length || !isSeq(doc.contents)) return selected ? invalid(true) : unknown('无法读取 Headless 配置');
+  if (!doc || doc.errors.length || !isSeq(doc.contents)) return selected ? invalid(true) : unknown('无法读取 ACP 配置');
   const row = (id) => profileRow(doc.contents.items, id);
   const model = row('agent-default-model');
   const config = model?.get('config', true);

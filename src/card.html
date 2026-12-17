@@ -112,7 +112,12 @@
               <option value="" id="project-engine-inherit">继承全局引擎</option>
               <option value="opencode">OpenCode</option>
               <option value="dsh">DeepSeek Harness</option>
+              <option value="claude">Claude Code</option>
             </select>
+          </div>
+          <div id="project-claude" class="project-field" hidden>
+            <label for="project-claude-model">项目执行模型</label>
+            <input id="project-claude-model" class="field" maxlength="256" spellcheck="false" autocomplete="off" disabled>
           </div>
           <div id="project-dsh-note" class="project-field" hidden>
             <div class="field-title">
@@ -202,8 +207,19 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></svg>
             <span>DeepSeek Harness</span>
           </label>
+          <label class="engine-option">
+            <input type="radio" name="engine" value="claude" id="engine-claude">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14m0-14.14L4.93 19.07M8.2 2.8l7.6 18.4M2.8 8.2l18.4 7.6m0-7.6L2.8 15.8M15.8 2.8 8.2 21.2"/></svg>
+            <span>Claude Code</span>
+          </label>
         </fieldset>
         <p id="engine-feedback" class="muted" role="status" hidden></p>
+        <div id="execution-claude" class="project-field" hidden>
+          <label for="execution-claude-model">执行模型</label>
+          <input id="execution-claude-model" class="field" maxlength="256" spellcheck="false" autocomplete="off"
+            placeholder="跟随 Claude Code 默认" aria-describedby="claude-hint" disabled>
+          <p class="muted" id="claude-hint">需安装 claude-agent-acp。可填 sonnet、opus 或完整模型 ID，留空使用本机默认模型。</p>
+        </div>
         <div id="execution-dsh-note" class="project-field" hidden>
           <div class="field-title">
             <label for="execution-dsh-model">执行模型</label>

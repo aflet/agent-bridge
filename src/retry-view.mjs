@@ -1,4 +1,4 @@
-import { engineName } from './engines.mjs';
+import { engineIds, engineName } from './engines.mjs';
 import { t, isEnglish } from './i18n.mjs';
 import { reviewRequest } from './retry-review.mjs';
 
@@ -19,35 +19,38 @@ export function retryOptions(host, original, job, valid, submit, withReview = fa
     'Sends the retry ID to this chat for Antigravity review. Uses model tokens.') : '';
   if (reviewHint) hint.textContent += ' ' + reviewHint;
   host.replaceChildren(hint);
-  const target = job.retryEngine;
-  if (target !== (job.engine === 'dsh' ? 'opencode' : 'dsh')) return;
-
-  const name = engineName(target);
-  const choose = control(t('改用 ' + name + ' 重试', 'Retry with ' + name), 'retry-switch');
-  host.append(choose);
+  const targets = Array.isArray(job.retryEngines) ? job.retryEngines : [job.retryEngine];
+  const choices = [];
   let pending;
-  choose.addEventListener('click', () => {
-    if (pending || original.disabled || host.hidden || !valid()) return;
-    const confirm = control(withReview ? t('确认重试并审查', 'Confirm retry and review') : t('确认重试', 'Confirm retry'), 'primary');
-    const cancel = control(t('取消', 'Cancel'), 'utility');
-    const note = document.createElement('span');
-    note.textContent = t('仅本次改用 ' + name + '，使用该引擎当前的项目或全局设置。保留原方案和产物目录，不修改默认引擎。',
-      'Use ' + name + ' for this retry with its current project or global settings. The plan, output folder and default engine stay unchanged.');
-    if (reviewHint) note.textContent += ' ' + reviewHint;
-    pending = confirm;
-    original.disabled = true;
-    host.replaceChildren(note, confirm, cancel);
-    cancel.focus();
-    function close() {
-      if (pending !== confirm || host.hidden || !valid()) return false;
-      pending = undefined;
-      original.disabled = false;
-      host.replaceChildren(hint, choose);
-      return true;
-    }
-    confirm.addEventListener('click', () => { if (close()) return submit(target); });
-    cancel.addEventListener('click', () => { if (close()) choose.focus(); });
-  });
+  for (const target of engineIds) {
+    if (target === (job.engine ?? 'opencode') || !targets.includes(target)) continue;
+    const name = engineName(target);
+    const choose = control(t('改用 ' + name + ' 重试', 'Retry with ' + name), 'retry-switch');
+    choices.push(choose);
+    choose.addEventListener('click', () => {
+      if (pending || original.disabled || host.hidden || !valid()) return;
+      const confirm = control(withReview ? t('确认重试并审查', 'Confirm retry and review') : t('确认重试', 'Confirm retry'), 'primary');
+      const cancel = control(t('取消', 'Cancel'), 'utility');
+      const note = document.createElement('span');
+      note.textContent = t('仅本次改用 ' + name + '，使用该引擎当前的项目或全局设置。保留原方案和产物目录，不修改默认引擎。',
+        'Use ' + name + ' for this retry with its current project or global settings. The plan, output folder and default engine stay unchanged.');
+      if (reviewHint) note.textContent += ' ' + reviewHint;
+      pending = confirm;
+      original.disabled = true;
+      host.replaceChildren(note, confirm, cancel);
+      cancel.focus();
+      function close() {
+        if (pending !== confirm || host.hidden || !valid()) return false;
+        pending = undefined;
+        original.disabled = false;
+        host.replaceChildren(hint, ...choices);
+        return true;
+      }
+      confirm.addEventListener('click', () => { if (close()) return submit(target); });
+      cancel.addEventListener('click', () => { if (close()) choose.focus(); });
+    });
+  }
+  host.append(...choices);
 }
 
 export async function retryJob(request, ticket, engine) {

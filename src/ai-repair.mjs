@@ -1,3 +1,5 @@
+import { engineIds, engineName } from './engines.mjs';
+
 export const aiRepairHeader = '【Agent Bridge 环境修复】请由当前 Antigravity 会话直接处理，不要委托执行引擎。';
 export const aiRepairHeaderEn = '[Agent Bridge environment repair] Handle this in the current Antigravity chat without delegating to an execution engine.';
 
@@ -18,7 +20,8 @@ function problem(item) {
     case 'shell': return 'Windows PowerShell 无法正常启动';
     case 'cli':
       if (item.status === 'warning') return 'PowerShell 不可用，已跳过执行引擎检查';
-      if (text.includes('--standalone')) return 'OpenCode 缺少独立运行选项';
+      if (text.includes('claude-agent-acp')) return '未找到 Claude Code ACP 适配器';
+      if (text.includes('opencode acp')) return 'OpenCode 缺少 ACP 支持';
       return text.includes('超时') ? '读取 CLI 版本超时' : '无法读取 CLI 版本';
     case 'credential':
       if (item.status === 'warning') return '无法在本机确认 Harness 后台供应商的认证方式';
@@ -37,7 +40,7 @@ export function repairPreview(scope, item, plan) {
   if (item.status !== 'error' && item.status !== 'warning') return '';
   const issue = problem(item);
   if (!issue) return '';
-  const engine = scope.engine === 'dsh' ? 'DeepSeek Harness' : scope.engine === 'opencode' ? 'OpenCode'
+  const engine = engineIds.includes(scope.engine) ? engineName(scope.engine)
     : scope.language === 'en' ? 'Unknown engine' : '引擎待确认';
   if (scope.language === 'en') {
     const action = plan?.kind === 'path' ? 'restore a verified program path for this plugin'
@@ -94,10 +97,11 @@ function englishIssue(issue) {
     '插件配置不可读或格式异常': 'Unreadable or malformed plugin settings',
     'Windows PowerShell 无法正常启动': 'Windows PowerShell failed to start',
     'PowerShell 不可用，已跳过执行引擎检查': 'Skipped the engine check because PowerShell is unavailable',
-    'OpenCode 缺少独立运行选项': 'OpenCode lacks standalone mode',
+    '未找到 Claude Code ACP 适配器': 'Claude Code ACP adapter not found',
+    'OpenCode 缺少 ACP 支持': 'OpenCode lacks ACP support',
     '读取 CLI 版本超时': 'CLI version check timed out',
     '无法读取 CLI 版本': 'Could not read the CLI version',
-    '无法在本机确认 Harness 后台供应商的认证方式': 'Could not verify the headless Harness authentication method locally',
+    '无法在本机确认 Harness 后台供应商的认证方式': 'Could not verify the ACP Harness authentication method locally',
     'Harness 第三方供应商的凭据缺失或为空': 'Missing or empty Harness third-party provider credential',
     'DeepSeek 官方接口的凭据缺失或为空': 'Missing or empty DeepSeek API credential',
     'CLI 不可用，已跳过模型检查': 'Skipped the model check because the CLI is unavailable',

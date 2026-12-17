@@ -57,7 +57,7 @@ export function inactivity(job, now = Date.now()) {
 // The worker stores these labels in Chinese. Match complete event labels, never
 // translate a path, tool output, model name or an arbitrary user-supplied string.
 const activityLabels = new Map([
-  ['等待 OpenCode 响应', 'Waiting for OpenCode'], ['等待 DeepSeek Harness 响应', 'Waiting for DeepSeek Harness'],
+  ['等待 Claude Code 响应', 'Waiting for Claude Code'], ['等待 OpenCode 响应', 'Waiting for OpenCode'], ['等待 DeepSeek Harness 响应', 'Waiting for DeepSeek Harness'],
   ['分析任务', 'Analyzing task'], ['生成回复', 'Generating response'], ['收到执行错误', 'Execution error'],
 ]);
 for (const [label, active, action] of [

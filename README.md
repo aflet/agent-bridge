@@ -2,11 +2,11 @@
 
 [中文安装与使用](Agent%20Bridge%20安装与使用.md) · [MIT](LICENSE) · Windows · Node.js 22+
 
-Antigravity plans a change and reviews the result. Choose **OpenCode** or **DeepSeek Harness** to edit files, run the agreed checks and report back to the same conversation. This independent Windows plugin connects both engines through a local MCP server.
+Antigravity plans a change and reviews the result. Choose **OpenCode**, **DeepSeek Harness** or **Claude Code** to edit files, run the agreed checks and report back to the same conversation. Antigravity talks to the local MCP server. Agent Bridge 5.0 uses the [official ACP SDK](https://github.com/agentclientprotocol/typescript-sdk) for every engine, including retries.
 
-![Agent Bridge in dark and light themes, showing the Harness and OpenCode model selectors, provider IDs and effort levels](docs/agent-bridge-4.4.1.png)
+![Agent Bridge showing OpenCode, DeepSeek Harness and Claude Code, with a global Claude model on the left and a project override on the right](docs/agent-bridge-5.0.0.png)
 
-*The example shows the Chinese Harness settings and English OpenCode settings with sample data. A fresh install defaults to OpenCode.*
+*In this example, only the selected project uses Opus. Other projects inherit Sonnet. A fresh install defaults to OpenCode. [View the Harness and OpenCode model selectors](docs/agent-bridge-4.4.1.png).*
 
 Choose **简体中文** or **English** next to the plugin name. The plugin listing stays in English and its overview includes a Chinese introduction. The preference is saved locally. Switching languages uses no model tokens. Task instructions, model reports and raw logs keep their original text. Existing cards pick up the change on their next refresh.
 
@@ -38,8 +38,9 @@ Use Windows with PowerShell, Git, Node.js 22 or newer and npm. Sign in to Antigr
 
 | Engine | Requirements |
 | --- | --- |
-| [OpenCode](https://opencode.ai/docs/) (default) | A configured provider and CLI with `opencode run --standalone` support. |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md) | For the tested CLI, install Node.js `^24.22.3 \|\| >=26.13.1` and run `npm.cmd install -g @deepseek-ai/dsh@0.3.0-rc.2`. Configure the headless profile separately. Its default API route uses `DEEPSEEK_API_KEY` and ignores desktop sign-ins. |
+| [Claude Code](https://code.claude.com/docs/en/setup) | Install CLI 2.1.327+ and the [ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) with `npm.cmd install -g @agentclientprotocol/claude-agent-acp@0.118.1`. Check `where.exe claude-agent-acp` and `claude auth status`. |
+| [OpenCode](https://opencode.ai/docs/) (default) | A configured provider and CLI with `opencode acp` support. |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md) | For the tested CLI, install Node.js `^24.22.3 \|\| >=26.13.1` and run `npm.cmd install -g @deepseek-ai/dsh@0.3.0-rc.2`. Check `dsh --profile acp --dump-config` locally. Migrate provider settings from a separate headless profile if needed. Keep configuration dumps private. Its default API route uses `DEEPSEEK_API_KEY` and ignores desktop sign-ins. |
 
 Run in PowerShell from the directory where you want to clone the repository.
 
@@ -68,15 +69,21 @@ Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge
 
 **Max output tokens** defaults to `128000` per request for each engine. Set it in [global settings](docs/agent-bridge-4.5.0.png) or override it for a project. Leave the project field blank to inherit the engine default. Model and provider limits still apply. The context window and reasoning effort are unchanged.
 
-When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local headless profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
+When you select **Claude Code**, enter a model alias such as `sonnet` or a full model ID. Leave it blank to use the CLI default globally or inherit the global selection in a project. The environment check reads the CLI version and locates the ACP adapter. Manage sign-in and provider credentials in Claude Code.
 
-**Agent teams** is an on/off switch. When on, Harness decides whether to delegate and how to divide the work. The lead can finish a task alone. When off, Agent Bridge blocks delegation. Until you change the switch, it follows your headless profile. Both Auto and Required from v4.6.0 carry over as On.
+Each task opens a fresh ACP session, sends one prompt and accepts a final report only after `end_turn`. Stops use `session/cancel`. Missing ACP support or a failed task requires your attention. Agent Bridge never retries via a legacy CLI command or silently changes engines. CLI metadata queries still populate the model picker and diagnostics.
+
+Claude Code uses `acceptEdits`. Use trusted workspaces only. Agent Bridge declines requests for additional privileges across all engines. Use authorized managed checks for build and test commands. The adapter receives task-local settings and the output limit through `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. Model caps still apply.
+
+When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local ACP profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
+
+**Agent teams** is an on/off switch. When on, Harness decides whether to delegate and how to divide the work. The lead can finish a task alone. When off, Agent Bridge blocks delegation. Until you change the switch, it follows your ACP profile. Both Auto and Required from v4.6.0 carry over as On.
 
 **Activity** stays open in the chat, including after completion. A tree shows the lead, the number of subagents, their assignments and current status. Older tasks without team records show an unavailable count.
 
-When the plan forbids writing test code, both engines check for inline simulations and assertions as well as test files. Activity shows blocked attempts. This is a pattern-based check. Existing authorized test commands and syntax checks remain available.
+When the plan forbids writing test code, all engines check for inline simulations and assertions as well as test files. Activity shows blocked attempts. This is a pattern-based check. Existing authorized test commands and syntax checks remain available.
 
-Each task keeps its explicit model selection on retry. A missing selection stops execution before the prompt is sent. If you choose **Harness default**, the current headless model applies at launch. A task-specific patch leaves the desktop profile and OpenCode choices unchanged. Team mode can increase token usage.
+Each task keeps its explicit model selection on retry. A missing selection stops execution before the prompt is sent. If you choose **Harness default**, the current ACP model applies at launch. A task-specific patch leaves the desktop profile and OpenCode choices unchanged. Team mode can increase token usage.
 
 ## Fix a failed environment check
 
@@ -86,11 +93,11 @@ Open **环境自检** and check the global settings or enter a project path. Exp
 
 If necessary, Agent Bridge can install a private copy of [OpenCode CLI](https://opencode.ai/terminal) 2.5.1 or [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.3.0-rc.2 using npm. Local tools and path selections live in the plugin data directory under `repair`. The system PATH, global npm installations, model choices and project files stay unchanged. For Node.js upgrades, account setup or reinstalling a damaged plugin, follow the instructions in the panel. If the panel cannot start, check the runtime requirements above and reinstall the full package.
 
-For the default Harness headless profile, Agent Bridge checks for `DEEPSEEK_API_KEY` in the launch environment, the selected project's `.env` and the Harness home `.env`, in that order. For pi-ai providers such as Magpie, the check uses the active provider's explicit `apiKeyEnv` setting. A blank value masks later entries. A global check skips the project file. A known missing key stops the task before any prompt is sent. Dynamic routes and managed credentials may show an inconclusive check and can still run. The check makes no inference request and cannot validate a key or an account balance.
+For the default Harness ACP profile, Agent Bridge checks for `DEEPSEEK_API_KEY` in the launch environment, the selected project's `.env` and the Harness home `.env`, in that order. For pi-ai providers such as Magpie, the check uses the active provider's explicit `apiKeyEnv` setting. A blank value masks later entries. A global check skips the project file. A known missing key stops the task before any prompt is sent. Dynamic routes and managed credentials may show an inconclusive check and can still run. The check makes no inference request and cannot validate a key or an account balance.
 
-**AI repair** is optional and uses Antigravity tokens. Preview the redacted issue and any proposed local action before selecting **Send to Antigravity**. The current chat can use a single-use authorization for the displayed path fix or CLI installation, followed by one local recheck. It expires within five minutes. Other issues receive guidance only. Hosts without chat messaging offer a copyable request with no permission to make local changes. Neither engine receives a task.
+**AI repair** is optional and uses Antigravity tokens. Preview the redacted issue and any proposed local action before selecting **Send to Antigravity**. The current chat can use a single-use authorization for the displayed path fix or CLI installation, followed by one local recheck. It expires within five minutes. Other issues receive guidance only. Hosts without chat messaging offer a copyable request with no permission to make local changes. No engine receives a task.
 
-**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose **改用 OpenCode 重试** or **改用 DeepSeek Harness 重试**, and confirm. This sends the same plan to the selected engine using its current project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
+**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose a different engine for the retry, and confirm. This sends the same plan to the selected engine using its current project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
 
 In the original chat, **Retry and review** sends the new ticket and a fixed review request to Antigravity. The host waits for that attempt and can post a new review using model tokens. The earlier reply stays in the conversation. Reopening the card follows the latest retry without sending a message. Use **Request review** for an existing retry, or **Copy review request** in History and paste it in the original conversation. Neither action runs the task again.
 
@@ -98,13 +105,13 @@ Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, 
 
 ## Local data and permissions
 
-- Both engines can edit files and run commands under your account. Review the plan and only enable project commands you trust. Harness runs with workspace write access and rejects requests that need interactive approval. Execution and review use your configured model providers and may incur charges.
+- All engines can edit files and run commands under your account. Review the plan and only enable project commands you trust. Harness runs with workspace write access and rejects requests that need interactive approval. Execution and review use your configured model providers and may incur charges.
 - Task history and logs live under `PLUGIN_DATA` or `%USERPROFILE%\.gemini\antigravity\plugin_data\opencode-executor`. Logs may contain prompts, file paths and command output. Redact them before sharing. The default cleanup period for completed task logs is 30 days.
 - On the Windows desktop app, an optional helper uses the host's existing loopback DevTools connection to keep handoff cards expanded. To disable it, set `OPENCODE_CONVERSATION_CARDS` to `"0"` in the installed `mcp_config.json` and restart the host. You can expand the card manually or use the task panel.
 
 ## Development
 
-After `npm.cmd ci`, run `npm.cmd run build` and `npm.cmd test`. The tests use temporary workspaces and simulated OpenCode and Harness CLIs. Chrome or Edge enables the layout test. No model account is needed for the suite.
+After `npm.cmd ci`, run `npm.cmd run build` and `npm.cmd test`. The tests use temporary workspaces, the official SDK and simulated ACP peers for all three engines. Chrome or Edge enables the layout test. No model account is needed for the suite.
 
 For a release, update the version and add notes under `docs/releases/`. Push a matching `vX.Y.Z` tag to trigger the [release workflow](.github/workflows/release.yml). It tests the source and the extracted Windows package before publishing the ZIP, checksum and update manifest. Numbered `-beta.N` and `-rc.N` tags publish prereleases.
 
@@ -114,7 +121,7 @@ If a tag push did not start a run, open **Actions → Publish Agent Bridge → R
 | --- | --- |
 | Handoff rules and file delivery | [Rules](rules/opencode-delegation.md) · [Hook](src/file-delivery-hook.mjs) |
 | MCP tools and background execution | [Server](src/server.mjs) · [Worker](src/worker.mjs) · [Queue](src/queue.mjs) |
-| Execution engines | [OpenCode](skills/opencode-execute/scripts/run-opencode.ps1) · [DeepSeek Harness](src/dsh.mjs) |
+| Execution engines | [ACP client](src/acp.mjs) · [OpenCode](src/opencode.mjs) · [DeepSeek Harness](src/dsh.mjs) · [Claude Code](src/claude.mjs) |
 | Verification and reporting | [Checks](src/planned-checks.mjs) · [Report](src/report.mjs) |
 | Conversation card and sidebar | [Card](src/card.mjs) · [Panel](src/panel.mjs) |
 

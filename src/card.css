@@ -341,7 +341,7 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 .language-picker select:hover { color: var(--ink); }
 #engine-label { font-weight: 600; }
 #execution-engine {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.28fr); gap: 8px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
   min-width: 0; border: 0; padding: 0; margin: 0;
 }
 #execution-engine .engine-option {
