@@ -69,7 +69,7 @@ Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge
 
 **Max output tokens** defaults to `128000` per request for each engine. Set it in [global settings](docs/agent-bridge-4.5.0.png) or override it for a project. Leave the project field blank to inherit the engine default. Model and provider limits still apply. The context window and reasoning effort are unchanged.
 
-When you select **Claude Code**, enter a model alias such as `sonnet` or a full model ID. Leave it blank to use the CLI default globally or inherit the global selection in a project. The environment check reads the CLI version and locates the ACP adapter. Manage sign-in and provider credentials in Claude Code.
+Select **Claude Code** to load models and reasoning effort levels from your local ACP adapter. Choose a listed model or enter an alias or full ID under **Custom model ID**. Each project can inherit or override the global settings. Changing models resets effort to the model default. Refresh the list after changing providers. Catalog reads use a temporary ACP session without submitting a prompt. Manage sign-in and provider credentials in Claude Code.
 
 Each task opens a fresh ACP session, sends one prompt and accepts a final report only after `end_turn`. Stops use `session/cancel`. Missing ACP support or a failed task requires your attention. Agent Bridge never retries via a legacy CLI command or silently changes engines. CLI metadata queries still populate the model picker and diagnostics.
 

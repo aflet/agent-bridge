@@ -18,6 +18,11 @@ if (args.length) process.exit(14);
 let guarded = false;
 require('./acp.cjs')({
   sessionId: 'local',
+  choices(id, controls) {
+    const list = values => values.map(value => ({ value, name: value, description: 'PRIVATE_TOKEN' }));
+    if (id === 'model') return list(['default', 'sonnet', 'opus', 'sonnet[1m]', 'provider/flash[1m]']);
+    if (id === 'effort') return list(controls.model === 'sonnet' ? ['default', 'high'] : ['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+  },
   setup(created) {
     const hooks = created._meta.claudeCode.options.settings?.hooks;
     guarded = Boolean(hooks?.SessionStart && hooks?.PreToolUse);

@@ -3,11 +3,11 @@
 const fs = require('node:fs');
 const readline = require('node:readline');
 
-module.exports = function serve({ sessionId = 'session-local-test', setup, prompt, onCancel }) {
+module.exports = function serve({ sessionId = 'session-local-test', setup, prompt, onCancel, choices }) {
   const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
   const controls = { mode: 'default', model: 'default', effort: 'default', reasoning_effort: 'high' };
   const configOptions = () => Object.entries(controls).map(([id, currentValue]) => ({
-    id, name: id, type: 'select', currentValue, options: [{ value: currentValue, name: currentValue }],
+    id, name: id, type: 'select', currentValue, options: choices?.(id, controls) ?? [{ value: currentValue, name: currentValue }],
   }));
   let pending;
   let created;

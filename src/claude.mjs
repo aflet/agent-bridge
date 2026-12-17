@@ -5,7 +5,32 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { denial, readyFile, recordActivity, writesTestCode } from '../skills/opencode-execute/guard/test-writes.mjs';
 import { cliCommand, findCli } from './cli.mjs';
-import { isClaudeModel } from './engines.mjs';
+import { claudeEfforts, isClaudeModel } from './engines.mjs';
+
+// ACP select options may be flat or grouped. Only expose the IDs, labels
+// and effort levels for this session. Never forward descriptions or _meta.
+export function claudeChoices(options, id) {
+  const option = options.find(item => item.id === id);
+  return (option?.options ?? []).flatMap(item => item.options ?? [item]);
+}
+
+export function claudeCatalog(options) {
+  const names = new Map();
+  const secret = /(?:\b(?:bearer|token|secret|password|api[ _-]?key)\b|\b(?:sk-|ghp_|github_pat_)[\w-]{8,}|:\/\/)/i;
+  for (const { value, name } of claudeChoices(options, 'model')) {
+    if (value === 'default' || !isClaudeModel(value) || secret.test(value)) continue;
+    const label = typeof name === 'string' && !secret.test(name)
+      ? name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 160) : '';
+    names.set(value, label || value);
+  }
+  const current = id => options.find(item => item.id === id)?.currentValue;
+  const efforts = claudeEfforts.filter(level => claudeChoices(options, 'effort').some(o => o.value === level));
+  return {
+    models: [...names.keys()], names: Object.fromEntries(names), efforts,
+    ...(names.has(current('model')) && { currentModel: current('model') }),
+    ...(efforts.includes(current('effort')) && { currentEffort: current('effort') }),
+  };
+}
 
 function command(args, env) {
   const cli = findCli('claude', env);
@@ -46,7 +71,7 @@ export async function claudeHook() {
   }
 }
 
-export function claudeLaunch({ env, noTestCode, maxOutputTokens, claudeModel }) {
+export function claudeLaunch({ env, noTestCode, maxOutputTokens, claudeModel, catalogOnly }) {
   if (claudeModel != null && !isClaudeModel(claudeModel)) throw new Error('Claude Code 模型标识无效。');
   const cli = findCli('claude', env);
   if (!cli) throw new Error('未找到 Claude Code CLI，请先将 claude 加入 PATH。');
@@ -59,7 +84,7 @@ export function claudeLaunch({ env, noTestCode, maxOutputTokens, claudeModel }) 
   if (maxOutputTokens != null) runtime.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxOutputTokens);
   const options = { allowDangerouslySkipPermissions: false, strictMcpConfig: true, persistSession: false,
     ...(claudeModel && { model: claudeModel }),
-    ...(noTestCode && { settings: guardSettings(runtime) }),
+    ...(catalogOnly ? { settings: { disableAllHooks: true } } : noTestCode && { settings: guardSettings(runtime) }),
   };
   return { ...cliCommand(adapter, [], runtime), meta: { claudeCode: { options } } };
 }

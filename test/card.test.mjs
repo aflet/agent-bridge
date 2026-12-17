@@ -295,12 +295,16 @@ function panelData(name) {
 
 const panelResult = { _meta: { opencodePanel: 'demo' } };
 
-test('Claude Code 模型可全局设置、项目覆盖和清空，不查询其他引擎的模型列表', async () => {
+test('Claude Code 按模型读取等级，支持全局、项目覆盖、继承和自定义 ID', async () => {
   const global = { ...panelData('opencode_switch'), engine: 'claude', claudeMaxOutputTokens: 5000 };
   let overrides = { model: null, outputDirectory: null, paused: false };
-  let queries = 0;
+  const queries = [];
   const ui = card((name, args) => {
-    if (name === 'opencode_list_models') queries++;
+    if (name === 'opencode_list_models') {
+      queries.push(args);
+      return { models: ['sonnet', 'opus'], names: { sonnet: 'Sonnet' },
+        efforts: args.claudeModel === 'sonnet' ? ['low', 'high'] : ['high', 'max'], currentEffort: 'high' };
+    }
     if (name === 'opencode_switch') return Object.assign(global, args);
     if (name !== 'opencode_project') return panelData(name);
     if (args.action === 'list') return { projects: [] };
@@ -309,29 +313,58 @@ test('Claude Code 模型可全局设置、项目覆盖和清空，不查询其�
   });
   await ui.open(panelResult);
   const field = ui.element('execution-claude-model');
+  const effort = ui.element('execution-claude-effort');
   assert.equal(field.disabled, false);
   assert.equal(ui.element('execution-output-tokens').value, '5000');
+  assert.ok(field.items.some(o => o.value === 'sonnet'));
+  assert.ok(effort.items.some(o => o.value === 'max'));
+  effort.value = 'max';
+  await effort.listeners.change();
+  assert.equal(global.claudeEffort, 'max');
   field.value = 'sonnet';
   await field.listeners.change();
+  await flush();
   assert.equal(global.claudeModel, 'sonnet');
-  field.value = '--help';
-  await field.listeners.change();
-  assert.equal(field.value, 'sonnet');
+  assert.equal(global.claudeEffort, null);
+  assert.ok(!effort.items.some(o => o.value === 'max'));
+  effort.value = 'high';
+  await effort.listeners.change();
   await ui.click('scope-project');
   ui.element('project-path').value = 'D:\\项目';
   await ui.click('project-load');
   const model = ui.element('project-claude-model');
+  const projectEffort = ui.element('project-claude-effort');
   assert.equal(model.disabled, false);
-  assert.match(model.placeholder, /sonnet/);
+  assert.match(model.items[0].label, /sonnet/);
   model.value = 'opus';
-  model.listeners.input();
-  assert.match(ui.element('project-effective').textContent, /待保存.*Claude Code.*opus/);
+  await model.listeners.change();
+  await flush();
+  projectEffort.value = 'max';
+  await projectEffort.listeners.change();
+  assert.match(ui.element('project-effective').textContent, /待保存.*Claude Code.*opus.*max/);
   await ui.click('project-save');
   assert.equal(overrides.claudeModel, 'opus');
+  assert.equal(overrides.claudeEffort, 'max');
   model.value = '';
+  await model.listeners.change();
   await ui.click('project-save');
   assert.equal(overrides.claudeModel, null);
-  assert.equal(queries, 0);
+  assert.equal(overrides.claudeEffort, null);
+  await ui.click('scope-global');
+  field.value = ':custom';
+  await field.listeners.change();
+  const custom = ui.element('execution-claude-custom');
+  assert.equal(custom.hidden, false);
+  custom.value = '--help';
+  await custom.listeners.change();
+  assert.equal(global.claudeModel, 'sonnet');
+  custom.value = 'studio/other[1m]';
+  await custom.listeners.change();
+  await flush();
+  assert.equal(global.claudeModel, 'studio/other[1m]');
+  assert.equal(field.value, 'studio/other[1m]');
+  assert.ok(queries.every(q => q.engine === 'claude'));
+  assert.ok(queries.some(q => q.workspace && q.claudeModel === 'opus'));
   await ui.teardown();
 });
 

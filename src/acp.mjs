@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +9,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientpro
 import pkg from '../package.json' with { type: 'json' };
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
 import { acpEvents } from './acp-events.mjs';
-import { claudeLaunch, claudeIssue } from './claude.mjs';
+import { claudeCatalog, claudeChoices, claudeLaunch, claudeIssue } from './claude.mjs';
 import { dshLaunch } from './dsh.mjs';
 import { dshIssue } from './dsh-errors.mjs';
 import { engineName } from './engines.mjs';
@@ -37,7 +38,7 @@ export function acpFailure(engine, error, stderr, phase) {
 
 // ACP returns the complete, updated option set after each change. A model
 // change can replace the effort choices. Apply them in that order.
-export async function configureSession(job, created, request) {
+export async function configureSession(job, created, request, catalogOnly = false) {
   let options = created.configOptions ?? [];
   async function set(configId, value) {
     if (!value) return;
@@ -61,8 +62,17 @@ export async function configureSession(job, created, request) {
     }
     await set('reasoning_effort', job.dshEffort);
   } else {
-    // Full Claude IDs and aliases are passed via the adapter's session/new
-    // options. Its model selector may normalize them to a shorter alias.
+    // session/new can report a family alias even for an explicitly requested
+    // provider model. Confirm listed IDs before reading model-specific effort.
+    // Custom IDs outside the picker still use the native session/new option.
+    if (job.claudeModel && claudeChoices(options, 'model').some(o => o.value === job.claudeModel)) {
+      await set('model', job.claudeModel);
+    }
+    if (catalogOnly) return claudeCatalog(options);
+    if (job.claudeEffort && !claudeChoices(options, 'effort').some(o => o.value === job.claudeEffort)) {
+      throw new TaskError('Claude Code 当前模型未提供所选推理等级，请刷新模型列表后重新选择。未发送任务。');
+    }
+    await set('effort', job.claudeEffort);
     await set('mode', 'acceptEdits');
   }
 }
@@ -85,10 +95,18 @@ async function shutdown(child, closed) {
 
 // One owned process, one connection, one session and at most one prompt.
 // No engine-specific command ever receives the plan or parses a reply.
-export async function runAcp(job, { env, prompt, signal, onChild, observe }) {
+export async function listClaudeModels({ workspace = homedir(), claudeModel } = {}) {
+  const result = await runAcp({ engine: 'claude', workspace, claudeModel }, {
+    env: process.env, signal: AbortSignal.timeout(20_000), catalogOnly: true,
+  });
+  if (!result.catalog) throw new Error('无法读取 Claude Code 模型列表。');
+  return result.catalog;
+}
+
+export async function runAcp(job, { env, prompt, signal, onChild, observe, catalogOnly = false }) {
   signal.throwIfAborted();
   const { file, args, options, meta } = await launch[job.engine]({
-    ...job, env, signal, stopRequested: () => signal.aborted,
+    ...job, env, signal, catalogOnly, stopRequested: () => signal.aborted,
   });
   signal.throwIfAborted();
   const child = spawn(file, args, { ...options, cwd: job.workspace, stdio: 'pipe' });
@@ -126,7 +144,7 @@ export async function runAcp(job, { env, prompt, signal, onChild, observe }) {
   };
   let status;
   try {
-    onChild(child);
+    onChild?.(child);
     const init = await request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {},
       clientInfo: { name: 'agent-bridge', version: job.pluginVersion || pkg.version } });
     if (init.protocolVersion !== PROTOCOL_VERSION) throw new TaskError(engineName(job.engine) + ' ACP 协议版本不兼容。');
@@ -136,7 +154,8 @@ export async function runAcp(job, { env, prompt, signal, onChild, observe }) {
     sessionId = created.sessionId;
     if (!sessionId?.trim()) throw new TaskError('ACP 未返回有效的会话编号。');
     phase = '设置模型或模式';
-    await configureSession(job, created, request);
+    const catalog = await configureSession(job, created, request, catalogOnly);
+    if (catalogOnly) return { catalog };
     if (job.noTestCode && !existsSync(path.join(env.OPENCODE_TASK_TEMP, readyFile))) {
       throw new TaskError(engineName(job.engine) + ' 未加载禁写测试代码的工具钩子，未发送任务。');
     }

@@ -49,13 +49,13 @@ export function modelChoices(entries) {
 export function modelCatalog(load, now = Date.now) {
   const cache = new Map();
   const pending = new Map();
-  return function get(workspace, refresh = false) {
-    const key = workspace || '';
+  return function get(workspace, refresh = false, model) {
+    const key = JSON.stringify([workspace || '', model || '']);
     if (pending.has(key)) return pending.get(key);
     const entry = cache.get(key);
     if (!refresh && entry && entry.until > now()) return Promise.resolve(entry.catalog);
     cache.delete(key);
-    const request = Promise.resolve().then(() => load(workspace)).then((catalog) => {
+    const request = Promise.resolve().then(() => load(workspace, model)).then((catalog) => {
       // Support both the legacy entry arrays and structured model catalogs.
       if ((catalog.models ?? catalog).length) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value);

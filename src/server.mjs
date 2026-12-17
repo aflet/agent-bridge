@@ -6,7 +6,8 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
-import { defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
+import { listClaudeModels } from './acp.mjs';
+import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +70,7 @@ const tokenCount = z.int().positive();
 const tokenFields = schema => Object.fromEntries(outputTokenKeys.map(key => [key, schema]));
 const tokenSettings = z.object(tokenFields(tokenCount.default(defaultOutputTokens)));
 const claudeModelSchema = z.string().refine(isClaudeModel, 'Claude Code 模型标识无效。').nullable().optional();
+const claudeSchema = z.object({ claudeModel: claudeModelSchema, claudeEffort: z.enum(['default', ...claudeEfforts]).nullable().optional() });
 function selectedLimits() {
   return tokenSettings.parse(existsSync(tokenFile) ? readJson(tokenFile) : {});
 }
@@ -110,7 +112,7 @@ const overridesSchema = z.object({
   paused: z.boolean(), model: modelSchema.nullable(), outputDirectory: outputDirectorySchema.nullable(),
   engine: engineSchema.nullable().optional(),
   ...tokenFields(tokenCount.nullable().optional()),
-  claudeModel: claudeModelSchema,
+  ...claudeSchema.shape,
   ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
@@ -156,12 +158,12 @@ function selectedHarness() {
 }
 
 function selectedClaude() {
-  return existsSync(claudeFile) ? claudeModelSchema.parse(readJson(claudeFile).claudeModel) : null;
+  return { claudeModel: null, ...(existsSync(claudeFile) && claudeSchema.parse(readJson(claudeFile))) };
 }
 
 function globalSettings() {
   return { enabled: autoExecute(), engine: selectedEngine(), model: selectedModel(),
-    claudeModel: selectedClaude(), ...selectedHarness(), ...selectedLimits(), outputDirectory: configuredOutputDirectory() };
+    ...selectedClaude(), ...selectedHarness(), ...selectedLimits(), outputDirectory: configuredOutputDirectory() };
 }
 
 function selectedModel() {
@@ -542,28 +544,33 @@ registerAppTool(server, 'opencode_update', {
 }));
 
 registerAppTool(server, 'opencode_switch', {
-  description: 'Set the engine, models, per-engine output token limits, Harness effort and teams, or output folder. View the latest task status.',
+  description: 'Set the engine, models, per-engine output token limits, Claude and Harness effort, Harness teams, or output folder. View the latest task status.',
   inputSchema: {
     panel: ticketSchema,
     language: z.enum(['zh-CN', 'en']).optional(),
     enabled: z.boolean().optional(),
     engine: engineSchema.optional(),
     ...harnessSchema.shape,
-    claudeModel: claudeModelSchema,
+    ...claudeSchema.shape,
     ...tokenFields(tokenCount.optional()),
     model: modelSchema.optional(),
     outputDirectory: outputDirectorySchema.optional(),
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, language, enabled, engine, model, claudeModel, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
+}, handle(({ panel, language, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
   requirePanel(panel);
-  if ([language, enabled, engine, model, claudeModel, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if ([language, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
   if (outputTokenKeys.some(key => limits[key] !== undefined)) {
     writeJson(tokenFile, tokenSettings.parse({ ...selectedLimits(), ...limits }));
   }
   if (language !== undefined) writeJson(languageFile, { language });
-  if (claudeModel !== undefined) writeJson(claudeFile, { claudeModel });
+  if (claudeModel !== undefined || claudeEffort !== undefined) {
+    const claude = selectedClaude();
+    if (claudeModel !== undefined) claude.claudeModel = claudeModel;
+    if (claudeEffort !== undefined) claude.claudeEffort = claudeEffort;
+    writeJson(claudeFile, claude);
+  }
   if (dshModel !== undefined || dshEffort !== undefined || dshTeam !== undefined) {
     const harness = selectedHarness();
     if (dshModel !== undefined) harness.dshModel = dshModel;
@@ -585,20 +592,22 @@ function modelCatalogs() {
   return {
     opencode: modelCatalog(async (workspace) => modelChoices(await listModels(launcher, modelSchema, workspace))),
     dsh: modelCatalog((workspace) => listDshModels({ workspace })),
+    claude: modelCatalog((workspace, claudeModel) => listClaudeModels({ workspace, claudeModel })),
   };
 }
 let catalogs = modelCatalogs();
 registerAppTool(server, 'opencode_list_models', {
   description: 'List local model names, providers and IDs for an engine. Defaults to OpenCode and its effort levels.',
-  inputSchema: { panel: ticketSchema, engine: z.enum(Object.keys(catalogs)).optional(), workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
+  inputSchema: { panel: ticketSchema, engine: z.enum(Object.keys(catalogs)).optional(), claudeModel: claudeModelSchema, workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional() },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(async ({ panel, engine = 'opencode', workspace, refresh }) => {
+}, handle(async ({ panel, engine = 'opencode', claudeModel, workspace, refresh }) => {
   requirePanel(panel);
   try {
-    const catalog = await catalogs[engine](workspace && localDirectory(workspace), refresh);
+    const catalog = await catalogs[engine](workspace && localDirectory(workspace), refresh, engine === 'claude' ? claudeModel : undefined);
     return respond(engineName(engine) + ' 模型列表', { structuredContent: catalog });
   } catch {
+    if (engine === 'claude') throw new Error('无法读取 Claude Code 模型列表，请检查 CLI 和 ACP 适配器。');
     if (engine === 'dsh') throw new Error('无法读取模型列表。请确认本机 DeepSeek Harness CLI 和 ACP 配置可用，再重新加载列表。');
     throw new Error('无法读取模型列表。请确认本机 OpenCode CLI 和供应商配置可用，再重新加载列表。');
   }
@@ -838,7 +847,7 @@ registerAppTool(server, 'opencode_job_retry', {
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
       maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
       ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
-      ...(engine === 'claude' && { claudeModel: claudeModelSchema.parse(selection.claudeModel) }),
+      ...(engine === 'claude' && claudeSchema.parse(selection)),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     created = createJob(next, task);
     if (created) startWorker(loadJob(next));

@@ -40,7 +40,7 @@ export function projectStore(root, schema, defaults) {
     }
     if (!overrides || (!overrides.paused && !overrides.engine && !overrides.verifier &&
         !overrides.dshModel && overrides.dshEffort == null && overrides.dshTeam == null &&
-        !overrides.claudeModel && outputTokenKeys.every(key => overrides[key] == null) &&
+        !overrides.claudeModel && overrides.claudeEffort == null && outputTokenKeys.every(key => overrides[key] == null) &&
         overrides.model === null && overrides.outputDirectory === null)) {
       rmSync(file, { force: true });
     } else {

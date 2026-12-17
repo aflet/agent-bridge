@@ -12,11 +12,17 @@ export function engineName(engine) {
 // Claude accepts aliases and complete model IDs, including the [1m] suffix.
 export const isClaudeModel = value => typeof value === 'string' && value.length <= 256 &&
   /^[a-z0-9][a-z0-9._+@:/-]*(?:\[1m\])?$/i.test(value);
+export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export function engineOptions(engine, settings, defaults = {}) {
   if (engine === 'dsh') return harnessOptions(settings, defaults);
+  if (engine !== 'claude') return {};
   const claudeModel = settings.claudeModel || defaults.claudeModel;
-  return engine === 'claude' && claudeModel ? { claudeModel } : {};
+  const claudeEffort = settings.claudeEffort ?? defaults.claudeEffort;
+  return {
+    ...(claudeModel && { claudeModel }),
+    ...(claudeEffort && claudeEffort !== 'default' && { claudeEffort }),
+  };
 }
 
 // v4.6.0 saved this value in settings and job snapshots. Treat it as permission

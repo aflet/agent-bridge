@@ -116,8 +116,24 @@
             </select>
           </div>
           <div id="project-claude" class="project-field" hidden>
-            <label for="project-claude-model">项目执行模型</label>
-            <input id="project-claude-model" class="field" maxlength="256" spellcheck="false" autocomplete="off" disabled>
+            <div class="field-title">
+              <label for="project-claude-model">项目执行模型</label>
+            </div>
+            <div class="model-controls">
+              <div class="model-picker">
+                <select id="project-claude-model" aria-describedby="project-claude-feedback" disabled></select>
+                <span id="project-claude-model-info" class="model-selection" aria-hidden="true" hidden></span>
+              </div>
+              <button class="refresh-models" id="project-claude-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+              </button>
+            </div>
+            <input id="project-claude-custom" class="field project-field" maxlength="256" spellcheck="false" autocomplete="off" aria-label="自定义模型 ID" placeholder="自定义模型 ID" disabled hidden>
+            <p class="muted" id="project-claude-feedback" role="status" hidden></p>
+            <div class="field-title project-field">
+              <label for="project-claude-effort">推理等级</label>
+            </div>
+            <select id="project-claude-effort" class="field" disabled></select>
           </div>
           <div id="project-dsh-note" class="project-field" hidden>
             <div class="field-title">
@@ -215,10 +231,24 @@
         </fieldset>
         <p id="engine-feedback" class="muted" role="status" hidden></p>
         <div id="execution-claude" class="project-field" hidden>
-          <label for="execution-claude-model">执行模型</label>
-          <input id="execution-claude-model" class="field" maxlength="256" spellcheck="false" autocomplete="off"
-            placeholder="跟随 Claude Code 默认" aria-describedby="claude-hint" disabled>
-          <p class="muted" id="claude-hint">需安装 claude-agent-acp。可填 sonnet、opus 或完整模型 ID，留空使用本机默认模型。</p>
+          <div class="field-title">
+            <label for="execution-claude-model">执行模型</label>
+          </div>
+          <div class="model-controls">
+            <div class="model-picker">
+              <select id="execution-claude-model" aria-describedby="execution-claude-feedback" disabled></select>
+              <span id="execution-claude-model-info" class="model-selection" aria-hidden="true" hidden></span>
+            </div>
+            <button class="refresh-models" id="execution-claude-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+            </button>
+          </div>
+          <input id="execution-claude-custom" class="field project-field" maxlength="256" spellcheck="false" autocomplete="off" aria-label="自定义模型 ID" placeholder="自定义模型 ID" disabled hidden>
+          <p class="muted" id="execution-claude-feedback" role="status" hidden></p>
+          <div class="field-title project-field">
+            <label for="execution-claude-effort">推理等级</label>
+          </div>
+          <select id="execution-claude-effort" class="field" disabled></select>
         </div>
         <div id="execution-dsh-note" class="project-field" hidden>
           <div class="field-title">

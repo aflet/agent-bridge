@@ -50,7 +50,8 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     projectNames.set(key, names);
   });
   const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
-    : item.engine === 'claude' ? item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default')
+    : item.engine === 'claude' ? [item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'),
+      item.claudeEffort && t('推理 ', 'Effort ') + item.claudeEffort].filter(Boolean).join(' · ')
     : describeModel(item.model, projectNames.get(item.workspace?.toLowerCase()));
   const tasks = taskCenter(request, labels, feedback, jobModel);
   const retention = byId('retention-days');

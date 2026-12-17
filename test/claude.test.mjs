@@ -27,7 +27,7 @@ test('Claude Code 项目覆盖、ACP 传输、工具钩子、授权检查、历�
   }
   const project = { workspace: s.workspace, panel: a.panel };
   const saved = await a.call('project', { ...project, action: 'save', overrides: {
-    engine: 'claude', paused: false, model: null, outputDirectory: null, claudeModel: 'sonnet[1m]', claudeMaxOutputTokens: 8192,
+    engine: 'claude', paused: false, model: null, outputDirectory: null, claudeModel: 'sonnet[1m]', claudeEffort: 'max', claudeMaxOutputTokens: 8192,
   } });
   assert.equal(saved.structuredContent.effective.claudeModel, 'sonnet[1m]');
   const check = (await a.call('self_check', project)).structuredContent;
@@ -54,6 +54,9 @@ test('Claude Code 项目覆盖、ACP 传输、工具钩子、授权检查、历�
   assert.deepEqual(call.args, []);
   assert.equal(call.options.model, 'sonnet[1m]');
   assert.equal(call.controls.mode, 'acceptEdits');
+  assert.equal(call.controls.model, 'sonnet[1m]');
+  assert.equal(call.controls.effort, 'max');
+  assert.equal((await a.status(id)).claudeEffort, 'max');
   assert.equal(call.options.allowDangerouslySkipPermissions, false);
   assert.equal(call.options.persistSession, false);
   assert.equal(call.options.strictMcpConfig, true);
@@ -74,16 +77,17 @@ test('Claude Code 项目覆盖、ACP 传输、工具钩子、授权检查、历�
 test('Claude CLI 缺失、认证失败、缺少结果均不误报，不回退，重试保留快照或只切换一次', windows, async t => {
   const s = setup(t);
   const a = await s.start();
-  await a.settings({ enabled: true, engine: 'claude', claudeModel: 'sonnet', claudeMaxOutputTokens: 6789 });
+  await a.settings({ enabled: true, engine: 'claude', claudeModel: 'sonnet', claudeEffort: 'high', claudeMaxOutputTokens: 6789 });
   const id = ticket(await a.delegate('认证错误'));
   const state = await a.until(id, 'failed');
   assert.deepEqual(state.retryEngines, ['opencode', 'dsh']);
   assert.match(state.problem, /认证/);
   assert.doesNotMatch(JSON.stringify(state) + fs.readFileSync(s.file(id, 'opencode.log'), 'utf8'), /SECRET|PRIVATE/);
-  await a.settings({ claudeModel: 'opus', claudeMaxOutputTokens: 4096 });
+  await a.settings({ claudeModel: 'opus', claudeEffort: 'low', claudeMaxOutputTokens: 4096 });
   const next = (await a.call('job_retry', { ticket: id })).structuredContent.ticket;
   const retry = await a.until(next, 'failed');
   assert.equal(retry.claudeModel, 'sonnet');
+  assert.equal(retry.claudeEffort, 'high');
   assert.equal(retry.maxOutputTokens, 6789);
   await a.until(ticket(await a.delegate('没有结果')), 'failed');
   assert.equal(fs.existsSync(path.join(s.workspace, 'calls.jsonl')), false);
@@ -92,6 +96,7 @@ test('Claude CLI 缺失、认证失败、缺少结果均不误报，不回退，
   assert.deepEqual((await a.until(other, 'failed')).retryEngines, ['dsh', 'claude']);
   const switched = (await a.call('job_retry', { ticket: other, engine: 'claude' })).structuredContent.ticket;
   assert.equal((await a.until(switched, 'done')).claudeModel, 'opus');
+  assert.equal((await a.status(switched)).claudeEffort, 'low');
   assert.equal((await a.settings()).structuredContent.engine, 'opencode');
   fs.unlinkSync(s.cli);
   await a.settings({ engine: 'claude' });
@@ -136,4 +141,49 @@ test('Claude Code 可停止且清理任务临时文件', windows, async t => {
   await a.stop(id);
   await a.until(id, 'stopped');
   assert.ok(!fs.existsSync(s.file(id, 'temp')));
+});
+
+test('Claude 模型目录使用无提示的 ACP 会话，等级按模型切换，过滤私有字段并按项目缓存', windows, async t => {
+  const s = setup(t);
+  const trace = s.env.ACP_TRACE = path.join(s.workspace, 'trace');
+  const a = await s.start();
+  const list = async (claudeModel, refresh) => (await a.call('list_models', { engine: 'claude', panel: a.panel,
+    workspace: s.workspace, claudeModel, refresh })).structuredContent;
+  const catalog = await list('opus');
+  assert.ok(catalog.models.includes('provider/flash[1m]'));
+  assert.ok(!catalog.models.includes('default'));
+  assert.equal(catalog.currentModel, 'opus');
+  assert.deepEqual(catalog.efforts, ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.doesNotMatch(JSON.stringify(catalog), /PRIVATE_TOKEN/);
+  assert.deepEqual((await list('sonnet')).efforts, ['high']);
+  await list('opus');
+  await list('sonnet', true);
+  const events = fs.readFileSync(trace, 'utf8');
+  assert.equal(events.match(/session\/new/g).length, 3);
+  assert.equal(events.match(/session\/close/g).length, 3);
+  assert.doesNotMatch(events, /session\/prompt/);
+  assert.equal(s.jobs().length, 0);
+});
+
+test('Claude 推理等级独立保存、按项目继承或恢复模型默认，不支持的等级不会提交任务', windows, async t => {
+  const s = setup(t);
+  const a = await s.start();
+  await a.settings({ enabled: true, engine: 'claude', claudeModel: 'opus' });
+  await a.settings({ claudeEffort: 'max' });
+  assert.ok((await a.settings({ claudeEffort: 'invalid' })).isError);
+  assert.equal((await a.settings()).structuredContent.claudeModel, 'opus');
+  const project = { panel: a.panel, workspace: s.workspace };
+  const base = { paused: false, model: null, outputDirectory: null };
+  const save = async changes => (await a.call('project', { ...project, action: 'save', overrides: { ...base, ...changes } })).structuredContent;
+  assert.equal((await save({ claudeEffort: 'low' })).effective.claudeEffort, 'low');
+  assert.equal((await save({ claudeEffort: 'default' })).effective.claudeEffort, undefined);
+  assert.equal((await save({ claudeEffort: null })).saved, false);
+  const client = await s.start();
+  assert.equal((await client.settings()).structuredContent.claudeEffort, 'max');
+  await a.settings({ claudeModel: 'sonnet' });
+  const state = await a.until(ticket(await a.delegate('读取测试')), 'startup_failed');
+  assert.match(state.problem, /推理等级.*未发送任务/);
+  assert.equal(fs.existsSync(s.calls), false);
+  await a.settings({ claudeEffort: null });
+  assert.equal((await a.until(ticket(await a.delegate('执行')), 'done')).claudeEffort, undefined);
 });

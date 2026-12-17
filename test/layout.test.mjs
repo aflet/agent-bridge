@@ -136,6 +136,13 @@ function simulate(html, version, keepOpen) {
         } } });
         return;
       }
+      if (msg.params.name === 'opencode_list_models' && msg.params.arguments.engine === 'claude') {
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          models: ['vendor/flash[1m]', 'sonnet'], currentModel: 'vendor/flash[1m]', currentEffort: 'high',
+          names: { 'vendor/flash[1m]': 'DeepSeek V4.1 Flash · Long provider name' }, efforts: ['low', 'medium', 'high', 'max'],
+        } } });
+        return;
+      }
       if (msg.params.name === 'opencode_list_models' && ['dsh', 'claude'].includes(info.engine)) errors.push('unexpected OpenCode lookup');
       if (info.credentialFailure && (msg.params.name === 'opencode_job_retry' ||
           (msg.params.name === 'opencode_job_status' && msg.params.arguments.ticket === retryTicket))) {
@@ -333,6 +340,8 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'execution-claude-model');
+      verify(el, 'execution-claude-effort');
+      if (!byId(el, 'execution-claude-effort').querySelector('option[value="max"]')) errors.push('Claude effort options');
       if (!byId(el, 'engine-claude').checked || !byId(el, 'execution-dsh-note').hidden ||
           !byId(el, 'execution-opencode').hidden) errors.push('Claude Code settings');
       byId(el, 'engine-dsh').click();
