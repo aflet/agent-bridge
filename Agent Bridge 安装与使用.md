@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.1.0**。
+当前版本 **5.1.1**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode、DeepSeek Harness 或 Claude Code 按项目设置执行搜索、编辑、构建和测试。
 
@@ -45,7 +45,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.0**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.1**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -88,6 +88,8 @@ agy plugin list
 如果同时安装了 Codex 执行器，可以用「交给 Codex 执行」或 `/codex-execute` 明确指定本次执行者。普通本地任务按当前模式分流。
 
 ### 选择执行引擎
+
+选择后，按钮或下拉框下方会显示一条建议。OpenCode 适合日常开发和对比模型，DeepSeek Harness 可按需分工，Claude Code 适合沿用项目里的 `CLAUDE.md` 约定。项目选择「继承全局引擎」时，建议跟随全局选择。
 
 在 **设置 → 全局默认 → 执行引擎** 选择 OpenCode、DeepSeek Harness 或 Claude Code。首次使用和旧版本升级默认保留 OpenCode。**设置 → 项目配置** 可选择「继承全局引擎」或固定一个引擎，保存后对该项目后续任务生效。控制面板、交接工具名称、默认产物目录和历史数据位置保持兼容。缺少所选 CLI 或执行失败时会显示原因，不会自动把同一任务再发给另一个引擎。
 
@@ -278,7 +280,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.0-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.1-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -294,6 +296,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.1.1** 全局默认和项目配置新增执行器选择建议，支持中英文和深浅色主题。
 - **5.1.0** OpenCode 自检遇到冷启动超时、模型或等级缺失时自动复查一次。三个执行器显示启动阶段，保留各阶段耗时和启动总耗时。
 - **5.0.3** 修复报告中 `[ERROR] 无` 或 `[ERROR] None` 导致的误报。三个执行器都提示模型在没有错误时省略错误行。真实错误、未核实项和文件交付检查仍按原规则处理。
 - **5.0.2** Claude Code 的全局和项目设置新增模型下拉列表和推理等级。按当前模型读取可用等级，保留自定义模型 ID。历史和重试保留任务使用的选择。

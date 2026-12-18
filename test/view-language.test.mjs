@@ -177,6 +177,8 @@ test('项目草稿的目录、命令、模型、推理等级、团队开关在�
     assert.equal(get('project-variant').value, 'max');
     assert.equal(get('project-name').textContent, '中文模型');
     assert.equal(get('project-engine').value, 'dsh');
+    assert.equal(get('project-engine-tip-title').textContent, language === 'en' ? 'Split up the work' : '分工协作');
+    assert.match(get('project-engine-tip-body').textContent, language === 'en' ? /Agent teams/ : /智能体团队协作/);
     assert.equal(get('project-dsh-model').value, 'demo/route/flash');
     assert.equal(get('project-dsh-model').title, '中文名称 · demo/route/flash');
     assert.equal(get('project-dsh-model').items[0].textContent,

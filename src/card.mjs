@@ -12,6 +12,7 @@ import { claudePicker, claudeSelection, sameClaude } from './claude-view.mjs';
 import { dshPicker, dshSelection } from './dsh-view.mjs';
 import { t, locale, setLanguage } from './i18n.mjs';
 import { templateLabels } from './interface-text.mjs';
+import { renderEngineTip } from './engine-tip.mjs';
 import { notice } from './notice-view.mjs';
 
 const translateTemplate = templateLabels();
@@ -192,6 +193,7 @@ function updatePanelControls() {
   modeHint.hidden = !panelReady;
   setText(modeHint, confirmedEnabled ? t('Antigravity 编排和审查，所选引擎后台执行。', 'Antigravity plans and reviews. The selected engine runs in the background.') : t('新任务由 Antigravity 直接处理。', 'Antigravity handles new tasks directly.'));
   engineChoice.disabled = !panelReady || saving;
+  renderEngineTip('engine-tip', panelReady && engineChoice.value);
   const opencode = panelReady && engineChoice.value === 'opencode';
   document.getElementById('execution-opencode').hidden = !opencode;
   harness.display(panelReady && engineChoice.value === 'dsh', saving);

@@ -200,6 +200,24 @@ function simulate(html, version, keepOpen) {
         getComputedStyle(doc.documentElement).colorScheme !== frames.get(el.contentWindow).theme)
       errors.push('theme ' + el.width);
   };
+  const tipHeights = new Map();
+  function verifyTip(el, title, detail, project = false) {
+    const id = project ? 'project-engine-tip' : 'engine-tip';
+    const selector = byId(el, project ? 'project-engine' : 'execution-engine');
+    const tip = byId(el, id);
+    verify(el, id);
+    if (!project && el.contentDocument.documentElement.lang === 'zh-CN') {
+      if (!tipHeights.has(el)) tipHeights.set(el, tip.offsetHeight);
+      if (tip.offsetHeight !== tipHeights.get(el)) errors.push('engine tip height ' + el.width);
+    }
+    if (!selector.getAttribute('aria-describedby')?.split(' ').includes(id) ||
+        tip.querySelector('strong').textContent !== title || !tip.querySelector('p').textContent.includes(detail) ||
+        tip.getBoundingClientRect().top < selector.getBoundingClientRect().bottom || tip.scrollWidth > tip.clientWidth ||
+        !tip.querySelector('svg').getBBox().width ||
+        [...el.contentDocument.querySelectorAll('.engine-tip')].filter(item => item.getClientRects().length).length !== 1) {
+      errors.push('engine tip ' + el.width + ' ' + title);
+    }
+  }
   const wait = () => new Promise((resolve) => setTimeout(resolve, 90));
   async function verifyHostCollapse() {
     const conversation = document.createElement('section');
@@ -338,11 +356,13 @@ function simulate(html, version, keepOpen) {
     failedChat.remove();
     for (const el of panels) {
       if (!byId(el, 'engine-opencode').checked) errors.push('initial radio');
+      verifyTip(el, '日常开发', '对比不同模型');
       byId(el, 'engine-claude').click();
     }
     await wait();
     for (const el of panels) {
       verify(el, 'execution-claude-model');
+      verifyTip(el, '沿用项目规范', 'CLAUDE.md');
       verify(el, 'execution-claude-effort');
       if (!byId(el, 'execution-claude-effort').querySelector('option[value="max"]')) errors.push('Claude effort options');
       if (!byId(el, 'engine-claude').checked || !byId(el, 'execution-dsh-note').hidden ||
@@ -352,6 +372,7 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'execution-dsh-note');
+      verifyTip(el, '分工协作', '首次启动');
       verify(el, 'execution-output-tokens');
       verify(el, 'execution-dsh-model');
       verify(el, 'execution-dsh-model-info');
@@ -398,6 +419,7 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'project-engine');
+      verifyTip(el, '分工协作', '智能体团队协作', true);
       verify(el, 'project-dsh-note');
       verify(el, 'project-output-tokens');
       verify(el, 'project-dsh-model');
@@ -477,6 +499,7 @@ function simulate(html, version, keepOpen) {
     language.dispatchEvent(new Event('change'));
     await wait();
     verify(narrow, 'execution-engine');
+    verifyTip(narrow, 'Split up the work', 'Agent teams');
     verify(narrow, 'execution-dsh-model-info');
     if (!byId(narrow, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('change language kept selected model');
     if (language.value !== 'en' || !/settings/i.test(byId(narrow, 'nav-settings').textContent)) errors.push('English settings');

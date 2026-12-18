@@ -108,12 +108,16 @@
           <label class="check-label"><input type="checkbox" id="project-paused">暂停此项目的新委托和重试</label>
           <div class="project-field">
             <label for="project-engine">项目执行引擎</label>
-            <select id="project-engine" class="field">
+            <select id="project-engine" class="field" aria-describedby="project-engine-tip">
               <option value="" id="project-engine-inherit">继承全局引擎</option>
               <option value="opencode">OpenCode</option>
               <option value="dsh">DeepSeek Harness</option>
               <option value="claude">Claude Code</option>
             </select>
+            <div id="project-engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#engine-tip-bulb"/></svg>
+              <div><strong id="project-engine-tip-title"></strong><p id="project-engine-tip-body"></p></div>
+            </div>
           </div>
           <div id="project-claude" class="project-field" hidden>
             <div class="field-title">
@@ -212,7 +216,7 @@
           <span id="engine-label">执行引擎</span>
           <span id="engine-hint" class="muted">下次委托生效</span>
         </div>
-        <fieldset id="execution-engine" aria-labelledby="engine-label" aria-describedby="engine-hint" tabindex="-1" disabled>
+        <fieldset id="execution-engine" aria-labelledby="engine-label" aria-describedby="engine-hint engine-tip" tabindex="-1" disabled>
           <label class="engine-option">
             <input type="radio" name="engine" value="opencode" id="engine-opencode" checked>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7.5 9 3 3-3 3M13 15h3.5"/></svg>
@@ -229,6 +233,10 @@
             <span>Claude Code</span>
           </label>
         </fieldset>
+        <div id="engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="engine-tip-bulb" d="M9 17v-1.5C9 13 5.5 12 5.5 8a6.5 6.5 0 0 1 13 0c0 4-3.5 5-3.5 7.5V17zM10 21h4"/></svg>
+          <div><strong id="engine-tip-title"></strong><p id="engine-tip-body"></p></div>
+        </div>
         <p id="engine-feedback" class="muted" role="status" hidden></p>
         <div id="execution-claude" class="project-field" hidden>
           <div class="field-title">

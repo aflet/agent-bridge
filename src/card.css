@@ -358,6 +358,24 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 .engine-option:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .engine-option input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .engine-option svg { width: 20px; height: 20px; }
+.engine-tip {
+  display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 11px 12px;
+  border-radius: var(--radius); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent);
+  container-type: inline-size;
+}
+.engine-tip svg { margin-top: 2px; }
+.engine-tip strong { font-weight: 600; }
+.engine-tip p {
+  color: color-mix(in srgb, var(--ink) 82%, var(--muted)); margin-top: 2px;
+  line-height: 1.6; white-space: pre-line; text-wrap: pretty;
+}
+@container (max-width: 24em) {
+  .engine-tip p { white-space: normal; text-wrap: balance; }
+}
+/* Reserve a third line so switching engines keeps the model picker in place. */
+@container (max-width: 21em) {
+  .engine-tip p { min-height: 3lh; }
+}
 .output-options { border-top: 1px solid var(--hairline); margin-top: 14px; }
 .output-options summary {
   display: flex; align-items: center; gap: 8px; padding: 13px 0;

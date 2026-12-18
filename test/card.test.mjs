@@ -318,6 +318,35 @@ function panelData(name) {
 
 const panelResult = { _meta: { opencodePanel: 'demo' } };
 
+test('引擎建议等待读取配置，随选择即时切换，保存失败时跟随选择回退', async () => {
+  const initial = Promise.withResolvers();
+  const save = Promise.withResolvers();
+  const ui = card((name, args) => {
+    if (name !== 'opencode_switch') return panelData(name);
+    return args.engine ? save.promise : initial.promise;
+  });
+  await ui.open(panelResult);
+  const tip = ui.element('engine-tip');
+  const title = ui.element('engine-tip-title');
+  const body = ui.element('engine-tip-body');
+  assert.equal(tip.hidden, true);
+  initial.resolve({ ...panelData('opencode_switch'), engine: 'claude', language: 'en' });
+  await flush();
+  assert.equal(tip.hidden, false);
+  assert.equal(title.textContent, 'Follow project conventions');
+  assert.match(body.textContent, /CLAUDE\.md/);
+  const pending = ui.element('execution-engine').listeners.change({ target: { value: 'dsh' } });
+  assert.equal(title.textContent, 'Split up the work');
+  assert.match(body.textContent, /Agent teams.*\n.*first launch/);
+  save.reject(new Error('read only'));
+  await pending;
+  assert.equal(ui.element('engine-claude').checked, true);
+  assert.equal(title.textContent, 'Follow project conventions');
+  assert.match(body.textContent, /CLAUDE\.md/);
+  assert.match(ui.element('engine-feedback').textContent, /read only/);
+  await ui.teardown();
+});
+
 test('Claude Code 按模型读取等级，支持全局、项目覆盖、继承和自定义 ID', async () => {
   const global = { ...panelData('opencode_switch'), engine: 'claude', claudeMaxOutputTokens: 5000 };
   let overrides = { model: null, outputDirectory: null, paused: false };
@@ -598,6 +627,7 @@ test('切换界面语言只写入语言，复用已有模型和清理策略，�
     }
     await change('en');
     assert.equal(select.value, 'en');
+    assert.equal(ui.element('engine-tip-title').textContent, engine === 'opencode' ? 'Everyday development' : 'Split up the work');
     assert.equal(ui.element('status-title').textContent, 'Latest task');
     assert.match(ui.element('retention-feedback').textContent, /daily/);
     assert.equal(ui.element('run-check').textContent, 'Run check');
@@ -1432,13 +1462,17 @@ test('项目可独立切换引擎及恢复继承，保存 Harness 时保留原�
   await ui.click('project-load');
   const choice = ui.element('project-engine');
   const effective = ui.element('project-effective');
+  const tip = ui.element('project-engine-tip-title');
   assert.equal(choice.value, '');
+  assert.equal(tip.textContent, '分工协作');
   assert.match(ui.element('project-engine-inherit').textContent, /DeepSeek Harness/);
   assert.equal(ui.element('project-opencode').hidden, true);
   assert.doesNotMatch(effective.textContent, /fake/);
   assert.deepEqual(reads, [['dsh', undefined], ['dsh', workspace]]);
   choice.value = 'opencode';
   choice.listeners.change();
+  assert.equal(tip.textContent, '日常开发');
+  assert.equal(ui.element('engine-tip-title').textContent, '分工协作');
   await flush();
   assert.equal(ui.element('project-opencode').hidden, false);
   assert.equal(ui.element('project-variant').value, 'max');
@@ -1457,12 +1491,14 @@ test('项目可独立切换引擎及恢复继承，保存 Harness 时保留原�
   choice.listeners.change();
   await ui.click('project-save');
   assert.equal(saved.engine, null);
+  assert.equal(tip.textContent, '分工协作');
   await ui.click('scope-global');
   const global = ui.element('execution-engine');
   global.value = 'opencode';
   await global.listeners.change();
   await ui.click('scope-project');
   assert.equal(choice.value, '');
+  assert.equal(tip.textContent, '日常开发');
   assert.equal(ui.element('project-opencode').hidden, false);
   assert.match(effective.textContent, /OpenCode · fake\/b#max/);
   await ui.click('project-reset');

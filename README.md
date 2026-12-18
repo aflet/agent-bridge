@@ -63,7 +63,7 @@ agy plugin install .
 agy plugin list
 ```
 
-Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge**. Choose an engine under **设置 → 全局默认 → 执行引擎** or override it for a workspace under **项目配置**. Run **环境自检** to check the selected CLI locally. **Orchestrator模式** is off on a fresh install. Enable it in a trusted workspace and try this request in a new conversation.
+Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge**. Choose an engine under **设置 → 全局默认 → 执行引擎** or override it for a workspace under **项目配置**. A short tip below the selector explains when to use the selected engine. Projects that inherit the global engine show its tip. Run **环境自检** to check the selected CLI locally. **Orchestrator模式** is off on a fresh install. Enable it in a trusted workspace and try this request in a new conversation.
 
 > /opencode-execute Create a UTF-8 file called greeting.txt in the workspace containing exactly 你好世界. Read it back once and report the path and observed text.
 

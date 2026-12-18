@@ -3,6 +3,7 @@ import { engineName, isClaudeModel, outputTokenKey, outputTokenKeys } from './en
 import { claudePicker, claudeSelection, sameClaude } from './claude-view.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 import { t } from './i18n.mjs';
+import { renderEngineTip } from './engine-tip.mjs';
 
 const byId = (id) => document.getElementById(id);
 const messages = new Map([
@@ -121,6 +122,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
 
   function showEffective() {
     const selected = engine.value || globalEngine;
+    renderEngineTip('project-engine-tip', selected);
     const pending = engine.value !== savedEngine || !sameDsh(harness.value(), savedDsh) || !sameClaude(claudeChoice.value(), savedClaude) ||
       Object.keys(draftLimits).some(key => draftLimits[key] !== savedLimits[key]);
     const text = pending ? t('待保存', 'Unsaved') : effective.enabled ? t('当前生效', 'Active') : t('当前已暂停', 'Paused');
