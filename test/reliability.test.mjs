@@ -122,6 +122,23 @@ test('最终报告识别中英文标记，警告或临时文件不能独立证�
   assert.equal(evaluateReport({ ...job, plan: '修复 src/server.mjs。执行回归测试' }, '[SUCCESS] 已修复', true).status, 'done');
 });
 
+test('Harness 内联报告的无产物声明不算文件路径，也不替代完成凭据', () => {
+  const job = { engine: 'dsh', reviewOwner: 'antigravity', plan: '只读核对输入', directory: process.cwd() };
+  const receipt = '[FILE] 本次无独立交付文件（按约束未创建或修改任何文件，报告直接内联输出）。';
+  const success = '[SUCCESS] 已核对输入';
+  for (const line of [receipt, '[FILE] 无', '[产物] 没有交付物', '[FILE] None', '[FILE] No standalone files.']) {
+    assert.deepEqual(evaluateReport(job, success + '\n' + line, true), { status: 'done', summary: success });
+  }
+  assert.equal(evaluateReport(job, receipt, true).status, 'unknown');
+  assert.equal(evaluateReport(job, success + '\n' + receipt + '\n[ERROR] 读取失败', true).status, 'failed');
+  for (const bad of ['', '无（创建失败）', '无.txt', 'none/out.txt', '没有找到文件', 'no files (missing)']) {
+    const result = evaluateReport(job, success + '\n' + receipt + '\n[FILE] ' + bad, true);
+    assert.equal(result.status, 'unknown');
+    assert.match(result.problem, /绝对路径/);
+  }
+  assert.equal(evaluateReport({ ...job, fileDelivery: true }, success + '\n' + receipt, true).status, 'unknown');
+});
+
 test('排队只占用可执行任务的名额，共用资源先到先执行', () => {
   const tasks = [
     { ticket: 'a', resources: ['project1', 'out'], admitted: true },

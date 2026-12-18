@@ -10,6 +10,12 @@ import { checkDelivery, failed as reject, unverified } from './acceptance.mjs';
 // or a longer message such as "无法写入" or "NoneType ..." remains a failure.
 const noError = /^(?:无|无错误|无报错|没有错误|未发现错误|none|no[ \t]+errors?(?:[ \t]+(?:found|reported))?)[。.]?$/i;
 
+// Some agents put an explicit "no deliverables" receipt in the file slot.
+// Only skip a whole negative declaration. Paths, blank fields and unspecified
+// prose still go through normal validation, including required deliveries.
+const noFiles = /^(?:(?:本次|本轮|当前任务)?(?:无|没有)(?:(?:独立)?(?:交付文件|交付物|产物|文件))?|none|no (?:standalone )?(?:deliverables?|files?)(?: (?:created|delivered))?)[。.]?$/i;
+const noFileNote = /[ \t]*[（(](?:按约束)?(?:未创建或修改任何文件|只读(?:任务|检查)?|仅修改现有文件)(?:[，,]报告直接内联输出)?[）)](?=[。.]?$)/;
+
 // A missing receipt for an apparent file delivery is inconclusive. Do not guess
 // a path from explanatory prose, which may mention inputs or example filenames.
 function expectsFile(text) {
@@ -88,6 +94,7 @@ export function evaluateReport(job, summary, observedExecution, commands) {
     const file = line.match(/^\s*\[(?:FILE|产物)\]\s*(.*)$/i);
     if (file) {
       const name = file[1].trim().replace(/^["\x60]|["\x60]$/g, '');
+      if (noFiles.test(name.replace(noFileNote, ''))) continue;
       const key = path.win32.normalize(name).toLowerCase();
       if (!fileKeys.has(key)) files.add(name);
       fileKeys.add(key);

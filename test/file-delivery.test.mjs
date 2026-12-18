@@ -249,9 +249,13 @@ test('已标注的文件交付需要实际存在于工作区的产物，空成�
   const job = { workspace: s.workspace, directory: s.data, plan: '交付任务', fileDelivery: true };
   const summary = '[SUCCESS]\n[CHECK] 已完成原始要求并核对文件';
   assert.equal(evaluateReport(job, summary, true).status, 'unknown');
+  const denied = summary + '\n[FILE] 无独立交付文件';
+  assert.equal(evaluateReport(job, denied, true).status, 'unknown');
+  assert.equal(evaluateReport(job, denied + '\n[FILE] ' + path.join(s.workspace, 'missing.bin'), true).status, 'failed');
   const outside = path.join(other, 'out.bin');
   fs.writeFileSync(outside, 'sample');
   assert.equal(evaluateReport(job, summary + '\n[FILE] ' + outside, true).status, 'failed');
+  assert.equal(evaluateReport(job, denied + '\n[FILE] ' + outside, true).status, 'failed');
   const inside = path.join(s.workspace, 'out.bin');
   fs.writeFileSync(inside, 'sample');
   assert.equal(evaluateReport(job, summary + '\n[FILE] ' + inside, true).status, 'done');

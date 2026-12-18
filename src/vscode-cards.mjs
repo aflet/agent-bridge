@@ -28,9 +28,8 @@ for ($i = 0; $i -lt 5; $i++) {
   } catch { /* Detection is optional. */ }
 }
 
-// In the VS Code webview a live group's toggle is hidden. When the turn ends
-// the same group loses its iframe and gains a collapsed toggle. Keep the UIA
-// element for that group only. Never search for a replacement by position.
+// A live MCP frame may be a direct child of the conversation list. Chromium
+// only exposes the Worked for group after the host unmounts that frame.
 export const vscodeCardsScript = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -61,25 +60,55 @@ function Get-BridgeGroup($marker) {
         $frame = $walker.GetParent($node)
         if ($frame.Current.ControlType -ne $type::Document -or
             $frame.Current.Name -notmatch '\bopencode_(execute_plan|delegate)$') { return }
-        $group = $walker.GetParent($walker.GetParent($frame))
-        if ($group.Current.ControlType -eq $type::Group -and $group.Current.ClassName -eq 'relative' -and
-            $walker.GetParent($group).Current.ClassName -match '^relative flex flex-col\b') { return $group }
+        $box = $walker.GetParent($frame)
+        $group = $walker.GetParent($box)
+        if ($group.Current.ControlType -ne $type::Group) { return }
+        if ($group.Current.ClassName -eq 'relative' -and
+            $walker.GetParent($group).Current.ClassName -match '^relative flex flex-col\b') { return @{ Group=$group } }
+        if ($group.Current.ClassName -notmatch '^relative flex flex-col\b') { return }
+        # Anchor to the exact reply heading preceding this live ticket, not
+        # the last duration button in the window. Stop at an existing fold.
+        $node = $box
+        for ($step = 0; $step -lt 48; $step++) {
+            $node = $walker.GetPreviousSibling($node)
+            if (!$node) { return }
+            if ($node.Current.ControlType -eq $type::Text -and $node.Current.ClassName -match '\bsr-only\b') {
+                return @{ Heading=$node; Card=$box }
+            }
+            if (Get-BridgeToggle $node) { return }
+        }
         return
     }
 }
 
-function Show-BridgeGroup($group) {
-    $first = $walker.GetFirstChild($group)
-    # A visible header on first observation may already reflect a user choice.
-    if (!$first -or $first.Current.ControlType -eq $type::Button) { return }
+function Get-BridgeToggle($node) {
+    if ($node.Current.ControlType -eq $type::Group -and $node.Current.ClassName -eq 'relative') {
+        $node = $walker.GetFirstChild($node)
+    }
+    if ($node -and $node.Current.ControlType -eq $type::Button -and
+        $node.Current.ClassName -match '^group flex items-center .*\btabular-nums\b' -and
+        $node.Current.Name -match '^(Worked for|已运行|已執行)\s*<?\d') { return $node }
+}
+
+function Show-BridgeGroup($group, $heading, $card) {
+    # A group that already has a header may have been folded by the user.
+    if ($group -and $walker.GetFirstChild($group).Current.ControlType -eq $type::Button) { return }
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 250
-        $button = $walker.GetFirstChild($group)
-        if (!$button -or $button.Current.ControlType -ne $type::Button) { continue }
-        if ($button.Current.Name -notmatch '^(Worked for|已运行|已執行)\s*<?\d' -or
-            $button.Current.ClassName -notmatch '^group flex items-center .*\btabular-nums\b' -or
-            !$button.Current.IsEnabled -or $button.Current.HasKeyboardFocus) { return }
+        Start-Sleep -Milliseconds 180
+        if ($heading) {
+            try { if ($walker.GetParent($card)) { continue } }
+            catch [System.Windows.Automation.ElementNotAvailableException] {}
+            $group = $walker.GetNextSibling($heading)
+            if (!$group) { return }
+            $button = Get-BridgeToggle $group
+            if (!$button) { continue }
+        } else {
+            $button = $walker.GetFirstChild($group)
+            if ($button.Current.ControlType -ne $type::Button) { continue }
+            if (!(Get-BridgeToggle $button)) { return }
+        }
+        if (!$button.Current.IsEnabled -or $button.Current.HasKeyboardFocus) { return }
         $pattern = $button.GetCurrentPattern($expand)
         if ($pattern.Current.ExpandCollapseState -eq 'Collapsed') { $pattern.Expand() }
         return
@@ -97,7 +126,7 @@ function Watch-BridgeCard($processId, $ticket) {
             $item = $view.FindFirst($scope::Descendants, $marker)
             if (!$item) { continue }
             $group = Get-BridgeGroup $item
-            if ($group) { Show-BridgeGroup $group }
+            if ($group) { Show-BridgeGroup @group }
             return
         }
         Start-Sleep -Milliseconds 300
