@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.1.2**。
+当前版本 **5.1.3**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode、DeepSeek Harness 或 Claude Code 按项目设置执行搜索、编辑、构建和测试。
 
@@ -45,7 +45,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.2**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.3**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -236,7 +236,12 @@ OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencod
 
 支持 MCP Apps 的客户端会在交接结果中显示原会话的执行状态卡。卡片展示排队、实时进度、运行时长和最终结果，后台完工通知会回到同一会话。侧栏任务管理也提供实时状态。
 
-Windows 版 Antigravity App 已启用本地调试连接时，Agent Bridge 会在本机 HTTP 和 HTTPS 会话中自动展开包含任务交接的「已运行」分组。你可以直接查看执行状态、团队分工和结果，执行时可以点击「停止执行」。手动收起仍然有效。没有本地调试连接时，可展开会话里的「已运行」查看原卡，或打开任务管理。
+**Windows 上的「已运行」分组**
+
+- 在 VS Code 的 Antigravity 扩展中，交接新任务时请保持会话打开。插件通过 Windows PowerShell 和系统辅助功能识别当前任务的状态卡。宿主自动收起它所在的「已运行」分组时，插件会展开一次，随后退出监听。你可以手动收起，不用开启 VS Code 调试端口。
+- 在独立版 Antigravity App 中，插件继续利用宿主已有的本地调试连接，在本机 HTTP 和 HTTPS 会话中自动展开交接分组。手动收起仍然有效。
+- 如果打开的是已折叠的历史会话，或交接时未能识别卡片、宿主未提供所需接口，请手动展开「已运行」或打开「任务管理」。VS Code 中查找新卡片最多等待 12 秒，识别后最多观察 90 秒。此功能不影响后台执行和结果回传。
+- 如需关闭自动展开，将已安装插件 `mcp_config.json` 中的 `OPENCODE_CONVERSATION_CARDS` 改为 `"0"`，然后重启宿主。
 
 **实时进度**来自所选引擎的执行事件。排队时显示当前位置和等待时间，启动后显示当前阶段、运行时长、已观察到的步骤数和工具调用次数。卡片直接显示最近 5 条活动及时间。活动摘要仅使用事件类型和工具类别，不展示模型推理原文、命令参数或工具原始输出。步骤数按可观察到的工具与推理轮次统计，不代表引擎内部的精确步数。没有总步骤数时不会推算百分比。命令返回非零退出码时，活动显示命令失败。已修复的中间错误不会单独导致任务失败。
 
@@ -284,7 +289,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.2-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.3-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -300,6 +305,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.1.3** 支持 Windows 上 VS Code 的 Antigravity 扩展。新任务的状态卡被宿主自动收起时，尝试展开一次，保留手动折叠。
 - **5.1.2** 单独列出 Harness 托管凭据提示。宿主无法直接发送消息时，可一键复制脱敏修复请求。
 - **5.1.1** 全局默认和项目配置新增执行器选择建议，支持中英文和深浅色主题。
 - **5.1.0** OpenCode 自检遇到冷启动超时、模型或等级缺失时自动复查一次。三个执行器显示启动阶段，保留各阶段耗时和启动总耗时。

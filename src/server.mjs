@@ -35,6 +35,7 @@ const name = 'Agent Bridge';
 const uri = 'ui://opencode-executor/status.html';
 const serverInfo = { name: 'opencode-executor', version: pkg.version };
 const server = new McpServer(serverInfo);
+let cards;
 const dataRoot = process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA) : path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'opencode-executor');
 const jobsRoot = path.join(dataRoot, 'jobs');
 const preferencesFile = path.join(dataRoot, 'preferences.json');
@@ -943,7 +944,10 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket(task);
   const created = createJob(ticket, task);
-  if (created) startWorker(loadJob(ticket));
+  if (created) {
+    startWorker(loadJob(ticket));
+    cards?.handoff(ticket);
+  }
   return { ticket, created };
 }
 
@@ -1107,7 +1111,7 @@ logs.schedule();
 void recoverInterruptedJobs().catch((error) => console.error('无法检查旧任务记录。', error.message));
 await server.connect(new StdioServerTransport());
 if (process.platform === 'win32' && process.env.OPENCODE_CONVERSATION_CARDS === '1') {
-  const stopCards = startConversationCards({ appData: process.env.APPDATA });
-  process.stdin.once('end', stopCards);
-  server.server.onclose = stopCards;
+  cards = startConversationCards({ appData: process.env.APPDATA });
+  process.stdin.once('end', cards.stop);
+  server.server.onclose = cards.stop;
 }

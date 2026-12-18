@@ -568,6 +568,8 @@ app.ontoolresult = (result) => {
     showPlan();
   }
   panel = result._meta?.opencodePanel;
+  // Windows accessibility can identify the live card without reading chat text.
+  last.className = !panel && receipt?.ticket ? 'agent-bridge-' + receipt.ticket : '';
   settingsVisible = Boolean(panel);
   readingPanel = saving = loadingModels = false;
   panelFailures = 0;

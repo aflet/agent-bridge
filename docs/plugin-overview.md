@@ -1,4 +1,4 @@
-## Agent Bridge v5.1.2
+## Agent Bridge v5.1.3
 
 Antigravity 负责规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 在后台执行任务。进度和结果会回到原会话。点击侧栏顶部的语言菜单，可切换简体中文和英文。
 

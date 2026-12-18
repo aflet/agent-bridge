@@ -107,7 +107,8 @@ Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, 
 
 - All engines can edit files and run commands under your account. Review the plan and only enable project commands you trust. Harness runs with workspace write access and rejects requests that need interactive approval. Execution and review use your configured model providers and may incur charges.
 - Task history and logs live under `PLUGIN_DATA` or `%USERPROFILE%\.gemini\antigravity\plugin_data\opencode-executor`. Logs may contain prompts, file paths and command output. Redact them before sharing. The default cleanup period for completed task logs is 30 days.
-- On the Windows desktop app, an optional helper uses the host's existing loopback DevTools connection to keep handoff cards expanded. To disable it, set `OPENCODE_CONVERSATION_CARDS` to `"0"` in the installed `mcp_config.json` and restart the host. You can expand the card manually or use the task panel.
+- On Windows, the Antigravity desktop app uses its existing loopback DevTools connection to keep handoff cards expanded. In the VS Code extension, a short-lived PowerShell helper uses Windows UI Automation. It matches the current task in the Antigravity webview and expands its **Worked for** group once if the host collapses it. You can collapse it again. No VS Code debugging port is required.
+- Keep the chat open during handoff. If the card is already hidden, accessibility is unavailable or the group cannot be identified, expand **Worked for** manually or open **Tasks**. To disable automatic expansion, set `OPENCODE_CONVERSATION_CARDS` to `"0"` in the installed `mcp_config.json` and restart the host.
 
 ## Development
 

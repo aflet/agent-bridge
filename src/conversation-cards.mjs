@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { vscodeProcess, watchVSCodeCard } from './vscode-cards.mjs';
 
 const conversationPath = /^\/c\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i;
 
@@ -150,7 +151,7 @@ export function keepInlineCardsOpen(pathname) {
   refresh();
 }
 
-export function startConversationCards({ appData }) {
+function startDesktopCards(appData) {
   if (!appData) return () => {};
   const endpoints = path.join(appData, 'Antigravity', 'DevToolsActivePort');
   const clients = new Map();
@@ -203,5 +204,33 @@ export function startConversationCards({ appData }) {
         .catch(() => {}).finally(() => client.close());
     }
     clients.clear();
+  };
+}
+
+export function startConversationCards({ appData, detect = vscodeProcess, watch = watchVSCodeCard, desktop = startDesktopCards }) {
+  const active = new Set();
+  let closed = false;
+  let stopDesktop;
+  const editor = detect().then((id) => {
+    if (!closed && !id) stopDesktop = desktop(appData);
+    return id;
+  });
+  return {
+    handoff(ticket) {
+      void editor.then((id) => {
+        if (!id || closed) return;
+        const child = watch(id, ticket);
+        if (!child) return;
+        active.add(child);
+        child.once('close', () => active.delete(child));
+      });
+    },
+    stop() {
+      if (closed) return;
+      closed = true;
+      stopDesktop?.();
+      for (const child of active) child.kill();
+      active.clear();
+    },
   };
 }

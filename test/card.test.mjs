@@ -107,6 +107,19 @@ function card(responses, host = {}) {
 const running = { status: 'running', canStop: true };
 const done = { status: 'done', summary: '[SUCCESS] 完成', exitCode: 0 };
 
+test('辅助功能标记只跟随当前交接，不残留在跳过的任务或设置面板中', async () => {
+  const ui = card(() => running);
+  const ticket = '11223344-1234-4567-abcd-001122334455';
+  await ui.open({ structuredContent: { status: 'accepted', ticket } });
+  assert.equal(ui.element('last').className, 'agent-bridge-' + ticket);
+  await ui.open({ structuredContent: { status: 'skipped', ticket: null } });
+  assert.equal(ui.element('last').className, '');
+  await ui.open({ _meta: { opencodeRun: { ticket } } });
+  assert.equal(ui.element('last').className, 'agent-bridge-' + ticket);
+  await ui.open({ _meta: { opencodePanel: 'settings' } });
+  assert.equal(ui.element('last').className, '');
+});
+
 test('后台工具一交接就在原会话显示状态，收到任务编号后继续跟踪同一任务', async () => {
   const execution = { workspace: 'C:\\project', requestId: 'this-turn' };
   const lookups = [];
