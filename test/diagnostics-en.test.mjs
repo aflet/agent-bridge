@@ -58,6 +58,12 @@ test('English credential guidance distinguishes managed providers, Magpie and th
   assert.match(row.message, /managed credentials/);
   assert.match(row.guide, /does not block/);
   assert.doesNotMatch(row.message + row.guide, /MISSING_CREDENTIAL|DEEPSEEK_API_KEY/);
+  const info = localize(failure('credential', model + ' · 已检测到 Harness 凭据管理服务。', { status: 'info' }));
+  assert.equal(info.status, 'info');
+  assert.ok(info.message.startsWith(model));
+  assert.match(info.message, /credential management detected.*cannot be verified.*no action is needed/);
+  assert.match(info.guide, /without reading stored keys/);
+  assert.doesNotMatch(info.message + info.guide, /[\p{Script=Han}]|MISSING_CREDENTIAL|DEEPSEEK_API_KEY/u);
 });
 
 test('OpenCode catalog messages keep the exact display name, selection and variant', () => {

@@ -261,7 +261,7 @@ summary:hover .job-heading { color: var(--accent); }
 }
 #last::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
 [data-level="ok"], [data-state="done"] { --state: var(--ok); }
-[data-level="active"], [data-state="starting"], [data-state="running"] { --state: var(--active); }
+[data-level="info"], [data-level="active"], [data-state="starting"], [data-state="running"] { --state: var(--active); }
 [data-level="warning"], [data-state="stopping"], [data-state="queued"], [data-state="unknown"] { --state: var(--warning); }
 [data-level="error"], [data-state="failed"], [data-state="startup_failed"] { --state: var(--error); }
 [role="status"][data-level] { color: var(--state, var(--muted)); overflow-wrap: anywhere; }

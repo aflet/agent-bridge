@@ -4,7 +4,7 @@ import { repairRequest } from './ai-repair.mjs';
 import { isEnglish, t } from './i18n.mjs';
 
 const byId = (id) => document.getElementById(id);
-const labels = { ok: ['通过', 'Passed'], error: ['异常', 'Failed'], warning: ['请检查', 'Review'] };
+const labels = { ok: ['通过', 'Passed'], error: ['异常', 'Failed'], warning: ['请检查', 'Review'], info: ['提示', 'Info'] };
 const targets = {
   models: ['刷新并选择模型', 'Refresh and select a model'],
   output: ['调整产物目录', 'Change output folder'],
@@ -80,25 +80,32 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     return field;
   }
 
-  function manualRequest(prompt, text, reason) {
+  function manualRequest(prompt, text, reason, copyNow = false) {
     if (reason) prompt.append(node('p', '', reason));
     const field = preview(text);
-    const actions = node('div', 'check-actions');
     const note = node('p', 'muted');
     note.setAttribute('role', 'status');
-    actions.append(button(t('复制请求', 'Copy request'), 'utility', async () => {
+    async function copy() {
       try {
         await navigator.clipboard.writeText(text);
-        note.textContent = t('已复制脱敏请求。', 'Redacted request copied.');
+        note.textContent = copyNow ? t('已复制脱敏请求，尚未发送。', 'Redacted request copied. Nothing was sent.')
+          : t('已复制脱敏请求。', 'Redacted request copied.');
       } catch {
+        if (prompt.hidden || field.isConnected === false) return;
         field.focus();
         field.select();
         note.textContent = t('已选中，请按 Ctrl+C 复制。', 'Text selected. Press Ctrl+C to copy.');
       }
-    }));
-    prompt.append(node('p', 'muted', t('可复制下方脱敏请求到当前 Antigravity 会话。手动发送会消耗模型用量，不附带本机操作授权。',
-      'Copy the redacted request into this Antigravity chat. Sending it uses model tokens and grants no permission to make local changes.')),
-      field, actions, note);
+    }
+    prompt.append(node('p', 'muted', t('请将脱敏请求粘贴到当前 Antigravity 会话，确认后再发送。手动发送会消耗模型用量，不附带本机操作授权。',
+      'Paste the redacted request into this Antigravity chat and review it before sending. Sending uses model tokens and grants no permission to make local changes.')),
+      field, note);
+    if (!copyNow) {
+      const actions = node('div', 'check-actions');
+      actions.append(button(t('复制请求', 'Copy request'), 'utility', copy));
+      prompt.append(actions);
+    }
+    return copy;
   }
 
   async function sendRepair(ai, args, valid) {
@@ -149,12 +156,14 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     const { repair, aiRepair: ai, navigate: name } = item;
     const filled = (value) => typeof value === 'string' && value.trim();
     const repairable = repair && [repair.token, repair.label, repair.detail].every(filled);
-    const assisted = ['warning', 'error'].includes(item.status) && ai && filled(ai.token) &&
+    const assisted = ai && filled(ai.token) &&
       filled(ai.preview) && (ai.detail === undefined || filled(ai.detail));
     const prompt = node('div', 'check-confirm');
     prompt.hidden = true;
 
-    function offer(label, style, viaChat) {
+    function offer(label, mode) {
+      const viaChat = mode !== 'local';
+      const style = viaChat ? 'utility' : 'utility primary';
       const start = button(label, style, () => {
         if (!valid() || busy || !prompt.hidden) return;
         dismiss?.();
@@ -169,11 +178,14 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
         controls.hidden = true;
         prompt.hidden = false;
         const actions = node('div', 'check-actions');
-        const manual = viaChat && !chat.supported();
+        const manual = mode === 'copy' || (viaChat && !chat.supported());
+        let copy;
         prompt.append(node('strong', '', label));
-        if (manual) manualRequest(prompt, ai.preview, t('当前宿主不支持发送消息，尚未发送。',
-          'This host does not support chat messages. Nothing was sent.'));
-        else {
+        if (manual) {
+          const reason = mode === 'copy' ? '' : t('当前宿主不支持直接发送消息，尚未发送。',
+            'This host cannot send chat messages directly. Nothing was sent.');
+          copy = manualRequest(prompt, ai.preview, reason, mode === 'copy');
+        } else {
           if (viaChat) {
             prompt.append(node('p', '', t('将下方脱敏请求发送给当前 Antigravity 会话，会消耗模型用量。',
               'Sending the redacted request below to this Antigravity chat uses model tokens.')),
@@ -192,11 +204,16 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
         actions.append(back);
         prompt.append(actions);
         back.focus();
+        // Only a click explicitly labelled as a copy may write to the clipboard.
+        if (mode === 'copy') return copy();
       });
       controls.append(start);
     }
-    if (repairable) offer(repair.label, 'utility primary', false);
-    if (assisted) offer(t('AI 修复', 'AI repair'), 'utility', true);
+    if (repairable) offer(repair.label, 'local');
+    if (assisted) {
+      if (!chat.supported()) offer(t('复制修复请求', 'Copy repair request'), 'copy');
+      else offer(item.id === 'credential' ? t('AI 排查建议', 'AI troubleshooting tips') : t('AI 修复', 'AI repair'), 'chat');
+    }
     if (repairable || assisted) row.append(prompt);
     if (Object.hasOwn(targets, name)) {
       controls.append(button(t(...targets[name]), 'utility', () => {
@@ -208,9 +225,13 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
       }));
     }
     if (controls.childElementCount) row.append(controls);
+  }
+
+  function showGuide(row, item, actionable) {
     if (item.guide) {
       const guide = node('details', 'check-guide');
-      guide.append(node('summary', '', t('解决步骤', 'How to fix')), node('p', 'muted', item.guide));
+      const label = actionable ? t('解决步骤', 'How to fix') : t('查看说明', 'Learn more');
+      guide.append(node('summary', '', label), node('p', 'muted', item.guide));
       officialLink(guide, item.link);
       row.append(guide);
     } else officialLink(row, item.link);
@@ -218,16 +239,24 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
 
   function render(report, workspace, valid) {
     const passed = report.checks.filter((item) => item.status === 'ok').length;
+    const info = report.checks.filter((item) => item.status === 'info').length;
+    const total = report.checks.length - info;
     const engine = report.engine ? engineName(report.engine) : t('引擎未确定', 'Unknown engine');
-    feedback(note, (workspace ? t('项目', 'Project') : t('全局', 'Global')) + ' · ' + engine + ' · '
-      + passed + ' / ' + report.checks.length + t(' 项通过 · ', ' passed · ') + date(report.checkedAt),
-      passed === report.checks.length ? 'ok' : 'warning');
+    const summary = [workspace ? t('项目', 'Project') : t('全局', 'Global'), engine];
+    if (total) summary.push(passed + ' / ' + total + t(' 项通过', ' passed'));
+    if (info) summary.push(info + t(' 项提示', info === 1 ? ' note' : ' notes'));
+    summary.push(date(report.checkedAt));
+    feedback(note, summary.join(' · '), passed !== total ? 'warning' : info ? 'info' : 'ok');
     for (const item of report.checks) {
       const row = node('div', 'check-item');
       const label = Object.hasOwn(labels, item.status) ? labels[item.status] : labels.warning;
       const prefix = item.rechecked ? t('已自动复查 · ', 'Rechecked automatically · ') : '';
       row.append(node('strong', '', item.title), badge(t(...label), item.status), node('p', 'muted', prefix + item.message));
-      if (item.status !== 'ok') showActions(row, item, workspace, valid);
+      if (item.status !== 'ok') {
+        const actionable = item.status === 'error' || (item.status === 'warning' && item.id !== 'credential');
+        if (actionable) showActions(row, item, workspace, valid);
+        showGuide(row, item, actionable);
+      }
       list.append(row);
     }
   }

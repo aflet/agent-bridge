@@ -24,7 +24,7 @@ function problem(item) {
       if (text.includes('opencode acp')) return 'OpenCode 缺少 ACP 支持';
       return text.includes('超时') ? '读取 CLI 版本超时' : '无法读取 CLI 版本';
     case 'credential':
-      if (item.status === 'warning') return '无法在本机确认 Harness 后台供应商的认证方式';
+      if (item.status !== 'error') return '';
       return item.thirdParty ? 'Harness 第三方供应商的凭据缺失或为空' : 'DeepSeek 官方接口的凭据缺失或为空';
     case 'models':
       if (item.invalidModel || text.includes('Harness 模型')) return '所选 Harness 模型不在列表中或无法核对';
@@ -101,7 +101,6 @@ function englishIssue(issue) {
     'OpenCode 缺少 ACP 支持': 'OpenCode lacks ACP support',
     '读取 CLI 版本超时': 'CLI version check timed out',
     '无法读取 CLI 版本': 'Could not read the CLI version',
-    '无法在本机确认 Harness 后台供应商的认证方式': 'Could not verify the ACP Harness authentication method locally',
     'Harness 第三方供应商的凭据缺失或为空': 'Missing or empty Harness third-party provider credential',
     'DeepSeek 官方接口的凭据缺失或为空': 'Missing or empty DeepSeek API credential',
     'CLI 不可用，已跳过模型检查': 'Skipped the model check because the CLI is unavailable',

@@ -181,6 +181,12 @@ async function checkHarnessModel(add, project, dshModel) {
     });
     return;
   }
+  if (credential.status === 'info') {
+    add('credential', 'Harness 模型凭据', 'info', credential.message, {
+      guide: '自检只识别凭据管理服务，不读取托管密钥，也不连接模型。凭据是否有效以实际任务的认证结果为准。',
+    });
+    return;
+  }
   const advice = credential.thirdParty
     ? '请在本机配置当前供应商的 apiKeyEnv 所引用的凭据。使用 Magpie 时可以重新接入并同步配置。重启宿主后复检。'
     : '请在本机为 DeepSeek 官方接口设置 DEEPSEEK_API_KEY，重启宿主后复检。';

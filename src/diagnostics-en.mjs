@@ -82,6 +82,10 @@ function credential(item, report) {
   const { status, message } = item;
   const label = message.match(/^[\w.:-]+\/[\w./:-]+ · /)?.[0] || '';
   const detail = message.slice(label.length);
+  if (status === 'info') {
+    return [label + 'Harness credential management detected. Credentials cannot be verified locally. If the model works, no action is needed.',
+      'The check detects the credential service without reading stored keys or connecting to the model. Authentication is verified when a task runs.'];
+  }
   if (status === 'warning') {
     const reason = credentialReasons[detail.split('，', 1)[0]] || 'The credential source is unknown.';
     return [label + reason + ' Could not verify credentials locally.',

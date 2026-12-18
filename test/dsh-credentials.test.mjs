@@ -78,12 +78,29 @@ test('官方 ACP 仅检查本机是否配置，遵守启动环境、工作区、
   }
 });
 
-test('自定义路由、托管凭据、动态或不明配置不误判缺失，不返回原文', async (t) => {
+test('只把已识别且启用的 Harness 凭据管理服务列为提示，不推断凭据有效性', async (t) => {
+  const { s, inspect } = setup(t);
+  for (const source of [profile, magpie]) {
+    for (const flag of ['', '  disabled: false']) {
+      const managed = source.replace('  disabled: true', flag);
+      const result = await inspect(managed);
+      assert.equal(result.status, 'info');
+      assert.match(result.message, /已检测到 Harness 凭据管理服务.*无法在本机确认凭据有效性.*无需处理/);
+      assert.doesNotMatch(result.message, /MISSING_CREDENTIAL|已配置|DEEPSEEK_API_KEY/);
+    }
+  }
+  s.env.PRIVATE_MAGPIE_KEY = hidden;
+  assert.equal((await inspect(magpie.replace('disabled: true', 'disabled: false'))).status, 'info');
+});
+
+test('自定义路由、动态或不明配置不误判缺失，不返回原文', async (t) => {
   const { s, local, global, inspect } = setup(t);
   s.env.DEEPSEEK_API_KEY = hidden;
   for (const text of [
     'PRIVATE [invalid', '[]', profile.replace('deepseek-official', 'PRIVATE-provider'),
-    profile.replace('disabled: true', 'disabled: false'),
+    profile.replace('disabled: true', 'disabled: !!js ctx.PRIVATE'),
+    profile.replace('disabled: true', 'disabled: false').replace('dsh-credentials-local', 'custom-store'),
+    profile + '\n- id: credentials\n  name: "@deepseek-ai/dsh-credentials-local"',
     profile.replace('credentials\n', 'other-store\n'),
     profile.replace('deepseek-official', '!!js ctx.PRIVATE'),
     profile.replace('llm-deepseek-api-key', 'custom-api-key'),
@@ -149,7 +166,6 @@ test('pi-ai 支持其他供应商、内置模型目录与叠加的独立路由�
 test('第三方配置无法可靠判断时只提示，托管登录、原生认证、无匹配模型及动态字段不会被拦截', async (t) => {
   const { inspect } = setup(t);
   for (const source of [
-    magpie.replace('disabled: true', 'disabled: false'),
     magpie.replace('llm-pi-ai\n', 'llm-pi-ai\n  disabled: true\n'),
     magpie.replace('llm-pi-ai"', 'unknown-adapter"'),
     magpie.replace('apiKeyEnv: PRIVATE_MAGPIE_KEY', 'headers: { Authorization: PRIVATE }'),
@@ -187,11 +203,28 @@ async function checkedHarness(t, source) {
   return { s, a, check, log, local, global };
 }
 
+test('Magpie 托管凭据的全局和项目自检提供说明，不生成授权或 AI 请求', windows, async (t) => {
+  const { s, a, check, log } = await checkedHarness(t, magpie.replace('disabled: true', 'disabled: false'));
+  await a.settings({ dshModel: 'magpie/auto/deepseek-v4.1-flash' });
+  for (const workspace of [undefined, s.workspace]) {
+    const row = await check(workspace);
+    assert.equal(row.status, 'info');
+    assert.match(row.message, /magpie\/auto\/deepseek-v4\.1-flash.*无需处理/);
+    assert.match(row.guide, /不读取托管密钥/);
+    assert.equal(row.repair, undefined);
+    assert.equal(row.aiRepair, undefined);
+  }
+  assert.deepEqual(s.jobs(), []);
+  assert.equal(fs.readFileSync(log, 'utf8'), 'inspect\ninspect\n');
+});
+
 test('Magpie 接入后自检识别实际模型及凭据，缺失时按第三方接口提示，不提交模型任务', windows, async (t) => {
   const { s, check, log, global } = await checkedHarness(t, magpie);
   const issue = await check();
   assert.equal(issue.status, 'error');
   assert.equal(issue.thirdParty, true);
+  assert.match(issue.aiRepair.preview, /第三方供应商的凭据缺失或为空/);
+  assert.equal(issue.aiRepair.detail, undefined);
   assert.doesNotMatch(issue.guide + issue.message, /DEEPSEEK_API_KEY|官方接口/);
   fs.writeFileSync(global, 'PRIVATE_MAGPIE_KEY=' + hidden);
   for (const workspace of [undefined, s.workspace]) {

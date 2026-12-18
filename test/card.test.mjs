@@ -686,8 +686,33 @@ async function repairCard({ checks = [aiFault], prepare, message, clipboard, wor
   ui.element('check-workspace').value = workspace;
   await ui.click('run-check');
   const list = ui.element('check-list');
-  return { ui, calls, list, note: ui.element('check-feedback'), open: control(list, 'AI 修复') };
+  const open = () => control(list, message ? 'AI 修复' : '复制修复请求')();
+  return { ui, calls, list, note: ui.element('check-feedback'), open };
 }
+
+test('凭据管理说明单独计数，只有真实异常才显示凭据排查建议', async () => {
+  const info = { ...aiFault, id: 'credential', title: 'Harness 模型凭据', status: 'info', guide: '说明正文' };
+  const checks = [...Array.from({ length: 5 }, () => ({ title: '常规检查', status: 'ok' })), info];
+  const { ui, list, note, calls } = await repairCard({ checks, message() { assert.fail('未确认发送'); } });
+  assert.match(note.textContent, /5 \/ 5 项通过 · 1 项提示/);
+  assert.equal(note.dataset.level, 'info');
+  assert.match(textOf(list), /提示.*查看说明.*说明正文/);
+  assert.doesNotMatch(textOf(list), /解决步骤|AI 修复|排查建议|复制修复请求|创建目录/);
+  checks.push({ ...info, status: 'warning' });
+  await ui.click('run-check');
+  assert.match(note.textContent, /5 \/ 6 项通过 · 1 项提示/);
+  assert.equal(note.dataset.level, 'warning');
+  assert.doesNotMatch(textOf(list), /AI 修复|排查建议|复制修复请求|创建目录/);
+  checks.push({ id: 'credential', title: 'Harness 模型凭据', status: 'error', message: '凭据为空',
+    aiRepair: { token: 'only-advice', preview: '请提供排查步骤' } });
+  await ui.click('run-check');
+  assert.match(note.textContent, /5 \/ 7 项通过 · 1 项提示/);
+  await control(list, 'AI 排查建议')();
+  assert.equal(aiField(list).value, '请提供排查步骤');
+  assert.doesNotMatch(textOf(list), /一次性授权|确认修复/);
+  assert.equal(calls.length, 0);
+  await ui.teardown();
+});
 
 test('AI 修复只面向可处理的异常和警告，先预览并确认，连续点击只准备和发送一次', async () => {
   const sent = [];
@@ -793,12 +818,30 @@ test('授权操作只接受对应预览和一次性编号，拒绝缺少编号�
   }
 });
 
+test('宿主不支持聊天时直接复制脱敏请求，未点击、重复点击及旧请求不写剪贴板', async () => {
+  const copies = [];
+  const { ui, calls, list } = await repairCard({ clipboard: { writeText: text => copies.push(text) } });
+  assert.match(textOf(list), /复制修复请求/);
+  assert.doesNotMatch(textOf(list), /AI 修复|发送给 Antigravity/);
+  const copy = control(list, '复制修复请求');
+  assert.deepEqual(copies, []);
+  await copy();
+  await copy();
+  assert.match(textOf(list), /已复制脱敏请求，尚未发送/);
+  assert.doesNotMatch(textOf(list), /LOCAL-DETAIL|0092fe7b/);
+  await control(list, '关闭')();
+  ui.element('check-workspace').listeners.input();
+  await copy();
+  assert.deepEqual(copies, [aiFault.aiRepair.preview]);
+  assert.equal(calls.length, 0);
+  await ui.teardown();
+});
+
 test('宿主不支持聊天时不申请授权，剪贴板受限时可以手动选中脱敏请求', async () => {
   const { ui, calls, list, open } = await repairCard();
   await open();
-  assert.match(textOf(list), /不支持发送消息/);
+  assert.match(textOf(list), /已选中，请按 Ctrl\+C/);
   assert.doesNotMatch(textOf(list), /发送给 Antigravity|LOCAL-DETAIL/);
-  await control(list, '复制请求')();
   assert.equal(aiField(list).selected, true);
   assert.equal(aiField(list).value, aiFault.aiRepair.preview);
   await control(list, '关闭')();

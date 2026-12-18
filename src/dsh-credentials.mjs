@@ -95,7 +95,14 @@ export async function checkDshCredential(doc, { workspace, env = process.env, ds
   if (thirdParty && !label) return unknown('无法核对供应商或模型标识');
   const key = thirdParty ? piCredential(doc.contents.items, provider, id) : deepSeekCredential(row('llm-deepseek'));
   if (!key) return unknown('模型或认证方式不在可核对的配置中');
-  if (scalar(row('credentials'), 'disabled') !== true) return unknown(label + '当前配置可能使用托管凭据');
+  // A configured credential store can supply the key at request time. Its
+  // presence confirms neither a saved credential nor a successful sign-in.
+  const store = row('credentials');
+  const disabled = scalar(store, 'disabled');
+  if (scalar(store, 'name') === '@deepseek-ai/dsh-credentials-local' && [undefined, false].includes(disabled)) {
+    return { status: 'info', message: label + '已检测到 Harness 凭据管理服务，无法在本机确认凭据有效性。若模型可以正常执行，则无需处理。' };
+  }
+  if (disabled !== true) return unknown(label + '当前配置可能使用托管凭据');
   let state = presence(env, key);
   if (state === 'absent' && workspace) state = await filePresence(workspace, key);
   if (state === 'absent') state = await filePresence(harnessHome(workspace, env), key);

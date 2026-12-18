@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.1.1**。
+当前版本 **5.1.2**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责项目规划、设计决策和结果审查，OpenCode、DeepSeek Harness 或 Claude Code 按项目设置执行搜索、编辑、构建和测试。
 
@@ -45,7 +45,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.1**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.1.2**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -195,9 +195,11 @@ OpenCode、DeepSeek Harness 和 Claude Code 仍按任务启动，结束后退出
 
 打开 **Agent Bridge → 环境自检**，留空检查全局，也可选择最近项目或输入项目绝对路径，再点击「运行自检」。全局检查覆盖 Windows 和 Node.js 版本、插件版本与运行位置、插件文件、数据目录读写、Windows PowerShell 和所选引擎。项目检查会按该目录的有效引擎进行，并核对工作目录及产物目录。未创建的产物目录只探测最近一个已存在的上级目录，不预先创建产物目录。
 
-Harness 自检通过 `dsh --version` 和 `--profile acp --dump-config` 区分 CLI 是否可用和模型凭据是否已配置。默认官方接口依次检查启动环境、所选项目的 `.env` 和 Harness 主目录的 `.env`。全局检查跳过项目文件，项目内单独配置了密钥时请填写工作目录再检查。空值会遮蔽后面的配置。
+Harness 自检通过 `dsh --version` 和 `--profile acp --dump-config` 区分 CLI 是否可用和模型凭据是否已配置。当配置明确禁用凭据管理服务时，默认官方接口依次检查启动环境、所选项目的 `.env` 和 Harness 主目录的 `.env`。全局检查跳过项目文件，项目内单独配置了密钥时请填写工作目录再检查。空值会遮蔽后面的配置。
 
-默认官方接口使用 `DEEPSEEK_API_KEY`。Magpie 等通过 Harness 的 pi-ai 适配器接入时，插件会核对当前 ACP 模型、供应商和它明确指定的 `apiKeyEnv`，并按上述顺序检查对应凭据。能够确定凭据缺失或为空时，任务会在发送方案前停止并显示 `MISSING_CREDENTIAL`。请在对应供应商处完成接入，或手动改用已配置的引擎。托管凭据、动态路由等无法在本机确认时只提示，不拦截。自检只判断是否已配置，不显示密钥，不验证有效性、余额或网络连接。
+默认官方接口使用 `DEEPSEEK_API_KEY`。Magpie 等通过 Harness 的 pi-ai 适配器接入时，插件会核对当前 ACP 模型、供应商和它明确指定的 `apiKeyEnv`，并按上述顺序检查对应凭据。能够确定凭据缺失或为空时，任务会在发送方案前停止并显示 `MISSING_CREDENTIAL`。请在对应供应商处完成接入，或手动改用已配置的引擎。自检不显示密钥，不验证有效性、余额或网络连接。
+
+识别到已启用的 Harness 凭据管理服务时，面板会单独列出「提示」。例如「5 / 5 项通过 · 1 项提示」表示五项检查通过，另有一项凭据说明。可点「查看说明」了解原因。若模型可以正常执行，无需处理。凭据来源不明或配置无法读取时仍会提示「请检查」。这两种情况都不会单独阻止执行或生成凭据修复请求。
 
 OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencode models` 查询本机信息，不发送推理任务。如果版本查询超时，或模型查询超时、返回空列表、缺少所选模型或推理等级，插件会在原目录对相应查询自动复查一次，并标明「已自动复查」。复查仍有问题时保留提示。模型出现在列表中仅表示 CLI 能列出它。实际调用还取决于目标项目配置、供应商权限和网络状态。
 
@@ -218,7 +220,9 @@ OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencod
 
 **AI 修复**可选。点开后先预览脱敏说明和授权范围。确认「发送给 Antigravity」后，当前会话会收到问题类型和处理约束，这一步会消耗 Antigravity 的模型用量。请求不包含密钥、目录路径、原始日志和项目内容，也不会交给 OpenCode 或 Harness。
 
-只有面板明确显示了可恢复的路径或可安装的 CLI 时，确认发送才会附上一次性授权编号。授权自本次自检起最长五分钟有效，重新自检会使本面板的旧授权失效。Antigravity 可以调用一次指定修复，插件完成后会复检一次。缺少凭据等需要本人操作的情况只给出步骤。若宿主无法直接发送，可复制不带操作授权的脱敏请求。遇到超时请先核对会话，插件不会自动重发。
+只有面板明确显示了可恢复的路径或可安装的 CLI 时，确认发送才会附上一次性授权编号。授权自本次自检起最长五分钟有效，重新自检会使本面板的旧授权失效。Antigravity 可以调用一次指定修复，插件完成后会复检一次。只有明确检测到凭据缺失或为空，才会提供凭据排查建议。支持向会话发送消息时，点击「AI 排查建议」可预览请求，确认发送后由 Antigravity 给出操作步骤。
+
+若宿主无法直接发送，点击「复制修复请求」即可复制脱敏文本。剪贴板受限时，按 Ctrl+C 复制已选中的文字。复制不会发送消息、调用模型或授予本机操作权限。请粘贴到当前 Antigravity 会话并核对后再发送。遇到超时请先核对会话，插件不会自动重发。
 
 若插件无法启动，请先在新终端运行 `node --version` 和 `powershell.exe -NoProfile -Command Get-Host`。缺少运行环境时，按本文的环境要求安装，再重启宿主。损坏配置请先备份，只恢复报错文件，避免清空任务历史。
 
@@ -280,7 +284,7 @@ npm test
 agy plugin validate . --strict
 ```
 
-在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.1-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
+在 Windows 上运行 `npm run package` 会重新构建并测试源码，随后创建临时 ZIP，解压核对文件并对安装包重新运行测试。检测到 `agy` 时还会执行严格校验。通过后将 `Agent-Bridge-5.1.2-安装包.zip` 写入项目的上级目录。测试使用临时数据目录、模拟 OpenCode、Harness 和 Claude Code 的 ACP 服务端 及模拟的卡片通信接口，不调用模型。检测到本机 Chrome 或 Edge 时，还会在独立临时配置中检查卡片的深浅色和窄侧栏布局。发布前仍建议在实际客户端验收。
 
 直接调用 `opencode_execute_plan` 时，新委托提供唯一 `requestId`，例如随机 UUID。同一工作区的同一编号共用一次执行并返回同一个 `ticket`。用该 `ticket` 调用 `opencode_await_result` 获取完成结果。
 
@@ -296,6 +300,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.1.2** 单独列出 Harness 托管凭据提示。宿主无法直接发送消息时，可一键复制脱敏修复请求。
 - **5.1.1** 全局默认和项目配置新增执行器选择建议，支持中英文和深浅色主题。
 - **5.1.0** OpenCode 自检遇到冷启动超时、模型或等级缺失时自动复查一次。三个执行器显示启动阶段，保留各阶段耗时和启动总耗时。
 - **5.0.3** 修复报告中 `[ERROR] 无` 或 `[ERROR] None` 导致的误报。三个执行器都提示模型在没有错误时省略错误行。真实错误、未核实项和文件交付检查仍按原规则处理。

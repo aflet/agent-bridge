@@ -58,7 +58,7 @@ test('AI 修复仅发送固定中英文分类，排除路径、模型、凭据�
       ['runtime', 'error'], ['files', 'warning'], ['files', 'error'], ['settings', 'error'],
       ['data', 'error', '可用空间'], ['workspace', 'error', '路径被文件占用'], ['output', 'error'],
       ['shell', 'error'], ['cli', 'warning'], ['cli', 'error', 'opencode acp'], ['cli', 'error', '超时'],
-      ['credential', 'warning'], ['credential', 'error', '', true], ['credential', 'error'],
+      ['credential', 'error', '', true], ['credential', 'error'],
       ['models', 'warning', 'CLI 暂不可用'], ['models', 'warning', '执行等级'], ['models', 'warning'], ['models', 'error'],
     ]) {
       const item = { id: name, status, thirdParty, title: raw, message: prefix + raw, guide: raw, repair: { token: id } };
@@ -75,6 +75,9 @@ test('AI 修复仅发送固定中英文分类，排除路径、模型、凭据�
       assert.equal(outcome.includes(id), false);
     }
     assert.equal(repairPreview(scope, { id: 'cli', status: 'ok' }), '');
+    for (const status of ['info', 'warning', 'ok']) {
+      assert.equal(repairPreview(scope, { id: 'credential', status, message: raw }), '');
+    }
     assert.equal(repairPreview(scope, { id: raw, status: 'error' }), '');
   }
 });

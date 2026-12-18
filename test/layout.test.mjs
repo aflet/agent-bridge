@@ -36,6 +36,9 @@ function simulate(html, version, keepOpen) {
       { index: 1, label: '产物数=1', status: 'passed', message: '交付数量相符。' },
     ] },
   };
+  const credentialInfo = { id: 'credential', title: 'Harness 模型凭据', status: 'info',
+    message: 'magpie/auto/deepseek-v4.1-flash · 已检测到 Harness 凭据管理服务，无法在本机确认凭据有效性。若模型可以正常执行，则无需处理。',
+    guide: '自检不读取托管密钥，也不连接模型。' };
   const data = {
     opencode_switch: { enabled: true, outputDirectory: '', model: 'studio/auto/flash-preview-v1.0#max', pluginVersion: version,
       claudeMaxOutputTokens: 128000, dshMaxOutputTokens: 128000, opencodeMaxOutputTokens: 128000, last: { status: 'done', exitCode: 0 } },
@@ -52,10 +55,12 @@ function simulate(html, version, keepOpen) {
       { title: '插件文件', status: 'ok', message: '运行版本 v' + version },
       { title: '产物目录', status: 'error', message: '目录不存在。', navigate: 'output',
         guide: '确认目录位置再创建，或选择其他目录。', link: { url: 'https://nodejs.org/en/download' },
+        aiRepair: { token: 'guide-only', preview: '请提供目录排查建议。' },
         repair: { token: 'layout', label: '创建产物目录', detail: '仅创建目录\n' + workspace + '\\' + 'example'.repeat(12) } },
+      credentialInfo,
     ] },
     opencode_repair: { ok: true, message: '目录已创建。', report: { checkedAt: Date.now(), engine: 'dsh',
-      checks: [{ title: '产物目录', status: 'ok', message: '目录可用。' }] } },
+      checks: [{ title: '产物目录', status: 'ok', message: '目录可用。' }, credentialInfo] } },
   };
   const frames = new Map();
   const errors = [];
@@ -73,7 +78,7 @@ function simulate(html, version, keepOpen) {
     const send = (extra) => source.postMessage({ jsonrpc: '2.0', ...extra }, '*');
     if (msg.method === 'ui/initialize') {
       send({ id: msg.id, result: { protocolVersion: msg.params.protocolVersion,
-        hostInfo: { name: 'layout', version: '1.0.0' }, hostCapabilities: { serverTools: {}, message: { text: {} } }, hostContext: { theme: info.theme } } });
+        hostInfo: { name: 'layout', version: '1.0.0' }, hostCapabilities: { serverTools: {}, ...(info.messages && { message: { text: {} } }) }, hostContext: { theme: info.theme } } });
     } else if (msg.method === 'ui/message') {
       (info.credentialFailure ? retryMessages : requests).push(msg.params.content[0].text);
       send({ id: msg.id, result: {} });
@@ -110,6 +115,7 @@ function simulate(html, version, keepOpen) {
           { title: 'Provider configuration', status: 'warning', message: 'Check provider access.',
             aiRepair: { token: 'preview-token', preview }, guide: 'Check your provider.',
             link: { url: 'https://opencode.ai/docs/providers/' } },
+          { id: 'credential', title: 'Harness model credentials', status: 'info', message: 'Harness credential management detected.', guide: 'No action needed.' },
         ] } } });
         return;
       }
@@ -176,20 +182,20 @@ function simulate(html, version, keepOpen) {
       send({ id: msg.id, result: { content: [], structuredContent: state } });
     }
   });
-  function frame(width, theme, chat = false) {
+  function frame(width, theme, chat = false, messages = true) {
     const el = document.createElement('iframe');
     el.width = width;
     el.height = chat ? 245 : 576;
     el.style.background = theme === 'dark' ? '#111317' : '#fff';
     document.body.append(el);
-    frames.set(el.contentWindow, { theme, chat, el });
+    frames.set(el.contentWindow, { theme, chat, messages, el });
     const doc = el.contentDocument;
     doc.open();
     doc.write(html);
     doc.close();
     return el;
   }
-  const panels = [frame(426, 'dark'), frame(320, 'light'), frame(270, 'dark')];
+  const panels = [frame(426, 'dark'), frame(320, 'light', false, false), frame(270, 'dark')];
   const chatFrame = frame(644, 'dark', true);
   const byId = (el, id) => el.contentDocument.getElementById(id);
   const verify = (el, expected) => {
@@ -458,6 +464,11 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       const list = byId(el, 'check-list');
+      const info = list.querySelector('.badge[data-level="info"]').closest('.check-item');
+      if (info.querySelector('button') || info.querySelector('summary').textContent !== '查看说明' ||
+          !byId(el, 'check-feedback').textContent.includes('1 / 2 项通过 · 1 项提示')) errors.push('credential info');
+      if (el === panels[1] && (!list.textContent.includes('复制修复请求') || list.textContent.includes('AI 修复'))) errors.push('manual repair');
+      info.querySelector('details').open = true;
       list.querySelector('.check-guide').open = true;
       byId(el, 'check-help').open = true;
       list.querySelector('.check-actions button.primary').click();
@@ -473,6 +484,8 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) {
       verify(el, 'repair-feedback');
       if (!byId(el, 'check-list').textContent.includes('目录可用')) errors.push('missing repair report');
+      if (!byId(el, 'check-feedback').textContent.includes('1 / 1 项通过 · 1 项提示') ||
+          byId(el, 'check-feedback').dataset.level !== 'info') errors.push('rechecked info');
     }
     for (const [i, el] of panels.entries()) {
       byId(el, ['nav-settings', 'nav-settings', 'nav-history'][i]).click();
@@ -530,6 +543,8 @@ function simulate(html, version, keepOpen) {
     byId(narrow, 'run-check').click();
     await wait();
     const checks = byId(narrow, 'check-list');
+    if (!byId(narrow, 'check-feedback').textContent.includes('0 / 1 passed · 1 note') ||
+        !checks.textContent.includes('Learn more')) errors.push('English info');
     const ai = checks.querySelector('.check-actions button');
     if (ai.textContent !== 'AI repair' || !checks.textContent.includes('Configure providers')) errors.push('English diagnostics');
     ai.click();

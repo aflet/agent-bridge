@@ -90,7 +90,7 @@ export const translations = new Map([
   ['运行自检', 'Run check'],
   ['自检范围', 'Check scope'],
   ['全局，或输入项目绝对路径', 'Global, or enter a full project path'],
-  ['自检和本地修复不调用模型。AI 修复需确认发送到当前 Antigravity 会话，会消耗模型用量。', 'Checks and local repairs use no tokens. AI repair sends a request to this Antigravity chat after you confirm and uses model tokens.'],
+  ['自检、本地修复和复制请求不调用模型。将修复请求发送到 Antigravity 会话时会消耗模型用量。', 'Checks, local repairs and copying requests use no tokens. Sending a repair request to Antigravity uses model tokens.'],
   ['配置与帮助', 'Setup and help'],
   ['执行状态', 'Task status'],
   ['读取中', 'Loading'],
