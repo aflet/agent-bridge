@@ -103,12 +103,13 @@ export async function listClaudeModels({ workspace = homedir(), claudeModel } = 
   return result.catalog;
 }
 
-export async function runAcp(job, { env, prompt, signal, onChild, observe, catalogOnly = false }) {
+export async function runAcp(job, { env, prompt, signal, onChild, onStage, observe, catalogOnly = false }) {
   signal.throwIfAborted();
   const { file, args, options, meta } = await launch[job.engine]({
     ...job, env, signal, catalogOnly, stopRequested: () => signal.aborted,
   });
   signal.throwIfAborted();
+  onStage?.('initialize');
   const child = spawn(file, args, { ...options, cwd: job.workspace, stdio: 'pipe' });
   const closed = new Promise(resolve => child.once('close', (code, reason) => resolve({ code, reason })));
   let phase = '初始化';
@@ -150,10 +151,12 @@ export async function runAcp(job, { env, prompt, signal, onChild, observe, catal
     if (init.protocolVersion !== PROTOCOL_VERSION) throw new TaskError(engineName(job.engine) + ' ACP 协议版本不兼容。');
     canClose = Boolean(init.agentCapabilities?.sessionCapabilities?.close);
     phase = '创建会话';
+    onStage?.('session');
     const created = await request(session.new, { cwd: job.workspace, mcpServers: [], ...(meta && { _meta: meta }) });
     sessionId = created.sessionId;
     if (!sessionId?.trim()) throw new TaskError('ACP 未返回有效的会话编号。');
     phase = '设置模型或模式';
+    onStage?.('configure');
     const catalog = await configureSession(job, created, request, catalogOnly);
     if (catalogOnly) return { catalog };
     if (job.noTestCode && !existsSync(path.join(env.OPENCODE_TASK_TEMP, readyFile))) {
@@ -170,6 +173,7 @@ export async function runAcp(job, { env, prompt, signal, onChild, observe, catal
       throw new TaskError(engineName(job.engine) + ' ACP 任务未完成，结束原因 ' + (known ? response.stopReason : 'unknown') + '。');
     }
   } catch (cause) {
+    if (!events) onStage?.('interrupted');
     error = cause;
   } finally {
     pending = false;

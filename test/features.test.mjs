@@ -79,6 +79,23 @@ test('执行等级按工作目录和模型别名读取，旧版 CLI 仍可选模
   assert.equal(s.jobs().length, 0);
 });
 
+test('首次自检漏掉供应商时在同一目录复查，已加载则只读一次，不启动任务', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  for (const flag of ['named-models', 'cold-provider']) fs.writeFileSync(path.join(s.workspace, flag), '');
+  await a.settings({ model: 'studio/auto/fast#max' });
+  const check = async () => (await panelCall(a, 'self_check', { workspace: s.workspace })).checks.find(item => item.id === 'models');
+  const restored = await check();
+  assert.equal(restored.status, 'ok', restored.message);
+  assert.equal(restored.rechecked, true);
+  assert.match(restored.message, /studio\/auto\/fast#max/);
+  const reads = () => fs.readFileSync(path.join(s.workspace, 'model-reads'), 'utf8');
+  assert.equal(reads(), '11');
+  assert.equal((await check()).rechecked, undefined);
+  assert.equal(reads(), '111');
+  assert.deepEqual(s.jobs(), []);
+});
+
 test('自检和模型列表共用 OpenCode 已初始化的目录，只认可当前供应商列出的 max', windows, async (t) => {
   const s = scenario(t);
   const a = await s.start();
@@ -95,6 +112,7 @@ test('自检和模型列表共用 OpenCode 已初始化的目录，只认可当�
   assert.deepEqual(catalog.variants['studio/auto/fast'], ['max']);
   const unsupported = await check('other/auto/fast#max');
   assert.equal(unsupported.status, 'warning');
+  assert.equal(unsupported.rechecked, true);
   assert.match(unsupported.message, /未列出已选执行等级 max/);
   assert.equal(s.jobs().length, 0);
 });

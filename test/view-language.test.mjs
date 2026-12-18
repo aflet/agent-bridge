@@ -40,6 +40,28 @@ function view(t) {
   return get;
 }
 
+test('启动阶段支持中英文，失败只列已发生的耗时，旧记录无额外标签', t => {
+  const list = view(t)('events');
+  const startup = { stage: 'session', since: Date.now(), durations: { prepare: 97, initialize: 2380 } };
+  const job = { status: 'starting', engine: 'claude', activity: { startup } };
+  assert.match(phase(job), /^创建会话 · \d+ 秒/);
+  updateEvents(list, job);
+  const stages = () => list.items[0].items.map(row => row.textContent);
+  assert.deepEqual(stages(), ['准备 97 毫秒', 'ACP 初始化 2.38 秒']);
+  setLanguage('en');
+  assert.match(phase(job), /^Creating session · /);
+  job.status = 'startup_failed';
+  delete startup.since;
+  startup.totalMs = 2577;
+  startup.durations.session = 100;
+  updateEvents(list, job);
+  assert.deepEqual(stages(), ['Setup 97ms', 'ACP init 2.38s', 'Session 100ms (interrupted)']);
+  assert.equal(metrics(job), 'Startup 2.58s');
+  assert.equal(phase({ ...job, status: 'stopped', cancelledBeforeStart: true }), 'Startup cancelled');
+  updateEvents(list, { status: 'done', activity: { events: [] } });
+  assert.equal(list.items.length, 0);
+});
+
 test('切换语言刷新同一组活动和耗时，仅翻译执行器生成的标签', (t) => {
   const list = view(t)('events');
   const activity = { steps: 1, tools: 2, startedAt: 1000, current: '等待 DeepSeek Harness 响应',

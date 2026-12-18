@@ -215,7 +215,7 @@ test('项目自检可选择目录并切回全局，切换后旧报告立即清�
     if (name === 'opencode_self_check') {
       requests.push(args.workspace);
       return { checkedAt: Date.now(), project: args.workspace && { workspace }, checks: [
-        { title: '目录', status: 'ok', message: '检查完成' },
+        { title: '目录', status: 'ok', message: '检查完成', rechecked: Boolean(args.workspace) },
       ] };
     }
     return panelData(name);
@@ -228,11 +228,13 @@ test('项目自检可选择目录并切回全局，切换后旧报告立即清�
   input.value = workspace;
   await ui.click('run-check');
   assert.match(ui.element('check-feedback').textContent, /项目/);
+  assert.match(textOf(ui.element('check-list')), /已自动复查/);
   input.value = '';
   input.listeners.input();
   assert.equal(ui.element('check-list').items.length, 0);
   await ui.click('run-check');
   assert.match(ui.element('check-feedback').textContent, /全局/);
+  assert.doesNotMatch(textOf(ui.element('check-list')), /已自动复查/);
   assert.deepEqual(requests, [workspace, undefined]);
   await ui.teardown();
 });
@@ -259,6 +261,27 @@ test('执行记录常显，区分未记录和独立执行，实时更新子智�
   await ui.tick();
   assert.equal(ui.element('run-activity').hidden, false);
   assert.match(events(), /子智能体 1 个.*artist.*海浪设计.*执行完成/);
+  await ui.teardown();
+});
+
+test('启动阶段逐步更新，就绪后显示等待响应，完成后仍有各段耗时', async () => {
+  const since = Date.now();
+  const stages = ['prepare', 'initialize', 'session', 'configure'];
+  const durations = { prepare: 306, initialize: 2800, session: 1750, configure: 44 };
+  const activity = { startedAt: since - 5300, current: '等待 OpenCode 响应', startup: { totalMs: 4900, durations } };
+  const ui = card([
+    ...stages.map((stage, i) => ({ status: 'starting', engine: 'opencode', canStop: true,
+      activity: { startup: { stage, since, durations: Object.fromEntries(Object.entries(durations).slice(0, i)) } } })),
+    { status: 'starting', canStop: true, activity },
+    { ...done, activity, finishedAt: since },
+  ]);
+  await ui.open();
+  for (const label of ['准备执行环境', '初始化 ACP', '创建会话', '配置模型与模式', '等待 OpenCode 响应']) {
+    assert.ok(ui.element('activity-title').textContent.startsWith(label), label);
+    await ui.tick();
+  }
+  assert.match(ui.element('activity-metrics').textContent, /启动 4.9 秒/);
+  assert.match(textOf(ui.element('activity-events')), /准备 306 毫秒.*ACP 初始化 2.8 秒.*创建会话 1.75 秒.*配置 44 毫秒/);
   await ui.teardown();
 });
 

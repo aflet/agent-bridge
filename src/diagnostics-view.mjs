@@ -225,7 +225,8 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     for (const item of report.checks) {
       const row = node('div', 'check-item');
       const label = Object.hasOwn(labels, item.status) ? labels[item.status] : labels.warning;
-      row.append(node('strong', '', item.title), badge(t(...label), item.status), node('p', 'muted', item.message));
+      const prefix = item.rechecked ? t('已自动复查 · ', 'Rechecked automatically · ') : '';
+      row.append(node('strong', '', item.title), badge(t(...label), item.status), node('p', 'muted', prefix + item.message));
       if (item.status !== 'ok') showActions(row, item, workspace, valid);
       list.append(row);
     }
@@ -261,7 +262,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
         if (result.report) render(result.report, workspace, valid);
         else feedback(note, t('没有复检结果，请重新检查。', 'No verification result. Run the check again.'), 'warning');
       } else {
-        const report = await request('opencode_self_check', args);
+        const report = await request('opencode_self_check', args, { timeout: 75_000 });
         if (valid()) render(report, workspace, valid);
       }
     } catch (error) {

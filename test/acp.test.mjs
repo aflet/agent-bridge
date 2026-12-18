@@ -6,10 +6,34 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { acpEvents } from '../src/acp-events.mjs';
 import { configureSession } from '../src/acp.mjs';
 import { commandEvidence } from '../src/acceptance.mjs';
-import { activityTracker } from '../src/progress.mjs';
+import { activityTracker, startupTimer } from '../src/progress.mjs';
 import { scenario, ticket, read } from './helpers.mjs';
 
 const windows = { skip: process.platform !== 'win32' && '需要 Windows' };
+
+test('启动计时只记就绪前各阶段，完成或中断后冻结，保留最近五条执行活动', () => {
+  let now = 5000;
+  const activity = activityTracker('dsh');
+  const advance = startupTimer(activity.state, () => now);
+  assert.equal(activity.state.startup.stage, 'prepare');
+  for (const [stage, elapsed] of [['initialize', 20.4], ['session', 200.7], ['configure', 225.5], ['ready', 228.1]]) {
+    now = 5000 + elapsed;
+    advance(stage);
+  }
+  now += 90_000;
+  advance('interrupted');
+  assert.deepEqual(activity.state.startup, {
+    durations: { prepare: 20, initialize: 181, session: 25, configure: 2 }, totalMs: 228,
+  });
+  assert.equal(activity.state.events.length, 0);
+  for (let i = 0; i < 6; i++) activity.observe({ type: 'tool_use', callID: String(i) });
+  assert.equal(activity.state.events.length, 5);
+  const failed = {};
+  const partial = startupTimer(failed, () => now);
+  now += 12;
+  partial('interrupted');
+  assert.deepEqual(failed.startup, { stage: 'prepare', durations: { prepare: 12 }, totalMs: 12 });
+});
 
 test('ACP 仅合并当前会话、主智能体、同一回复中的文本片段，保留标签、换行和空格', () => {
   const activity = activityTracker();
@@ -84,6 +108,10 @@ test('ACP 不兼容协议或模型设置未生效时不发送计划，不走备�
     await a.settings({ enabled: true, model: 'fake/b' });
     const state = await a.until(ticket(await a.delegate('绝不转交')), 'startup_failed');
     assert.match(state.problem, /ACP/);
+    const startup = state.activity.startup;
+    assert.equal(startup.stage, variable === 'ACP_VERSION' ? 'initialize' : 'configure');
+    assert.equal(startup.totalMs, Object.values(startup.durations).reduce((a, b) => a + b));
+    assert.equal(startup.since, undefined);
     assert.doesNotMatch(fs.readFileSync(s.env.ACP_TRACE, 'utf8'), /session\/prompt/);
     assert.ok(!fs.existsSync(path.join(s.workspace, 'calls.jsonl')));
     delete s.env[variable];
@@ -99,6 +127,10 @@ test('ACP 默认拒绝额外授权并关闭会话，无人值守也不会同意�
   await a.settings({ enabled: true });
   const done = await a.until(ticket(await a.delegate('权限检查')), 'done');
   assert.equal(done.summary, '[SUCCESS] 权限已拒绝');
+  const { durations, totalMs, stage } = done.activity.startup;
+  assert.deepEqual(Object.keys(durations), ['prepare', 'initialize', 'session', 'configure']);
+  assert.equal(stage, undefined);
+  assert.equal(totalMs, Object.values(durations).reduce((a, b) => a + b));
   assert.match(fs.readFileSync(s.env.ACP_TRACE, 'utf8'), /session\/prompt\nsession\/close\n$/);
 });
 
@@ -145,8 +177,21 @@ test('ACP 建会话卡住时可停止，忽略取消的引擎也能释放工作�
     const target = stage === 'setup' ? 'session/new' : 'session/prompt';
     while (Date.now() < deadline && (!fs.existsSync(trace) || !fs.readFileSync(trace, 'utf8').includes(target))) await delay(80);
     assert.ok(fs.readFileSync(trace, 'utf8').includes(target));
+    if (stage === 'setup') {
+      const live = (await a.status(id)).activity.startup;
+      assert.equal(live.stage, 'session');
+      assert.ok(live.since > 0);
+      assert.deepEqual(Object.keys(live.durations), ['prepare', 'initialize']);
+      assert.equal(live.totalMs, undefined);
+    }
     await a.stop(id);
-    await a.until(id, 'stopped');
+    const stopped = await a.until(id, 'stopped');
+    const timing = stopped.activity.startup;
+    assert.ok(Number.isInteger(timing.totalMs));
+    assert.equal(timing.stage, stage === 'setup' ? 'session' : undefined);
+    assert.deepEqual(timing, read(s.file(id, 'result.json')).activity.startup);
+    const records = fs.readFileSync(s.file(id, 'opencode.log'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(records.at(-1).startup, timing);
     const methods = fs.readFileSync(trace, 'utf8');
     if (stage === 'setup') assert.doesNotMatch(methods, /session\/prompt/);
     else assert.match(methods, /session\/cancel/);

@@ -64,6 +64,9 @@ test('开启协作后按需分工，允许独立交付，保留真实成员和�
   const history = (await a.call('history', { panel: a.panel })).structuredContent.items[0];
   assert.equal(history.dshTeam, true);
   assert.deepEqual(history.activity.team, answer.team);
+  assert.deepEqual(Object.keys(history.activity.startup.durations), ['prepare', 'initialize', 'session', 'configure']);
+  assert.deepEqual(history.activity.startup, (await a.status(id)).activity.startup);
+  assert.ok(history.activity.startup.totalMs >= 0);
   const [call] = s.calls();
   assert.doesNotMatch(call.prompt, /团队协作|子智能体|subagent|委派/);
   assert.equal(parse(call.patches[0]).find(row => row.id === 'agent-team').config.defaultEnabled, true);

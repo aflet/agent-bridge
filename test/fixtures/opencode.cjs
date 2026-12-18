@@ -8,6 +8,14 @@ if (args[0] === '--version') {
   process.exit(0);
 }
 if (args[0] === 'models') {
+  if (fs.existsSync('cold-provider')) {
+    const first = !fs.existsSync('model-reads');
+    fs.appendFileSync('model-reads', '1');
+    if (first) {
+      console.log('other/auto/fast');
+      process.exit(0);
+    }
+  }
   if (fs.existsSync('named-models')) {
     // A private server discards its initialized provider catalog on exit.
     if (!args.includes('--standalone')) fs.writeFileSync('catalog-ready', '');

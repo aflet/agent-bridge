@@ -46,9 +46,21 @@ export function formatDuration(milliseconds) {
   return Math.floor(seconds / 3600) + t(' 小时 ', 'h ') + Math.floor(seconds % 3600 / 60) + t(' 分', 'm');
 }
 
+const startupStages = {
+  prepare: ['准备执行环境', 'Preparing environment', '准备', 'Setup'],
+  initialize: ['初始化 ACP', 'Initializing ACP', 'ACP 初始化', 'ACP init'],
+  session: ['创建会话', 'Creating session', '创建会话', 'Session'],
+  configure: ['配置模型与模式', 'Configuring model and mode', '配置', 'Config'],
+};
+
+function startupDuration(ms) {
+  if (ms < 1000) return ms + t(' 毫秒', 'ms');
+  return Math.round(ms / 10) / 100 + t(' 秒', 's');
+}
+
 export function inactivity(job, now = Date.now()) {
   if (job.verifying || !['starting', 'running'].includes(job.status)) return '';
-  const since = job.activity?.lastEventAt ?? job.activity?.startedAt;
+  const since = job.activity?.startup?.since ?? job.activity?.lastEventAt ?? job.activity?.startedAt;
   if (!since || now - since < 300_000) return '';
   const duration = formatDuration(now - since);
   return t('已 ' + duration + ' 无新活动', 'No activity for ' + duration);
@@ -93,10 +105,16 @@ export function phase(job) {
   if (job.status === 'running' && job.verifying) return job.reviewOwner === 'antigravity'
     ? t('正在运行计划检查', 'Running planned checks') : t('正在执行项目验收', 'Verifying project');
   const idle = inactivity(job);
+  const startup = job.activity?.startup;
+  if (job.status === 'starting' && Object.hasOwn(startupStages, startup?.stage) && Number.isFinite(startup.since)) {
+    const [zh, en] = startupStages[startup.stage];
+    return t(zh, en) + ' · ' + (idle || formatDuration(Date.now() - startup.since));
+  }
   const current = activityLabel(job.activity?.current);
   if (idle) return idle + ' · ' + (current || t('等待响应', 'Waiting for response'));
   if (job.status === 'starting') return current || t('正在启动 ', 'Starting ') + engineName(job.engine);
   if (job.status === 'running') return current || labels.running;
+  if (job.cancelledBeforeStart && startup) return t('启动已取消', 'Startup cancelled');
   if (job.cancelledBeforeStart) return t('已取消排队，未启动 ', 'Cancelled before starting ') + engineName(job.engine);
   return t('执行记录', 'Activity');
 }
@@ -109,7 +127,8 @@ export function metrics(job, includeTeam = true) {
     fields.push(label + formatDuration((job.finishedAt || Date.now()) - start));
   }
   if (job.activity) {
-    const { steps, tools, team, testBlocked, teamBlocked, repeatBlocked, testViolation } = job.activity;
+    const { steps, tools, team, testBlocked, teamBlocked, repeatBlocked, testViolation, startup } = job.activity;
+    if (Number.isFinite(startup?.totalMs)) fields.push(t('启动 ', 'Startup ') + startupDuration(startup.totalMs));
     if (includeTeam && team) fields.push(t('智能体 ' + team.total + ' 个（主 1 + 子 ' + team.members.length + '）',
       team.total + (team.total === 1 ? ' agent' : ' agents') + ' (1 lead + ' + team.members.length + ' delegated)'));
     else if (includeTeam && job.engine === 'dsh' && steps) fields.push(t('协作人数未记录', 'Agent count unavailable'));
@@ -168,7 +187,7 @@ function teamRow(team, status) {
 }
 
 export function eventRows(job) {
-  const { team, testBlocked, teamBlocked, repeatBlocked, events = [] } = job.activity ?? {};
+  const { team, testBlocked, teamBlocked, repeatBlocked, events = [], startup } = job.activity ?? {};
   const rows = [];
   function detail(text, style) {
     const row = document.createElement('li');
@@ -178,6 +197,22 @@ export function eventRows(job) {
   }
   if (team || (job.engine === 'dsh' && job.activity?.steps)) {
     rows.push(teamRow(team, job.status));
+  }
+  if (startup) {
+    const row = document.createElement('li');
+    row.className = 'startup-times';
+    let count = 0;
+    for (const [stage, [, , zh, en]] of Object.entries(startupStages)) {
+      const ms = startup.durations?.[stage];
+      const interrupted = stage === startup.stage && !live.has(job.status);
+      if (!Number.isFinite(ms) && !interrupted) continue;
+      const part = document.createElement('span');
+      const time = Number.isFinite(ms) ? ' ' + startupDuration(ms) : '';
+      part.textContent = t(zh, en) + time + (interrupted ? t('（中断）', ' (interrupted)') : '');
+      row.append(part);
+      count++;
+    }
+    if (count) rows.push(row);
   }
   if (testBlocked) detail(t('已拦截测试代码 ' + testBlocked + ' 次', 'Test code blocked × ' + testBlocked), 'guard-action');
   if (teamBlocked) detail(t('已拦截子智能体委派 ' + teamBlocked + ' 次', 'Delegation blocked × ' + teamBlocked), 'guard-action');

@@ -24,6 +24,28 @@ export function toolFailed(part) {
   return (toolExitCode(part) ?? 0) !== 0;
 }
 
+// Start after the queue slot is granted. Wall time drives the live label only.
+// Use one monotonic clock and round cumulative times so the intervals add up.
+export function startupTimer(activity, now = () => performance.now()) {
+  const start = now();
+  let previous = 0;
+  const timing = activity.startup = { stage: 'prepare', since: Date.now(), durations: {} };
+  return function advance(next) {
+    if (timing.totalMs !== undefined) return;
+    const elapsed = Math.round(now() - start);
+    timing.durations[timing.stage] = elapsed - previous;
+    previous = elapsed;
+    if (next === 'ready' || next === 'interrupted') {
+      timing.totalMs = elapsed;
+      delete timing.since;
+      if (next === 'ready') delete timing.stage;
+    } else {
+      timing.stage = next;
+      timing.since = Date.now();
+    }
+  };
+}
+
 // Progress is derived from event types only. Never send reasoning text, tool arguments or raw output to the card.
 export function activityTracker(engine) {
   const startedAt = Date.now();

@@ -283,6 +283,7 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #activity-metrics { font-weight: 400; font-variant-numeric: tabular-nums; }
 .activity-events { font-size: 12px; padding: 0; margin: 8px 0 0; list-style: none; border-top: 1px solid var(--hairline); container-type: inline-size; }
 .activity-events > li:not(.agent-tree) { display: flex; gap: 10px; align-items: baseline; padding-top: 5px; }
+.activity-events > li.startup-times { flex-wrap: wrap; gap: 3px 12px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .agent-tree { padding: 9px 0 3px; overflow-wrap: anywhere; }
 .agent-tree:not(:last-child) { padding-bottom: 9px; border-bottom: 1px solid var(--hairline); margin-bottom: 2px; }
 .agent-head, .agent-info { display: flex; align-items: center; gap: 3px 9px; flex-wrap: wrap; min-width: 0; }

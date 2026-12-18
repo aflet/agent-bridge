@@ -31,8 +31,13 @@ test('Claude 交付文件后附加无错误行时，原始日志保留，任务�
   assert.deepEqual(done.artifacts, [path.join(s.workspace, '产物.txt')]);
   assert.match(done.report, /未在浏览器中打开/);
   assert.doesNotMatch(done.report, /\[ERROR\]/);
-  assert.equal((await a.status(id)).status, 'done');
-  assert.equal((await a.call('history', { panel: a.panel })).structuredContent.items[0].status, 'done');
+  const status = await a.status(id);
+  const history = (await a.call('history', { panel: a.panel })).structuredContent.items[0];
+  assert.equal(status.status, 'done');
+  assert.equal(history.status, 'done');
+  assert.deepEqual(Object.keys(status.activity.startup.durations), ['prepare', 'initialize', 'session', 'configure']);
+  assert.deepEqual(history.activity.startup, status.activity.startup);
+  assert.equal(status.activity.startup.stage, undefined);
   assert.match(fs.readFileSync(s.file(id, 'opencode.log'), 'utf8'), /\[ERROR\] 无/);
   assert.match(read(s.calls).prompt, /没有错误时.*省略.*\[ERROR\]/);
 });

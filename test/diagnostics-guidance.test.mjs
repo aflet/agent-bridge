@@ -17,7 +17,7 @@ try {
     const type = args.includes('-Command') ? 'shell' : args.includes('-CliVersion') ? 'cli'
       : args.includes('-ListModels') ? 'models' : args.includes('--version') ? 'dsh' : 'unexpected';
     calls.push(type);
-    const output = responses[type];
+    const output = Array.isArray(responses[type]) ? responses[type].shift() : responses[type];
     if (typeof output === 'string') callback(null, { stdout: output });
     else callback(output || new Error('Unexpected command'));
   };
@@ -153,7 +153,36 @@ test('PowerShell、OpenCode 失败或超时只报告固定提示，跳过依赖�
   assert.deepEqual(cli.link, helpLinks.opencode);
   responses.cli = Object.assign(failure(1), { killed: true });
   assert.match((await check()).cli.message, /超时/);
-  assert.deepEqual(calls, ['shell', 'cli']);
+  assert.deepEqual(calls, ['shell', 'cli', 'cli']);
+});
+
+test('OpenCode 冷启动只复查不完整的项目或超时的查询，使用第二份完整快照', async t => {
+  const { check, project } = fixture(t);
+  const valid = responses.models;
+  responses.cli = [failure('ETIMEDOUT'), '2.4.5'];
+  const ready = await check();
+  assert.equal(ready.cli.status, 'ok');
+  assert.equal(ready.cli.rechecked, true);
+  assert.equal(ready.models.rechecked, undefined);
+  assert.deepEqual(calls, ['shell', 'cli', 'cli', 'models']);
+  responses.cli = '2.4.5';
+  for (const first of ['', 'other/a#max', 'fake/a\nfake/a#low', failure('ETIMEDOUT')]) {
+    responses.models = [first, valid];
+    const report = await check();
+    assert.equal(report.models.status, 'ok');
+    assert.equal(report.models.rechecked, true);
+    assert.deepEqual(calls, ['shell', 'cli', 'models', 'models']);
+  }
+  project.model = 'fake/a#max';
+  responses.models = ['fake/a\nfake/a#low', 'other/a\nother/a#max'];
+  const missing = (await check({ project })).models;
+  assert.equal(missing.status, 'warning');
+  assert.match(missing.message, /fake\/a 未在列表/);
+  assert.equal(missing.rechecked, true);
+  assert.deepEqual(calls, ['shell', 'cli', 'models', 'models']);
+  responses.models = failure('ENOENT');
+  assert.equal((await check()).models.rechecked, undefined);
+  assert.deepEqual(calls, ['shell', 'cli', 'models']);
 });
 
 test('Harness 超时、缺少 dsh 或 Node 版本不足时给出明确的版本范围', async (t) => {

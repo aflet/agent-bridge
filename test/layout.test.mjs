@@ -24,6 +24,7 @@ function simulate(html, version, keepOpen) {
     reviewOwner: 'antigravity',
     createdAt: Date.now() - 78_000, finishedAt: Date.now(), exitCode: 0, pluginVersion: version,
     activity: { steps: 4, tools: 6, events: [{ label: '检查文件完成', at: Date.now() }],
+      startup: { totalMs: 39085, durations: { prepare: 1464, initialize: 36073, session: 1532, configure: 16 } },
       team: { total: 3, members: [
         { name: 'landscape', role: '海岸场景与海浪', status: 'done' },
         { name: 'lighting', role: '日夜光照', status: 'running' },
@@ -253,6 +254,8 @@ function simulate(html, version, keepOpen) {
     const checkActivity = () => {
       verify(chatFrame, 'activity-events');
       const activity = byId(chatFrame, 'run-activity');
+      if (activity.querySelectorAll('.startup-times span').length !== 4 ||
+          !activity.querySelector('#activity-metrics').textContent.includes('39.09')) errors.push('startup timings');
       if (activity.closest('details') || activity.querySelectorAll('.agent-member').length !== 2 ||
           !activity.querySelector('time')?.getClientRects().length) errors.push('activity should stay visible');
     };

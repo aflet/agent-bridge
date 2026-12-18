@@ -5,7 +5,7 @@ import { commandEvidence } from './acceptance.mjs';
 import { applyProjectVerification, projectCommandEvidence, verifyProject } from './project-verifier.mjs';
 import { plannedCheckEvidence, plannedCheckSummary, runPlannedChecks } from './planned-checks.mjs';
 import { awaitSlot } from './queue.mjs';
-import { activityTracker } from './progress.mjs';
+import { activityTracker, startupTimer } from './progress.mjs';
 import { runAcp } from './acp.mjs';
 import { claudeHook } from './claude.mjs';
 import { writesTestCode } from '../skills/opencode-execute/guard/test-writes.mjs';
@@ -14,6 +14,7 @@ import { taskActivity } from './task-activity.mjs';
 async function run(job) {
   const active = { status: 'starting', ready: false, session: null, summary: '', problem: '', observedExecution: false };
   const activity = activityTracker(job.engine);
+  const advanceStartup = startupTimer(activity.state);
   const monitor = taskActivity(job, activity.state);
   const legacy = job.reviewOwner !== 'antigravity';
   const evidence = legacy ? commandEvidence(job.spec) : null;
@@ -58,6 +59,7 @@ async function run(job) {
       activity.state.testViolation = true;
     }
     if (event.type === 'executor_ready') {
+      advanceStartup('ready');
       active.ready = true;
       active.session = event.sessionId;
       updateProgress();
@@ -80,6 +82,10 @@ async function run(job) {
     }
     if (existsSync(job.stopRequest)) controller.abort();
     const response = await runAcp(job, { env, signal: controller.signal, observe,
+      onStage(stage) {
+        advanceStartup(stage);
+        updateProgress();
+      },
       onChild(agent) {
         child = agent;
         log = createWriteStream(job.logPath, { flags: 'a' });
@@ -138,8 +144,10 @@ async function run(job) {
     if (active.status !== 'stopped') active.problem = active.ready ? '处理执行结果时发生异常，请查看任务日志。' : error.message;
   } finally {
     clearInterval(control);
+    // Covers errors before the ACP process was created. A settled timer is immutable.
+    advanceStartup('interrupted');
     log?.end(JSON.stringify({ type: 'result', status: active.status, problem: active.problem,
-      testBlocked: activity.state.testBlocked }) + '\n');
+      startup: activity.state.startup, testBlocked: activity.state.testBlocked }) + '\n');
     cleanupJob(job, active, { afterStop: active.status === 'stopped' });
   }
   const { status, session, problem, logError, cleanupWarning, artifacts, acceptance, projectVerification } = active;

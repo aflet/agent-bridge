@@ -4,6 +4,7 @@ import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { probeDsh, probeDshCredential } from './dsh.mjs';
 import { findCli } from './cli.mjs';
 import { probeClaude } from './claude.mjs';
@@ -19,9 +20,9 @@ async function powershell(args, timeout = 12_000) {
   return stdout.trim();
 }
 
-export async function listModels(launcher, modelSchema, workspace) {
+export async function listModels(launcher, modelSchema, workspace, timeout = 20_000) {
   const stdout = await powershell(['-File', launcher, '-ListModels', '-WithVariants', '-WithNames',
-    ...(workspace ? ['-Workspace', workspace] : [])], 20_000);
+    ...(workspace ? ['-Workspace', workspace] : [])], timeout);
   const entries = stdout.split(/\r?\n/).map((line) => line.trim());
   return [...new Set(entries.filter((line) => line && modelSchema.safeParse(line.split('\t', 1)[0]).success))];
 }
@@ -193,7 +194,10 @@ async function checkHarnessModel(add, project, dshModel) {
 
 export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selectedModel, project, engine, harness = {}, pluginVersion }) {
   const checks = [];
-  const add = (id, title, status, message, extra) => checks.push({ id, title, status, message, ...extra });
+  const rechecked = new Set();
+  const add = (id, title, status, message, extra) => checks.push({
+    id, title, status, message, ...(rechecked.has(id) && { rechecked: true }), ...extra,
+  });
   if (process.platform !== 'win32') {
     add('runtime', '运行环境', 'error', '此插件需要 Windows。', {
       guide: '在 Windows 上安装插件、Node.js 22 或更高版本及所选执行引擎，然后复检。', link: helpLinks.plugins,
@@ -267,11 +271,25 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
     }
     return { checks, checkedAt: Date.now(), pluginVersion, project, engine };
   }
+  // A provider can finish loading between OpenCode's CLI and catalog reads.
+  // Repeat the entire read once in the same scope. Never merge snapshots.
+  async function probeOpenCode(id, read, incomplete) {
+    try {
+      const first = await read();
+      if (!incomplete?.(first)) return first;
+    } catch (error) {
+      if (!timedOut(error)) throw error;
+    }
+    rechecked.add(id);
+    await delay(650);
+    return read(8_000);
+  }
+
   let cliReady = false;
   if (shellReady) {
     try {
-      const output = await powershell(['-File', launcher, '-CliVersion',
-        ...(project ? ['-Workspace', project.workspace] : [])]);
+      const output = await probeOpenCode('cli', timeout => powershell(['-File', launcher, '-CliVersion',
+        ...(project ? ['-Workspace', project.workspace] : [])], timeout));
       if (output === 'UNSUPPORTED_ACP') {
         add('cli', 'OpenCode CLI', 'error', '当前 OpenCode 不支持 opencode acp。', {
           guide: '请升级 OpenCode CLI 并用 opencode acp --help 检查 ACP 支持。', link: helpLinks.opencode,
@@ -296,9 +314,12 @@ export async function selfCheck({ launcher, worker, dataRoot, modelSchema, selec
 
   if (cliReady) {
     try {
-      const { models, variants, names } = modelChoices(await listModels(launcher, modelSchema, project?.workspace));
       const current = project ? project.model : selectedModel();
       const [model, variant] = current.split('#');
+      const { models, variants, names } = await probeOpenCode('models',
+        async timeout => modelChoices(await listModels(launcher, modelSchema, project?.workspace, timeout)),
+        catalog => !catalog.models.length || (model && !catalog.models.includes(model)) ||
+          (variant && !catalog.variants[model]?.includes(variant)));
       const display = names[model] ? names[model] + ' · ' + current : current;
       if (!models.length) add('models', '执行模型', 'warning', '未列出模型，请检查 OpenCode 供应商配置。', {
         guide: '在 OpenCode 中使用 /connect 配置供应商，在相同目录运行 opencode models，确认有可用模型后再刷新列表。',
