@@ -1,9 +1,11 @@
 ---
 name: opencode-execute
-description: Run the current plan with OpenCode, DeepSeek Harness or Claude Code and return the results to Antigravity for review.
+description: Run implementation, builds, tests, file delivery or explicitly delegated work with OpenCode, DeepSeek Harness or Claude Code. Keep ordinary read-only analysis in Antigravity.
 ---
 
 # Orchestrator模式
+
+只读分析默认由 Antigravity 在当前会话自行搜索、阅读和核对后回答。查询 IO、追踪调用、比较配置、分析原因、审查代码和只要方案时，即使涉及大量文件也不交接、不等待。用户明确指定后台分析或主动输入 /opencode-execute 时可按要求交接。需要修改、构建、运行测试或交付文件的任务按下方流程处理，执行器实施时可以搜索和读取文件。
 
 用户本轮消息首行是 `【Agent Bridge 重试审查】` 或 `[Agent Bridge retry review]` 时，跳过交接，用该消息的重试编号调用一次 `opencode_await_result`。返回后按原要求审查这次重试，在本会话追加更新后的结论，不重复执行任务。
 

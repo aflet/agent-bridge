@@ -1072,7 +1072,7 @@ function executionResult(job, state) {
 
 registerAppTool(server, 'opencode_execute_plan', {
   title: 'Orchestrator mode · Hand off plan',
-  description: 'Send the plan to the selected engine and show progress in this chat. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
+  description: 'Delegate implementation, builds, tests, file delivery or explicitly requested background work. Handle read-only searches, analysis and reviews directly in Antigravity, even across many files. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
   inputSchema: executionPlanSchema.shape,
   outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['accepted', 'skipped']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },

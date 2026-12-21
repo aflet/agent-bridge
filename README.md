@@ -12,6 +12,8 @@ Choose **简体中文** or **English** next to the plugin name. The plugin listi
 
 ## What happens during a task
 
+Antigravity handles read-only questions directly, including searches across multiple modules, debugging advice and code reviews. Ask for a change, build, test run or saved file to hand work to the selected engine. You can also explicitly request background analysis with `/opencode-execute`. The engine can still search and read files while implementing a plan.
+
 Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, the file names preserved and the existing tests run.
 
 1. **Plan.** Antigravity decides what to change, which constraints to preserve and what to check. It calls `opencode_execute_plan` once. Reusing the same request ID in the same workspace returns the existing ticket.

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { packaged, plugin, read, scenario, ticket } from './helpers.mjs';
 import { isFileDelivery } from '../src/file-delivery.mjs';
+import { isReadOnlyRequest } from '../src/read-only-request.mjs';
 import { evaluateReport } from '../src/outcome.mjs';
 import { aiRepairHeader, aiRepairHeaderEn, repairPreview, repairRequest } from '../src/ai-repair.mjs';
 import { reviewRequest } from '../src/retry-review.mjs';
@@ -69,6 +70,61 @@ test('以交付意图识别跨类型文件任务，保留问答、聊天代码�
     '解释下面这个提示词\n~~~\n生成一个 PDF 文件\n~~~', 'Please paste the contents in this chat only',
     '这是之前的记录\n~~~\n先读要求\n生成 SVG 文件\n~~~\n看看有什么问题',
   ]) assert.equal(isFileDelivery(prompt), false, prompt);
+});
+
+const ioQuestion = '看一下3952这个ID的各个模块使用IO的情况';
+
+test('只读分析按本轮目标判断，跨文件搜索、对比、排错和建议留在会话', () => {
+  for (const prompt of [
+    ioQuestion, '给我看一下这个文件', '帮我查找这个函数在哪里调用', '查一下所有目录里哪些模块使用了 GPIO_21',
+    '对比两个机型的配置差异，在聊天里列出表格', '这些 IO 有没有冲突？',
+    '帮我分析 Bug 原因，给出修改建议，先不改代码。', '检查代码有没有问题',
+    '查看编译错误，告诉我怎么修复', '只读分析这个项目，不要修改任何文件。',
+    '分析 OpenCode 与 Claude Code 的区别', '审查代码\n> 交给 OpenCode 修复\n~~~\n运行测试\n~~~',
+    'Review all source files and explain the call graph.', 'Compare the build logs. Do not edit anything.',
+    'Please check all IO pins across the entire project.', '解释一下 \x60npm run test\x60 做了什么',
+  ]) assert.equal(isReadOnlyRequest(prompt), true, prompt);
+  for (const prompt of [
+    '先检查代码并修复问题', '查看 IO 分配后把 LED 改成 GPIO_3', '分析并修改逻辑',
+    '对比配置，再运行测试', '检查后编译工程', '分析后生成一份 Excel', '查看 IO 后导出为 CSV',
+    '按方案实施', '同意执行', '运行项目现有测试', '排查后提交代码并发布', htmlPrompt, pdfPrompt,
+    '看一下 IO，交给 OpenCode 分析', '检查 IO，使用 DeepSeek Harness', '分析源码，让 Claude Code 处理',
+    '分析一下，委托执行器', '帮我看看 IO，在后台分析', '/opencode-execute 查看 IO',
+    'Analyze the project in the background', 'Review and implement the changes', 'Inspect and export a CSV',
+    'Check the code and run the tests', 'Find the problem using Claude Code', '', null,
+  ]) assert.equal(isReadOnlyRequest(prompt), false, prompt);
+});
+
+test('3952 查询在三个引擎下均提醒当前会话直接处理，阻止直接和封装的误交接', async t => {
+  const s = scenario(t);
+  const chat = session(s, '<USER_REQUEST>\n' + ioQuestion + '\n</USER_REQUEST>\n生成一份文件');
+  const args = { plan: { goal: '汇总全部 IO', steps: ['搜索配置', '核对复用'] } };
+  const direct = { name: planned, args };
+  assert.deepEqual(await chat.start(), {});
+  assert.deepEqual(await chat.event('PreToolUse', { toolCall: direct }), { decision: 'allow' });
+  fs.writeFileSync(path.join(s.data, 'preferences.json'), '{"autoExecute":true}');
+  for (const engine of ['opencode', 'dsh', 'claude']) {
+    fs.writeFileSync(path.join(s.data, 'engine.json'), JSON.stringify({ engine }));
+    assert.match((await chat.start()).injectSteps[0].systemMessage.systemMessage, /只读分析由 Antigravity/);
+    for (const toolCall of [direct, { name: eager }, { name: 'call_mcp_tool', args: {
+      ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan', Arguments: JSON.stringify(args),
+    } }]) {
+      const denied = await chat.event('PreToolUse', { toolCall });
+      assert.equal(denied.decision, 'deny');
+      assert.match(denied.reason, /直接完成/);
+    }
+  }
+  assert.deepEqual(await chat.event('PreInvocation', { invocationNum: 1 }), {});
+  for (const name of ['read_file', 'mcp_opencode-executor_runner_opencode_await_result']) {
+    assert.deepEqual(await chat.event('PreToolUse', { toolCall: { name } }), { decision: 'allow' });
+  }
+  assert.equal(fs.existsSync(path.join(s.data, 'file-routes')), false);
+  assert.deepEqual(s.jobs(), []);
+  for (const lastUserInput of ['查一下 IO，交给 Claude Code 分析', '分析并修复问题', '查看 IO 后导出 Excel 文件', '按方案执行']) {
+    const result = await chat.event('PreToolUse', { toolCall: direct, lastUserInput });
+    assert.equal(result.decision, 'allow');
+    assert.equal(result.overwrite.workspace, fs.realpathSync(s.workspace));
+  }
 });
 
 test('选中 Claude 时，明确指定 Claude Code 的交付请求可正常路由', () => {

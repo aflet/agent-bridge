@@ -7,6 +7,7 @@ import { readJson, writeWorkerJson } from './jobs.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
 import { aiRepairHeader, aiRepairHeaderEn } from './ai-repair.mjs';
 import { reviewHeader, reviewHeaderEn } from './retry-review.mjs';
+import { isReadOnlyRequest } from './read-only-request.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan)$/;
@@ -163,6 +164,13 @@ function routeFileDelivery(input) {
   const dataRoot = dataDirectory(info);
   const engine = activeEngine(dataRoot, workspace);
   if (!engine) return {};
+  if (isReadOnlyRequest(prompt)) {
+    const message = /[\u4e00-\u9fff]/.test(prompt)
+      ? '本轮只读分析由 Antigravity 在当前会话直接完成。可自行搜索、读取和核对源码，直接回答并注明依据。不要委托执行器或重试交接。'
+      : 'Handle this read-only request directly in Antigravity. Search and read the project, then answer with evidence. Do not delegate or retry the handoff.';
+    if (tool) return { decision: 'deny', reason: message };
+    return input.invocationNum === 0 ? { injectSteps: [{ systemMessage: { systemMessage: message } }] } : {};
+  }
   const delivery = isFileDelivery(prompt, engine);
   const keepTestRestriction = Boolean(tool) && forbidsTestCode(prompt);
   if (!delivery && !keepTestRestriction && !tool?.planned) return {};

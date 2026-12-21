@@ -1915,7 +1915,7 @@ test('手动刷新明确绕过模型缓存，切换到自检页时开关保存�
   await toggle.listeners.change();
   assert.equal(toggle.checked, true);
   assert.match(ui.element('switch-feedback').textContent, /只读/);
-  assert.equal(ui.element('hint').textContent, 'Antigravity 编排和审查，所选引擎后台执行。');
+  assert.equal(ui.element('hint').textContent, 'Antigravity 分析和审查，所选引擎负责实施。');
   assert.equal(ui.timers.size, 0);
   await ui.teardown();
 });

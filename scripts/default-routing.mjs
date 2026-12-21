@@ -46,7 +46,7 @@ function selectDefaultRoute({ cwd, workspacePaths, lastUserInput, toolCall }) {
 
   return {
     decision: 'deny',
-    reason: '本地任务的默认执行者由 Orchestrator模式决定。模式开启时，先编排方案，再调用 opencode-executor_runner 的 opencode_execute_plan 后台执行。模式关闭时由当前 Antigravity 会话自行执行。',
+    reason: '只读搜索、分析和审查默认由当前 Antigravity 会话直接完成。Orchestrator模式开启时，仅在需要实施变更、构建、测试、文件交付或用户明确要求后台执行时调用 opencode-executor_runner 的 opencode_execute_plan。模式关闭时由当前会话自行执行。',
   };
 }
 

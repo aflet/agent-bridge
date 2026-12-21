@@ -191,7 +191,7 @@ function displayEngine(value) {
 function updatePanelControls() {
   languageChoice.disabled = toggle.disabled = !panelReady || saving;
   modeHint.hidden = !panelReady;
-  setText(modeHint, confirmedEnabled ? t('Antigravity 编排和审查，所选引擎后台执行。', 'Antigravity plans and reviews. The selected engine runs in the background.') : t('新任务由 Antigravity 直接处理。', 'Antigravity handles new tasks directly.'));
+  setText(modeHint, confirmedEnabled ? t('Antigravity 分析和审查，所选引擎负责实施。', 'Antigravity handles analysis and review. The selected engine implements changes.') : t('新任务由 Antigravity 直接处理。', 'Antigravity handles new tasks directly.'));
   engineChoice.disabled = !panelReady || saving;
   renderEngineTip('engine-tip', panelReady && engineChoice.value);
   const opencode = panelReady && engineChoice.value === 'opencode';

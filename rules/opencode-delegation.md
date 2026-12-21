@@ -1,9 +1,11 @@
 ---
 trigger: always_on
-description: In Orchestrator mode, Antigravity plans and reviews local tasks while OpenCode, DeepSeek Harness or Claude Code runs them in the background.
+description: Antigravity handles read-only analysis, planning and review. Delegate implementation, builds, tests, file delivery or explicitly requested background work in Orchestrator mode.
 ---
 
-Antigravity 负责规划、设计决策和结果审查。插件按项目设置选用 OpenCode、DeepSeek Harness 或 Claude Code 做搜索、编辑、构建和测试。无需查询引擎或另行启动命令行。问答、讨论、仅审查已有结果和暂缓请求由 Antigravity 直接处理。用户明确指定其他执行者时服从当次选择。
+先按本轮用户要的结果判断。只读分析默认由 Antigravity 在当前会话自行搜索、读取和核对，直接给出结论、依据及未核实项，不调用交接或等待工具。包括查询各模块 IO、追踪调用、对比配置、定位原因、代码审查、讨论和给方案。跨目录、文件多、需要检索或在聊天中列出表格都不改变分工。仅询问如何修改时不要实施。
+
+用户要求实际修改、实现、构建、运行测试或交付文件时，Antigravity 负责规划、设计决策和审查，按项目设置由 OpenCode、DeepSeek Harness 或 Claude Code 实施。分析后还要修复或导出文件时，按完整目标交接一次。执行器实施时可自行搜索、读取和核对。用户明确要求后台分析或指定执行者时遵从当次选择，暂缓请求不交接。无需查询引擎或另行启动命令行。
 
 用户本轮消息首行是 `【Agent Bridge 重试审查】` 或 `[Agent Bridge retry review]` 时，只用消息中的重试编号调用一次 `opencode_await_result`。收到结果后按原要求追加更新后的审查结论，注明本次重试结果和未核实项。不要沿用上次的失败结论，不要再次交接或重跑任务。
 

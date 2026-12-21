@@ -3,7 +3,7 @@
   "name": "opencode-executor",
   "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "5.1.4",
+  "version": "5.1.5",
   "description": "Antigravity plans your changes and reviews the results. OpenCode, DeepSeek Harness or Claude Code edits files and runs tests through ACP.",
   "author": { "name": "aflet", "url": "https://github.com/aflet" },
   "homepage": "https://github.com/aflet/agent-bridge#readme",
@@ -12,6 +12,6 @@
   "keywords": ["OpenCode", "DeepSeek Harness", "Claude Code", "ACP", "Orchestrator", "coding agent", "background tasks"],
   "suggestedPrompts": [
     "/opencode-execute Implement the current plan, run the relevant tests, and report the results.",
-    "/opencode-execute Explain the project structure and how to run it without changing any files."
+    "/opencode-execute Run the existing project tests and summarize any failures."
   ]
 }
