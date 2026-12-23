@@ -20,7 +20,7 @@ Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, t
 2. **Execute.** The selected engine works in the project directory. The card shows progress and a stop button. The host waits in the background via `opencode_await_result`, so Antigravity doesn't spend model turns polling for updates.
 3. **Review.** Antigravity receives the reported changes, checks, exit status and outstanding questions. If the tests only check encoding, preserving the file names still needs evidence. A successful process exit alone can't settle that question.
 
-Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an OpenCode provider, model and effort level globally or per project. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
+Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an engine, model, effort level, agent teams and output limit globally, per project or per conversation. Conversation settings inherit from project and global defaults and can be overridden from the sidebar for one chat window. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
 
 ## Download and update
 
@@ -65,19 +65,19 @@ agy plugin install .
 agy plugin list
 ```
 
-Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge**. Choose an engine under **设置 → 全局默认 → 执行引擎** or override it for a workspace under **项目配置**. A short tip below the selector explains when to use the selected engine. Projects that inherit the global engine show its tip. Run **环境自检** to check the selected CLI locally. **Orchestrator模式** is off on a fresh install. Enable it in a trusted workspace and try this request in a new conversation.
+Restart Antigravity or reload the VS Code window. Open **插件 → Agent Bridge**. Choose an engine under **设置 → 全局默认 → 执行引擎** or override it for a workspace under **项目配置** or one chat window under **会话配置**. A short tip below the selector explains when to use the selected engine. Inherited settings show their tip. Run **环境自检** to check the selected CLI locally. **Orchestrator模式** is off on a fresh install. Enable it in a trusted workspace and try this request in a new conversation.
 
 > /opencode-execute Create a UTF-8 file called greeting.txt in the workspace containing exactly 你好世界. Read it back once and report the path and observed text.
 
-**Max output tokens** defaults to `128000` per request for each engine. Set it in [global settings](docs/agent-bridge-4.5.0.png) or override it for a project. Leave the project field blank to inherit the engine default. Model and provider limits still apply. The context window and reasoning effort are unchanged.
+**Max output tokens** defaults to `128000` per request for each engine. Set it in [global settings](docs/agent-bridge-4.5.0.png), or override it for a project or conversation. Leave the override blank to inherit from the parent scope. Model and provider limits still apply. The context window and reasoning effort are unchanged.
 
-Select **Claude Code** to load models and reasoning effort levels from your local ACP adapter. Choose a listed model or enter an alias or full ID under **Custom model ID**. Each project can inherit or override the global settings. Changing models resets effort to the model default. Refresh the list after changing providers. Catalog reads use a temporary ACP session without submitting a prompt. Manage sign-in and provider credentials in Claude Code.
+Select **Claude Code** to load models and reasoning effort levels from your local ACP adapter. Choose a listed model or enter an alias or full ID under **Custom model ID**. Global, project and conversation settings can inherit or override the model and effort. Changing models resets effort to the model default. Refresh the list after changing providers. Catalog reads use a temporary ACP session without submitting a prompt. Manage sign-in and provider credentials in Claude Code.
 
 Each task opens a fresh ACP session, sends one prompt and accepts a final report only after `end_turn`. Stops use `session/cancel`. Missing ACP support or a failed task requires your attention. Agent Bridge never retries via a legacy CLI command or silently changes engines. CLI metadata queries still populate the model picker and diagnostics.
 
 Claude Code uses `acceptEdits`. Use trusted workspaces only. Agent Bridge declines requests for additional privileges across all engines. Use authorized managed checks for build and test commands. The adapter receives task-local settings and the output limit through `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. Model caps still apply.
 
-When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the global setting or be overridden per project. The model menu shows names and full provider/model IDs from the local ACP profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
+When you select **DeepSeek Harness**, choose a **Model**, **Reasoning effort** and **Agent teams**. Each can inherit the parent setting or be overridden per project and conversation. The model menu shows names and full provider/model IDs from the local ACP profile. Refresh the list after changing providers. Models that require an online lookup may only be available through **Harness default**.
 
 **Agent teams** is an on/off switch. When on, Harness decides whether to delegate and how to divide the work. The lead can finish a task alone. When off, Agent Bridge blocks delegation. Until you change the switch, it follows your ACP profile. Both Auto and Required from v4.6.0 carry over as On.
 
@@ -99,7 +99,7 @@ When the credential service is explicitly disabled in the official Harness ACP p
 
 **AI repair** is optional and uses Antigravity tokens. Preview the redacted issue and any proposed local action before selecting **Send to Antigravity**. The current chat can use a single-use authorization for the displayed path fix or CLI installation, followed by one local recheck. It expires within five minutes. Other issues receive guidance only. For a missing or blank Harness credential, **AI troubleshooting tips** offers guidance only. On hosts without chat messaging, **Copy repair request** copies the redacted text for manual review. Copying sends no message, uses no tokens and grants no permission to make local changes. No engine receives a task.
 
-**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose a different engine for the retry, and confirm. This sends the same plan to the selected engine using its current project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
+**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose a different engine for the retry, and confirm. This sends the same plan to the selected engine using its current conversation, project or global settings. Check for partial edits first. The plugin keeps the original output directory and authorized checks. It never switches automatically.
 
 In the original chat, **Retry and review** sends the new ticket and a fixed review request to Antigravity. The host waits for that attempt and can post a new review using model tokens. The earlier reply stays in the conversation. Reopening the card follows the latest retry without sending a message. Use **Request review** for an existing retry, or **Copy review request** in History and paste it in the original conversation. Neither action runs the task again.
 

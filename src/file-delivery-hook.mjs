@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { deliveryRequestId, inDeliveryWorkspace, isDeliveryRequestId, isFileDelivery } from './file-delivery.mjs';
@@ -52,16 +52,92 @@ function dataDirectory(info) {
   return path.join(appData, 'plugin_data', 'opencode-executor');
 }
 
-function activeEngine(dataRoot, workspace) {
+function activeEngine(dataRoot, workspace, conversationId) {
   try {
     const global = readJson(path.join(dataRoot, 'preferences.json'));
     if (global.autoExecute !== true) return false;
     const project = path.join(dataRoot, 'projects', hash(workspace.toLowerCase()) + '.json');
     const overrides = existsSync(project) ? readJson(project).overrides : { paused: false };
     if (overrides?.paused !== false) return false;
+    if (conversationId) {
+      try {
+        const file = path.join(dataRoot, 'conversations', conversationId.toLowerCase() + '.json');
+        if (existsSync(file)) {
+          const engine = readJson(file)?.overrides?.engine;
+          if (engine) return engine;
+        }
+      } catch { /* Fall back to the project or global engine. */ }
+    }
     const engine = path.join(dataRoot, 'engine.json');
     return overrides.engine || (existsSync(engine) ? readJson(engine).engine : 'opencode');
   } catch { return false; }
+}
+
+const internalHeaders = new Set([reviewHeader, reviewHeaderEn, aiRepairHeader, aiRepairHeaderEn]);
+
+function isInternalHeader(text) {
+  return internalHeaders.has(text.split(/\r?\n/, 1)[0].trim());
+}
+
+function titleOf(text) {
+  const line = text.split(/\r?\n/).map((item) => item.trim()).find(Boolean) ?? '';
+  return [...line].slice(0, 80).join('');
+}
+
+function sessionTitle(info, prompt) {
+  for (const step of readRecentSteps(info)) {
+    if (step.type !== 'USER_INPUT') continue;
+    const text = userText(step.content);
+    if (!text || isInternalHeader(text)) continue;
+    return titleOf(text);
+  }
+  return prompt && !isInternalHeader(prompt) ? titleOf(prompt) : '';
+}
+
+function pruneSessions(folder, keep) {
+  try {
+    const names = readdirSync(folder).filter((name) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.json$/i.test(name));
+    if (names.length <= 100) return;
+    const items = names.map((name) => {
+      let updatedAt = 0;
+      try { updatedAt = Number(readJson(path.join(folder, name)).updatedAt) || 0; } catch { /* Treat unreadable entries as oldest. */ }
+      return { name, updatedAt };
+    }).sort((a, b) => b.updatedAt - a.updatedAt);
+    for (const item of items.slice(100)) {
+      if (item.name !== keep) rmSync(path.join(folder, item.name), { force: true });
+    }
+  } catch { /* Session cleanup is best effort. */ }
+}
+
+function recordSession(input, conversationId) {
+  try {
+    const info = transcript(input);
+    const dataRoot = dataDirectory(info);
+    const folder = path.join(dataRoot, 'sessions');
+    const file = path.join(folder, conversationId + '.json');
+    let previous = {};
+    try {
+      if (existsSync(file)) {
+        const saved = readJson(file);
+        if (saved && typeof saved === 'object') previous = saved;
+      }
+    } catch { /* Replace unreadable session metadata. */ }
+    const workspace = localWorkspace(input) || (typeof previous.workspace === 'string' ? previous.workspace : '');
+    const prompt = userText(input?.lastUserInput);
+    const title = typeof previous.title === 'string' && previous.title ? previous.title : sessionTitle(info, prompt);
+    const now = Date.now();
+    mkdirSync(folder, { recursive: true });
+    writeWorkerJson(file, {
+      ...previous,
+      conversationId,
+      workspace,
+      title,
+      lastPrompt: prompt || (typeof previous.lastPrompt === 'string' ? previous.lastPrompt : ''),
+      firstSeenAt: Number.isFinite(previous.firstSeenAt) ? previous.firstSeenAt : now,
+      updatedAt: now,
+    });
+    pruneSessions(folder, conversationId + '.json');
+  } catch { /* Session discovery must never affect routing. */ }
 }
 
 function userText(content) {
@@ -139,6 +215,8 @@ function preInvocation(input, options) {
 }
 
 function routeFileDelivery(input) {
+  const conversationId = uuid.test(input?.conversationId ?? '') ? input.conversationId.toLowerCase() : '';
+  if (conversationId) recordSession(input, conversationId);
   const prompt = userText(input?.lastUserInput);
   const tool = input?.hookEventName === 'PreToolUse' ? delegateArgs(input.toolCall) : null;
   // The header can only suppress delegation. It never approves a repair,
@@ -156,13 +234,13 @@ function routeFileDelivery(input) {
       ? 'Handle the repair in this Antigravity chat. Do not delegate or retry the original task.'
       : '环境修复由当前 Antigravity 会话直接处理，不交接、不重试原任务。' };
   }
-  if (!uuid.test(input?.conversationId ?? '') || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
+  if (!conversationId || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
   if (!tool && input.hookEventName !== 'PreInvocation') return {};
   const workspace = localWorkspace(input);
   if (!workspace) return {};
   const info = transcript(input);
   const dataRoot = dataDirectory(info);
-  const engine = activeEngine(dataRoot, workspace);
+  const engine = activeEngine(dataRoot, workspace, conversationId);
   if (!engine) return {};
   if (isReadOnlyRequest(prompt)) {
     const message = /[\u4e00-\u9fff]/.test(prompt)
@@ -178,7 +256,7 @@ function routeFileDelivery(input) {
   const promptHash = hash(prompt);
   const overwrite = {};
   if (delivery) {
-    const file = path.join(dataRoot, 'file-routes', input.conversationId.toLowerCase() + '.json');
+    const file = path.join(dataRoot, 'file-routes', conversationId + '.json');
     if (!tool) return preInvocation(input, { file, promptHash, workspace, userStep });
     const record = existsSync(file) ? readJson(file) : null;
     if (record && !record.cancelled && isDeliveryRequestId(record.requestId) && record.promptHash === promptHash &&
@@ -194,9 +272,9 @@ function routeFileDelivery(input) {
   if (!tool) return {};
   if (tool.planned) {
     overwrite.workspace = workspace;
-    overwrite.conversationId = input.conversationId.toLowerCase();
+    overwrite.conversationId = conversationId;
     if (!overwrite.requestId && userStep !== undefined && prompt) {
-      const id = hash(JSON.stringify([input.conversationId.toLowerCase(), userStep, workspace.toLowerCase(), promptHash]));
+      const id = hash(JSON.stringify([conversationId, userStep, workspace.toLowerCase(), promptHash]));
       overwrite.requestId = delivery ? deliveryRequestId(id) : 'plan-v1-' + id;
     }
   }

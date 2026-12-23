@@ -1,4 +1,5 @@
 import { projectEditor } from './project-view.mjs';
+import { conversationEditor } from './conversation-view.mjs';
 import { taskCenter } from './tasks-view.mjs';
 import { engineName } from './engines.mjs';
 import { describeHarness } from './dsh-view.mjs';
@@ -43,12 +44,14 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   const sections = ['settings', 'tasks', 'history', 'diagnostics'];
   // Reuse the names already loaded by settings, without querying every job's workspace.
   const projectNames = new Map();
-  const projects = projectEditor(request, feedback, (workspace, names) => {
+  function rememberNames(workspace, names) {
     const key = workspace.toLowerCase();
     projectNames.delete(key);
     if (projectNames.size >= 16) projectNames.delete(projectNames.keys().next().value);
     projectNames.set(key, names);
-  });
+  }
+  const projects = projectEditor(request, feedback, rememberNames);
+  const conversations = conversationEditor(request, feedback, rememberNames);
   const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
     : item.engine === 'claude' ? [item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'),
       item.claudeEffort && t('推理 ', 'Effort ') + item.claudeEffort].filter(Boolean).join(' · ')
@@ -324,6 +327,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     ++generation;
     panel = id;
     projects.reset(panel);
+    conversations.reset(panel);
     select('settings', true);
     savedDays = savedPolicy = undefined;
     page = pages = 1;
@@ -333,9 +337,14 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   }
   function relocalize() {
     projects.relocalize();
+    conversations.relocalize();
     tasks.relocalize();
     if (savedPolicy) showPolicy(savedPolicy.last);
     if (section !== 'diagnostics') diagnostics.close(true);
   }
-  return { reset, relocalize, setGlobalSelection: projects.setGlobalSelection };
+  function setGlobalSelection(...selection) {
+    projects.setGlobalSelection(...selection);
+    conversations.setGlobalSelection(...selection);
+  }
+  return { reset, relocalize, setGlobalSelection };
 }

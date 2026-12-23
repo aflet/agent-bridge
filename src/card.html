@@ -95,6 +95,7 @@
       <div class="scope-tabs" aria-label="配置范围">
         <button type="button" id="scope-global" aria-pressed="true">全局默认</button>
         <button type="button" id="scope-project" aria-pressed="false">项目配置</button>
+        <button type="button" id="scope-conversation" aria-pressed="false">会话配置</button>
       </div>
       <div id="project-settings" hidden>
         <label for="project-list">项目工作目录</label>
@@ -210,6 +211,109 @@
           </div>
         </div>
         <p id="project-note" role="status" class="muted" hidden></p>
+      </div>
+      <div id="conversation-settings" hidden>
+        <label for="conversation-list">会话列表</label>
+        <div class="model-controls project-field">
+          <select class="field" id="conversation-list" aria-label="最近使用或已配置的会话"></select>
+          <button type="button" id="conversation-refresh" aria-label="刷新会话列表" title="刷新会话列表">刷新</button>
+        </div>
+        <div class="model-controls project-field">
+          <input class="field" id="conversation-id" placeholder="输入会话 UUID" aria-label="会话 ID" autocomplete="off" spellcheck="false">
+          <button type="button" id="conversation-load">读取</button>
+        </div>
+        <p class="muted">按会话独立保存，优先于项目配置和全局默认。</p>
+        <div id="conversation-editor" hidden>
+          <p class="muted" id="conversation-workspace"></p>
+          <div class="project-field">
+            <label for="conversation-engine">会话执行引擎</label>
+            <select id="conversation-engine" class="field" aria-describedby="conversation-engine-tip">
+              <option value="" id="conversation-engine-inherit">继承上级引擎</option>
+              <option value="opencode">OpenCode</option>
+              <option value="dsh">DeepSeek Harness</option>
+              <option value="claude">Claude Code</option>
+            </select>
+            <div id="conversation-engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#engine-tip-bulb"/></svg>
+              <div><strong id="conversation-engine-tip-title"></strong><p id="conversation-engine-tip-body"></p></div>
+            </div>
+          </div>
+          <div id="conversation-claude" class="project-field" hidden>
+            <div class="field-title">
+              <label for="conversation-claude-model">会话执行模型</label>
+            </div>
+            <div class="model-controls">
+              <div class="model-picker">
+                <select id="conversation-claude-model" aria-describedby="conversation-claude-feedback" disabled></select>
+                <span id="conversation-claude-model-info" class="model-selection" aria-hidden="true" hidden></span>
+              </div>
+              <button class="refresh-models" id="conversation-claude-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+              </button>
+            </div>
+            <input id="conversation-claude-custom" class="field project-field" maxlength="256" spellcheck="false" autocomplete="off" aria-label="自定义模型 ID" placeholder="自定义模型 ID" disabled hidden>
+            <p class="muted" id="conversation-claude-feedback" role="status" hidden></p>
+            <div class="field-title project-field">
+              <label for="conversation-claude-effort">推理等级</label>
+            </div>
+            <select id="conversation-claude-effort" class="field" disabled></select>
+          </div>
+          <div id="conversation-dsh-note" class="project-field" hidden>
+            <div class="field-title">
+              <label for="conversation-dsh-model">会话执行模型</label>
+            </div>
+            <div class="model-controls">
+              <div class="model-picker">
+                <select id="conversation-dsh-model" aria-describedby="conversation-dsh-feedback" disabled></select>
+                <span id="conversation-dsh-model-info" class="model-selection" aria-hidden="true" hidden></span>
+              </div>
+              <button class="refresh-models" id="conversation-dsh-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+              </button>
+            </div>
+            <p class="muted" id="conversation-dsh-feedback" role="status" hidden></p>
+            <div class="field-title project-field">
+              <label for="conversation-dsh-effort">推理等级</label>
+            </div>
+            <select id="conversation-dsh-effort" class="field" disabled></select>
+            <label class="toggle-label dsh-team" for="conversation-dsh-team">
+              <span>智能体团队协作</span>
+              <input type="checkbox" role="switch" id="conversation-dsh-team" aria-describedby="conversation-dsh-team-hint" disabled>
+            </label>
+            <p id="conversation-dsh-team-hint" class="muted">默认继承上级，开启后由 Harness 按需分工。</p>
+            <button id="conversation-dsh-team-default" type="button" disabled hidden>继承上级</button>
+          </div>
+          <div id="conversation-opencode">
+            <div class="project-field">
+              <label for="conversation-model">会话执行模型</label>
+              <div class="model-picker">
+                <select id="conversation-model" class="field"></select>
+                <span id="conversation-selection" class="model-selection" aria-hidden="true" hidden>
+                  <span id="conversation-name"></span>
+                  <span class="model-id"><b id="conversation-provider"></b><span id="conversation-model-id"></span></span>
+                </span>
+              </div>
+            </div>
+            <div class="project-field">
+              <label for="conversation-variant">会话执行等级</label>
+              <select id="conversation-variant" class="field" disabled></select>
+              <p class="muted" id="conversation-model-note" role="status" hidden></p>
+            </div>
+          </div>
+          <div class="project-field" id="conversation-token-field" hidden>
+            <div class="field-title">
+              <label for="conversation-output-tokens">最大输出 Token</label>
+              <span class="muted">留空继承上级</span>
+            </div>
+            <input id="conversation-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
+          </div>
+          <p class="muted" id="conversation-effective"></p>
+          <div class="job-actions">
+            <button class="utility primary" type="button" id="conversation-save">保存会话配置</button>
+            <button class="utility" type="button" id="conversation-reset">恢复继承</button>
+          </div>
+        </div>
+        <p id="conversation-note" role="status" class="muted" hidden></p>
       </div>
       <div id="global-settings">
         <div class="field-title">

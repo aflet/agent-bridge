@@ -14,12 +14,12 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   const s = scenario(t);
   const a = await s.start();
   const tools = (await a.client.listTools()).tools;
-  assert.equal(tools.length, 19);
+  assert.equal(tools.length, 20);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_update')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_environment_repair')?._meta.ui.visibility, ['model']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_prepare_ai_repair')?._meta.ui.visibility, ['app']);
   for (const name of ['opencode_history', 'opencode_self_check', 'opencode_repair', 'opencode_log_policy', 'opencode_job_retry',
-    'opencode_project', 'opencode_tasks', 'opencode_jobs_stop', 'opencode_delegate']) {
+    'opencode_project', 'opencode_conversation', 'opencode_tasks', 'opencode_jobs_stop', 'opencode_delegate']) {
     assert.deepEqual(tools.find((tool) => tool.name === name)?._meta.ui.visibility, ['app']);
   }
   const planned = tools.find((tool) => tool.name === 'opencode_execute_plan');

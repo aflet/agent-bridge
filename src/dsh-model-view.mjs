@@ -8,7 +8,7 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
   const info = byId('model-info');
   const refresh = byId('refresh');
   const feedback = byId('feedback');
-  const project = scope === 'project';
+  const scoped = scope !== 'execution';
   let target, pending, catalog, inherited;
   let failed = false;
   let disabled = true;
@@ -47,7 +47,9 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
   function render(selection, force = false) {
     const value = selection ?? '';
     if (!force && model.value === value && model.childElementCount) return;
-    const label = project ? t('继承全局模型', 'Inherit global model') : t('跟随 Harness', 'Harness default');
+    const label = scope === 'conversation'
+      ? t('继承上级模型', 'Inherit from project or global')
+      : scoped ? t('继承全局模型', 'Inherit global model') : t('跟随 Harness', 'Harness default');
     const fallback = inherited || catalog?.defaultModel;
     const firstLabel = label + (fallback ? ' · ' + describe(fallback) : '');
     const ids = new Set(catalog?.models);

@@ -12,8 +12,17 @@ function levelLabel(id) {
 }
 
 // Persist the exact CLI selection as one value so queued jobs and retries keep it.
-export function modelPicker({ project = false, onChange } = {}) {
-  const field = (name) => document.getElementById((project ? 'project-' : 'execution-') + name);
+export function modelPicker({ project = false, scope: requestedScope, onChange } = {}) {
+  const scope = requestedScope ?? (project ? 'project' : 'execution');
+  const scoped = scope !== 'execution';
+  const prefix = scoped ? scope + '-' : 'execution-';
+  const field = (name) => document.getElementById(prefix + (name === 'id' && scope === 'conversation' ? 'model-id' : name));
+  const inheritModelLabel = () => scope === 'conversation'
+    ? t('继承上级模型', 'Inherit from project or global')
+    : t('继承全局模型', 'Inherit global model');
+  const inheritEffortLabel = () => scope === 'conversation'
+    ? t('继承上级等级', 'Inherit effort from project or global')
+    : t('继承全局等级', 'Inherit global effort');
   const model = field('model');
   const level = field('variant');
   let catalog = { models: [] };
@@ -46,7 +55,7 @@ export function modelPicker({ project = false, onChange } = {}) {
     const available = catalog.variants?.[model.value] ?? [];
     hasLevels = available.length > 0 || Boolean(saved);
     let label = t('模型默认', 'Model default');
-    if (model.value === inheritedModel) label = t('继承全局等级', 'Inherit global effort');
+    if (model.value === inheritedModel) label = inheritEffortLabel();
     else if (!model.value) label = t('请先选择执行模型', 'Select a model first');
     else if (!hasLevels) label = t('模型默认（未提供其他等级）', 'Model default (no other levels)');
     const options = available.map((id) => new Option(levelLabel(id), id));
@@ -64,7 +73,7 @@ export function modelPicker({ project = false, onChange } = {}) {
     const ids = new Set(catalog.models);
     if (base && base !== inheritedModel) ids.add(base);
     const options = [new Option(describe(''), '')];
-    if (project) options.unshift(new Option(t('继承全局模型', 'Inherit global model'), inheritedModel));
+    if (scoped) options.unshift(new Option(inheritModelLabel(), inheritedModel));
     model.replaceChildren(...options, ...Array.from(ids, (id) => new Option(describe(id), id)));
     model.value = base;
     showSelection();

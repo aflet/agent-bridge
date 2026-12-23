@@ -88,8 +88,11 @@ export function projectEditor(request, showFeedback, rememberNames) {
   function mode(project) {
     defaults.setAttribute('aria-pressed', String(!project));
     scope.setAttribute('aria-pressed', String(project));
+    byId('scope-conversation')?.setAttribute('aria-pressed', 'false');
     byId('global-settings').hidden = project;
     byId('project-settings').hidden = !project;
+    const conversation = byId('conversation-settings');
+    if (conversation) conversation.hidden = true;
   }
 
   function renderOptions(value) {

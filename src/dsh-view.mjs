@@ -32,13 +32,14 @@ export function dshPicker(scope, onChange, request) {
     nativeTeam = enabled;
     if (team == null && defaults?.dshTeam == null) {
       toggle.checked = enabled;
-      if (scope === 'project') onChange();
+      if (scoped) onChange();
     }
   });
   const container = byId('note');
   const effort = byId('effort');
   const toggle = byId('team');
-  const resetTeam = scope === 'project' ? byId('team-default') : null;
+  const scoped = scope !== 'execution';
+  const resetTeam = scoped ? byId('team-default') : null;
   let team, follow, defaults;
 
   function relocalize() {
@@ -88,7 +89,7 @@ export function dshPicker(scope, onChange, request) {
   function inherit(global) {
     defaults = global;
     model.inherit(global.dshModel);
-    const label = t('继承全局', 'Inherit');
+    const label = scope === 'conversation' ? t('继承上级', 'Inherit') : t('继承全局', 'Inherit');
     follow.textContent = label + ' · ' + effortLabel(global.dshEffort);
     selectTeam(team);
   }

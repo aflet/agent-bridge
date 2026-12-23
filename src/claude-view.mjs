@@ -21,7 +21,10 @@ export function claudePicker(scope, request, onChange) {
   const effort = byId('effort');
   const refresh = byId('refresh');
   const note = byId('feedback');
-  const project = scope === 'project';
+  const scoped = scope !== 'execution';
+  const conversation = scope === 'conversation';
+  const inheritPrefix = () => conversation ? t('继承上级 · ', 'Inherit · ') : t('继承全局 · ', 'Inherit · ');
+  const inheritName = () => conversation ? t('继承上级', 'Inherit') : t('继承全局', 'Inherit');
   let selected = claudeSelection();
   let inherited = claudeSelection();
   let editing = false, disabled = true, pending, target, catalog, failed;
@@ -43,7 +46,7 @@ export function claudePicker(scope, request, onChange) {
     if (current) ids.add(current);
     const label = id => catalog?.names?.[id] || id;
     const follow = t('跟随 Claude Code 默认', 'Claude Code default');
-    const fallback = project ? t('继承全局 · ', 'Inherit · ') + (inherited.claudeModel || follow) : follow;
+    const fallback = scoped ? inheritPrefix() + (inherited.claudeModel || follow) : follow;
     const manualLabel = t('自定义模型 ID', 'Custom model ID');
     model.replaceChildren(new Option(fallback, ''),
       ...Array.from(ids, id => new Option(label(id) === id ? id : label(id) + ' · ' + id, id)),
@@ -55,7 +58,7 @@ export function claudePicker(scope, request, onChange) {
     model.dataset.named = String(!info.hidden);
     if (!info.hidden) {
       const name = document.createElement('span');
-      name.textContent = current ? label(id) : project ? t('继承全局', 'Inherit') : follow;
+      name.textContent = current ? label(id) : scoped ? inheritName() : follow;
       const line = document.createElement('span');
       line.className = 'model-id';
       line.textContent = !current && label(id) !== id ? label(id) + ' · ' + id : id;
@@ -75,8 +78,8 @@ export function claudePicker(scope, request, onChange) {
     const base = t('模型默认', 'Model default');
     const currentLevel = catalog?.currentEffort;
     const defaultLabel = currentLevel ? base + ' · ' + level(currentLevel) : base;
-    effort.replaceChildren(...(project ? [new Option(t('继承全局 · ', 'Inherit · ') + (level(inherited.claudeEffort) || defaultLabel), '')] : []),
-      new Option(defaultLabel, project ? 'default' : ''), ...Array.from(levels, id => new Option(level(id), id)));
+    effort.replaceChildren(...(scoped ? [new Option(inheritPrefix() + (level(inherited.claudeEffort) || defaultLabel), '')] : []),
+      new Option(defaultLabel, scoped ? 'default' : ''), ...Array.from(levels, id => new Option(level(id), id)));
     effort.value = choice || '';
     note.textContent = message;
     note.hidden = !message;
@@ -106,10 +109,10 @@ export function claudePicker(scope, request, onChange) {
   }
 
   function changeModel(id) {
-    selected = { claudeModel: id || null, claudeEffort: project && id ? 'default' : null };
+    selected = { claudeModel: id || null, claudeEffort: scoped && id ? 'default' : null };
     editing = false;
     draw();
-    if (project && target) void load(target.panel, target.workspace);
+    if (scoped && target) void load(target.panel, target.workspace);
     return onChange(selected);
   }
 
@@ -122,7 +125,7 @@ export function claudePicker(scope, request, onChange) {
     custom.focus();
     custom.select();
   });
-  custom.addEventListener('input', () => { if (project) onChange(); });
+  custom.addEventListener('input', () => { if (scoped) onChange(); });
   custom.addEventListener('change', () => {
     if (custom.disabled) return;
     const id = custom.value.trim();

@@ -6,6 +6,7 @@ import { describeHarness, dshPicker } from '../src/dsh-view.mjs';
 import { dshModelPicker } from '../src/dsh-model-view.mjs';
 import { labels, phase, metrics, updateEvents, formatDuration } from '../src/activity-view.mjs';
 import { projectEditor } from '../src/project-view.mjs';
+import { conversationEditor } from '../src/conversation-view.mjs';
 import { taskCenter } from '../src/tasks-view.mjs';
 
 // Only the dynamic views are exercised here. No CLI, browser or model is used.
@@ -187,6 +188,84 @@ test('项目草稿的目录、命令、模型、推理等级、团队开关在�
     assert.equal(get('project-dsh-effort').value, 'high');
     assert.equal(get('project-list').items[1].textContent, (language === 'en' ? 'Configured · ' : '已配置 · ') + workspace);
     assert.match(get('project-effective').textContent, language === 'en' ? /Unsaved.*High.*Team Off/ : /待保存.*High.*团队 关闭/);
+  }
+  assert.equal(calls.length, count);
+});
+
+test('会话草稿的引擎、模型、推理等级、团队开关和输出上限在切换语言时保留，且不重新请求', async (t) => {
+  const get = view(t);
+  const calls = [];
+  const conversationId = '12345678-1234-4123-8123-123456789abc';
+  const inherited = {
+    enabled: true, engine: 'opencode', model: '', dshModel: null, dshEffort: 'low', dshTeam: true,
+    claudeModel: null, claudeEffort: null, opencodeMaxOutputTokens: 128000, dshMaxOutputTokens: 64000,
+    claudeMaxOutputTokens: 128000, outputDirectory: 'opencode-output',
+  };
+  const overrides = {
+    engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null, claudeModel: null, claudeEffort: null,
+    opencodeMaxOutputTokens: null, dshMaxOutputTokens: null, claudeMaxOutputTokens: null,
+  };
+  const state = {
+    conversationId, workspace, title: '示例会话', updatedAt: 1, saved: true, inherited, overrides,
+    effective: { enabled: true, engine: 'opencode' },
+  };
+  const editor = conversationEditor(async (name, args) => {
+    calls.push(name + ':' + (args.action ?? args.engine ?? ''));
+    if (name === 'opencode_list_models' && args.engine === 'dsh') return {
+      models: ['demo/route/flash'], names: { 'demo/route/flash': '中文名称' }, defaultModel: 'demo/route/flash',
+    };
+    if (name === 'opencode_list_models') return { models: ['demo/a'], names: { 'demo/a': '中文模型' }, variants: { 'demo/a': ['max'] } };
+    if (name === 'opencode_conversation' && args.action === 'list') return {
+      conversations: [{ conversationId, workspace, title: '示例会话', updatedAt: 1, saved: true }],
+    };
+    assert.equal(name, 'opencode_conversation');
+    assert.equal(args.action, 'read');
+    assert.equal(args.conversationId, conversationId);
+    return state;
+  }, feedback, () => {});
+  editor.reset('panel');
+  await get('scope-conversation').listeners.click();
+  get('conversation-id').value = conversationId;
+  await get('conversation-load').listeners.click();
+  await flush();
+  get('conversation-model').value = 'demo/a';
+  get('conversation-model').listeners.change();
+  get('conversation-variant').value = 'max';
+  get('conversation-variant').listeners.change();
+  get('conversation-engine').value = 'dsh';
+  get('conversation-engine').listeners.change();
+  await flush();
+  get('conversation-dsh-model').value = 'demo/route/flash';
+  get('conversation-dsh-model').listeners.change();
+  get('conversation-dsh-effort').value = 'high';
+  get('conversation-dsh-effort').listeners.change();
+  get('conversation-dsh-team').checked = false;
+  get('conversation-dsh-team').listeners.change();
+  get('conversation-output-tokens').value = '32000';
+  get('conversation-output-tokens').listeners.input();
+  const count = calls.length;
+  for (const language of ['en', 'zh-CN']) {
+    setLanguage(language);
+    editor.relocalize();
+    assert.equal(get('conversation-output-tokens').value, '32000');
+    assert.equal(get('conversation-model').value, 'demo/a');
+    assert.equal(get('conversation-variant').value, 'max');
+    assert.equal(get('conversation-name').textContent, '中文模型');
+    assert.equal(get('conversation-engine').value, 'dsh');
+    assert.equal(get('conversation-engine-inherit').textContent,
+      (language === 'en' ? 'Inherit · ' : '继承上级 · ') + 'OpenCode');
+    assert.equal(get('conversation-engine-tip-title').textContent, language === 'en' ? 'Split up the work' : '分工协作');
+    assert.match(get('conversation-engine-tip-body').textContent, language === 'en' ? /Agent teams/ : /智能体团队协作/);
+    assert.equal(get('conversation-dsh-model').value, 'demo/route/flash');
+    assert.equal(get('conversation-dsh-model').title, '中文名称 · demo/route/flash');
+    assert.equal(get('conversation-dsh-model').items[0].textContent,
+      (language === 'en' ? 'Inherit from project or global' : '继承上级模型') + ' · 中文名称 · demo/route/flash');
+    assert.equal(get('conversation-dsh-team').checked, false);
+    assert.equal(get('conversation-dsh-effort').value, 'high');
+    assert.match(get('conversation-effective').textContent, language === 'en' ? /Unsaved.*High.*Team Off/ : /待保存.*High.*团队 关闭/);
+    assert.match(get('conversation-workspace').textContent, language === 'en' ? /^Workspace: / : /^关联工作区：/);
+    assert.ok(get('conversation-list').items[1].textContent.startsWith(
+      (language === 'en' ? 'Configured · ' : '已配置 · ') + '示例会话'));
   }
   assert.equal(calls.length, count);
 });

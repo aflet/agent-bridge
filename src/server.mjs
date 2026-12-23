@@ -9,6 +9,7 @@ import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
 import { listClaudeModels } from './acp.mjs';
 import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
+import { conversationStore } from './conversations.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
 import { listModels, modelCatalog, modelChoices, selfCheck } from './diagnostics.mjs';
@@ -117,7 +118,64 @@ const overridesSchema = z.object({
   ...harnessSchema.shape,
   verifier: verifierSchema.nullable().optional(),
 });
+const conversationOverridesSchema = z.object({
+  engine: engineSchema.nullable().optional(),
+  model: modelSchema.nullable().optional(),
+  dshModel: z.string().refine((value) => value === '' || isDshModel(value), '无效的 Harness 模型标识。').nullable().optional(),
+  dshEffort: z.enum(['off', 'low', 'high', 'max']).nullable().optional(),
+  dshTeam: z.boolean().nullable().optional(),
+  claudeModel: z.string().refine(isClaudeModel, 'Claude Code 模型标识无效。').nullable().optional(),
+  claudeEffort: z.enum(['default', ...claudeEfforts]).nullable().optional(),
+  ...tokenFields(tokenCount.nullable().optional()),
+});
 const projects = projectStore(dataRoot, overridesSchema.extend({ dshTeam: storedTeam }), globalSettings);
+const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+function conversationBase(workspace) {
+  if (workspace) {
+    try {
+      const directory = localDirectory(workspace);
+      const project = projects.get(directory);
+      return { workspace: directory, global: project.global, overrides: project.overrides, effective: project.effective };
+    } catch { /* Fall back to global defaults for an unavailable workspace. */ }
+  }
+  const global = globalSettings();
+  return { workspace: '', global, overrides: null };
+}
+const conversations = conversationStore(dataRoot, conversationOverridesSchema, conversationBase);
+function sessionPath(conversationId) {
+  return path.join(dataRoot, 'sessions', conversationId.toLowerCase() + '.json');
+}
+function readSessionRecord(conversationId) {
+  try {
+    const file = sessionPath(conversationId);
+    if (existsSync(file)) {
+      const record = readJson(file);
+      if (record && typeof record === 'object') return record;
+    }
+  } catch { /* Session metadata is best effort. */ }
+  return null;
+}
+function syncConversationSession(conversationId, workspace, prompt = '') {
+  if (typeof conversationId !== 'string' || !uuidPattern.test(conversationId)) return;
+  try {
+    const id = conversationId.toLowerCase();
+    const file = sessionPath(id);
+    const previous = readSessionRecord(id) ?? {};
+    const text = typeof prompt === 'string' ? prompt.trim() : '';
+    const firstLine = (text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '').slice(0, 80);
+    const now = Date.now();
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeJson(file, {
+      ...previous,
+      conversationId: id,
+      workspace: workspace || previous.workspace || '',
+      title: previous.title || firstLine,
+      lastPrompt: text || previous.lastPrompt || '',
+      firstSeenAt: Number.isFinite(previous.firstSeenAt) ? previous.firstSeenAt : now,
+      updatedAt: now,
+    });
+  } catch { /* Session metadata is best effort. */ }
+}
 const repairTools = createRepairTools({ dataRoot });
 repairTools.restore();
 
@@ -647,6 +705,57 @@ registerAppTool(server, 'opencode_project', {
   return respond('项目设置', { structuredContent: settings });
 }));
 
+async function recentConversationJobs() {
+  const records = [];
+  if (!existsSync(jobsRoot)) return records;
+  try {
+    for await (const entry of await opendir(jobsRoot)) {
+      if (!entry.isDirectory() || !ticketSchema.safeParse(entry.name).success) continue;
+      try {
+        const task = readJson(path.join(jobsRoot, entry.name, 'task.json'));
+        if (typeof task.conversationId !== 'string') continue;
+        let updatedAt = Number.isFinite(task.createdAt) ? task.createdAt : 0;
+        try {
+          const state = readJson(path.join(jobsRoot, entry.name, 'result.json'));
+          if (Number.isFinite(state.finishedAt)) updatedAt = Math.max(updatedAt, state.finishedAt);
+        } catch { /* Keep the task creation time when no result exists. */ }
+        records.push({ conversationId: task.conversationId, workspace: task.workspace, plan: task.plan,
+          createdAt: task.createdAt, updatedAt });
+      } catch { /* Skip an unreadable task record. */ }
+    }
+  } catch { /* Return whatever records were readable. */ }
+  records.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  return records.slice(0, 100);
+}
+
+registerAppTool(server, 'opencode_conversation', {
+  description: 'View, save or reset settings for one Antigravity conversation. Conversation overrides inherit from project and global defaults.',
+  inputSchema: {
+    panel: ticketSchema, action: z.enum(['list', 'read', 'save', 'reset']),
+    conversationId: z.uuid().transform((id) => id.toLowerCase()).optional(),
+    workspace: z.string().trim().min(1).optional(),
+    overrides: conversationOverridesSchema.optional(),
+  },
+  annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  _meta: appOnly,
+}, handle(async ({ panel, action, conversationId, workspace, overrides }) => {
+  requirePanel(panel);
+  if (action === 'list') {
+    return respond('本机会话', { structuredContent: { conversations: conversations.list(await recentConversationJobs()) } });
+  }
+  if (!conversationId) throw new Error('请提供会话编号。');
+  if (action === 'save' && !overrides) throw new Error('请提供要保存的会话配置。');
+  const session = readSessionRecord(conversationId);
+  const targetWorkspace = workspace || session?.workspace;
+  const meta = {};
+  if (targetWorkspace) meta.workspace = targetWorkspace;
+  if (session?.title) meta.title = session.title;
+  if (Number.isFinite(session?.firstSeenAt)) meta.firstSeenAt = session.firstSeenAt;
+  const settings = action === 'read' ? conversations.get(conversationId, { workspace })
+    : conversations.save(conversationId, action === 'reset' ? null : overrides, meta);
+  return respond('会话设置', { structuredContent: settings });
+}));
+
 registerAppTool(server, 'opencode_tasks', {
   description: 'View running and queued tasks or set the local concurrency limit.',
   inputSchema: { panel: ticketSchema, limit: z.number().int().min(1).max(maxLimit).optional() },
@@ -837,17 +946,22 @@ registerAppTool(server, 'opencode_job_retry', {
     const project = projects.get(workspace, { engine });
     if (!project.global.enabled) throw new Error('Orchestrator模式已关闭。请在执行器设置中开启后重试。');
     if (project.overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
+    const conversationId = typeof previous.conversationId === 'string' && uuidPattern.test(previous.conversationId)
+      ? previous.conversationId.toLowerCase() : '';
     const plan = handoffPlan(previous);
+    if (conversationId) syncConversationSession(conversationId, workspace, plan);
     if (!plan.trim()) throw new Error('未找到原始交接方案，请重新委托。');
+    const conversation = conversationId ? conversations.get(conversationId, { workspace, engine }) : null;
+    const base = conversation ? conversation.effective : project.effective;
     // Only the model and engine-specific options follow the explicit switch.
     // Never pick up a newly configured output path or additional commands.
-    const selection = engine === previous.engine ? previous : project.effective;
+    const selection = engine === previous.engine ? previous : base;
     const model = engine === 'opencode' ? modelSchema.parse(selection.model ?? '') : '';
     const outputDirectory = path.resolve(workspace, previous.outputDirectory || defaultOutputDirectory);
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
     const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
-      maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? project.effective.maxOutputTokens),
+      maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? base.maxOutputTokens),
       ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
       ...(engine === 'claude' && claudeSchema.parse(selection)),
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
@@ -913,18 +1027,25 @@ function handoffResult(text, ticket = null) {
 const handoffSchema = z.object({
   workspace: plannedRequest.workspace,
   requestId: plannedRequest.requestId.optional().describe('本轮委托的唯一编号。仅在重试同一次交接时复用，新任务请使用新编号。未提供时每次独立执行。'),
+  conversationId: z.uuid().transform((id) => id.toLowerCase()).optional().describe('由 Antigravity 钩子填写，不需要模型提供。'),
   plan: z.string().trim().min(1).describe('简述目标、交付和限制。每项写一行「验收：条件」。可直接核对时用 文件=路径、产物数=N、包含=路径 | 原文、不含=路径 | 原文、命令=原命令。只用已授权的命令，路径相对工作目录，@ 指唯一产物。'),
 });
 
 function dispatchHandoff({ workspace, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
+  const conversation = typeof conversationId === 'string' && uuidPattern.test(conversationId)
+    ? conversationId.toLowerCase() : '';
   const planned = reviewOwner && localDirectory(workspace);
+  if (conversation) syncConversationSession(conversation, planned || workspace, plan);
   if (planned) {
     const ticket = jobTicket({ workspace: planned, requestId, reviewOwner });
     if (existsSync(path.join(jobsRoot, ticket, 'decision'))) return { ticket };
   }
   if (!autoExecute()) return { message: 'Orchestrator模式已关闭。请由当前 Antigravity 会话按自身权限直接完成任务和验证，完成后汇报结果。' };
   const absolute = planned || localDirectory(workspace);
-  const config = projects.get(absolute).effective;
+  if (conversation) syncConversationSession(conversation, absolute, plan);
+  const config = conversation
+    ? conversations.get(conversation, { workspace: absolute }).effective
+    : projects.get(absolute).effective;
   if (!config.enabled) return { message: '该项目已暂停委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
   const fileDelivery = isDeliveryRequestId(requestId);
   let outputDirectory = path.resolve(absolute, config.outputDirectory || defaultOutputDirectory);
@@ -938,7 +1059,7 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
       ...(managedChecks ?? []), { name: '项目检查', ...config.verifier },
     ]);
   }
-  const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId,
+  const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier, conversationId: conversation || conversationId,
     maxOutputTokens: config.maxOutputTokens,
     ...engineOptions(config.engine, config),
     fileDelivery, handoffSource, reviewOwner, managedChecks };

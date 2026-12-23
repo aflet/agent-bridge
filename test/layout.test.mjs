@@ -18,6 +18,7 @@ const browser = [
 // No tool requests leave these frames. Test both host themes in one browser.
 function simulate(html, version, keepOpen) {
   const workspace = 'D:\\projects\\示例工程';
+  const conversationId = '12345678-1234-4123-8123-123456789abc';
   const job = {
     ticket: 'local-demo', engine: 'dsh', plan: '检查项目构建并整理运行结果', workspace, status: 'done',
     summary: '[SUCCESS] 已完成项目检查。\n[WARNING] 本次未连接外部服务。',
@@ -126,6 +127,51 @@ function simulate(html, version, keepOpen) {
         send({ id: msg.id, result: { content: [], structuredContent: { text: preview } } });
         return;
       }
+      if (msg.params.name === 'opencode_conversation') {
+        const { action, overrides } = msg.params.arguments;
+        const inherited = {
+          enabled: true, engine: info.engine ?? 'opencode',
+          model: 'studio/auto/flash-preview-v1.0#max',
+          dshModel: info.dshModel ?? null, dshEffort: info.dshEffort ?? 'low', dshTeam: info.dshTeam ?? null,
+          claudeModel: info.claudeModel ?? null, claudeEffort: info.claudeEffort ?? null,
+          opencodeMaxOutputTokens: 128000, dshMaxOutputTokens: 128000, claudeMaxOutputTokens: 128000,
+          outputDirectory: '',
+        };
+        const previous = info.conversationOverrides ?? {
+          engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null,
+          claudeModel: null, claudeEffort: null, opencodeMaxOutputTokens: null, dshMaxOutputTokens: null,
+          claudeMaxOutputTokens: null,
+        };
+        if (action === 'list') {
+          send({ id: msg.id, result: { content: [], structuredContent: {
+            conversations: [{ conversationId, workspace, title: '示例会话', updatedAt: Date.now(),
+              saved: Boolean(info.conversationOverrides) }],
+          } } });
+          return;
+        }
+        if (action === 'save') info.conversationOverrides = { ...previous, ...overrides };
+        if (action === 'reset') info.conversationOverrides = undefined;
+        const overridesState = info.conversationOverrides ?? {
+          engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null,
+          claudeModel: null, claudeEffort: null, opencodeMaxOutputTokens: null, dshMaxOutputTokens: null,
+          claudeMaxOutputTokens: null,
+        };
+        const engine = overridesState.engine || inherited.engine;
+        const saved = Boolean(info.conversationOverrides);
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          conversationId, workspace, title: '示例会话', updatedAt: Date.now(), saved,
+          inherited, overrides: overridesState,
+          effective: {
+            enabled: inherited.enabled, engine,
+            model: engine === 'opencode' ? overridesState.model ?? inherited.model : '',
+            maxOutputTokens: 128000,
+            ...(engine === 'dsh' && { dshEffort: overridesState.dshEffort ?? inherited.dshEffort,
+              dshTeam: overridesState.dshTeam ?? inherited.dshTeam }),
+            outputDirectory: '',
+          },
+        } } });
+        return;
+      }
       if (msg.params.name === 'opencode_project' && msg.params.arguments.action === 'read') {
         send({ id: msg.id, result: { content: [], structuredContent: {
           workspace, global: { ...data.opencode_switch, engine: info.engine, dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam },
@@ -150,7 +196,7 @@ function simulate(html, version, keepOpen) {
         } } });
         return;
       }
-      if (msg.params.name === 'opencode_list_models' && ['dsh', 'claude'].includes(info.engine)) errors.push('unexpected OpenCode lookup');
+      if (msg.params.name === 'opencode_list_models' && ['dsh', 'claude'].includes(info.engine) && !msg.params.arguments.workspace) errors.push('unexpected OpenCode lookup');
       if (info.credentialFailure && (msg.params.name === 'opencode_job_retry' ||
           (msg.params.name === 'opencode_job_status' && msg.params.arguments.ticket === retryTicket))) {
         send({ id: msg.id, result: { content: [], structuredContent: {
@@ -207,12 +253,12 @@ function simulate(html, version, keepOpen) {
       errors.push('theme ' + el.width);
   };
   const tipHeights = new Map();
-  function verifyTip(el, title, detail, project = false) {
-    const id = project ? 'project-engine-tip' : 'engine-tip';
-    const selector = byId(el, project ? 'project-engine' : 'execution-engine');
+  function verifyTip(el, title, detail, project = false, conversation = false) {
+    const id = conversation ? 'conversation-engine-tip' : project ? 'project-engine-tip' : 'engine-tip';
+    const selector = byId(el, conversation ? 'conversation-engine' : project ? 'project-engine' : 'execution-engine');
     const tip = byId(el, id);
     verify(el, id);
-    if (!project && el.contentDocument.documentElement.lang === 'zh-CN') {
+    if (!project && !conversation && el.contentDocument.documentElement.lang === 'zh-CN') {
       if (!tipHeights.has(el)) tipHeights.set(el, tip.offsetHeight);
       if (tip.offsetHeight !== tipHeights.get(el)) errors.push('engine tip height ' + el.width);
     }
@@ -441,6 +487,112 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'project-dsh-team').checked) errors.push('team reset');
       if (!byId(el, 'project-engine').selectedOptions[0].textContent.includes('DeepSeek Harness'))
         errors.push('project inheritance');
+    }
+    for (const el of panels) byId(el, 'scope-conversation').click();
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-list');
+      verify(el, 'conversation-refresh');
+      verify(el, 'conversation-id');
+      byId(el, 'conversation-id').value = conversationId;
+      byId(el, 'conversation-load').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-editor');
+      verify(el, 'conversation-engine');
+      verifyTip(el, '分工协作', '智能体团队协作', false, true);
+      verify(el, 'conversation-output-tokens');
+      verify(el, 'conversation-effective');
+      verify(el, 'conversation-workspace');
+      verify(el, 'conversation-save');
+      verify(el, 'conversation-reset');
+      if (byId(el, 'conversation-engine').value !== '') errors.push('conversation inherited engine');
+      if (!byId(el, 'conversation-engine-inherit').textContent.includes('DeepSeek Harness')) errors.push('conversation engine label');
+      verify(el, 'conversation-dsh-note');
+      verify(el, 'conversation-dsh-model');
+      verify(el, 'conversation-dsh-model-info');
+      verify(el, 'conversation-dsh-effort');
+      verify(el, 'conversation-dsh-team');
+      if (!byId(el, 'conversation-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/'))
+        errors.push('conversation Harness inheritance');
+      const model = byId(el, 'conversation-dsh-model');
+      model.selectedIndex = 2;
+      model.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-dsh-model-info');
+      if (!byId(el, 'conversation-dsh-model-info').textContent.includes('provider/long-model-name'))
+        errors.push('conversation Harness selection');
+      const effort = byId(el, 'conversation-dsh-effort');
+      effort.value = 'max';
+      effort.dispatchEvent(new Event('change'));
+      byId(el, 'conversation-dsh-team').click();
+      verify(el, 'conversation-effective');
+      byId(el, 'conversation-engine').value = 'opencode';
+      byId(el, 'conversation-engine').dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-opencode');
+      verify(el, 'conversation-model');
+      verify(el, 'conversation-variant');
+      const model = byId(el, 'conversation-model');
+      if (model.options.length < 3 || !byId(el, 'conversation-model').options[2].textContent.includes('studio/auto/'))
+        errors.push('conversation OpenCode model defaults');
+      model.value = 'studio/auto/flash-preview-v1.0';
+      model.dispatchEvent(new Event('change'));
+      const variant = byId(el, 'conversation-variant');
+      variant.value = 'max';
+      variant.dispatchEvent(new Event('change'));
+      if (!byId(el, 'conversation-selection').textContent.includes('Flash Preview')) errors.push('conversation OpenCode selection');
+      if (!byId(el, 'conversation-effective').textContent.includes('studio/auto/')) errors.push('conversation OpenCode preview');
+      byId(el, 'conversation-engine').value = 'dsh';
+      byId(el, 'conversation-engine').dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-dsh-model-info');
+      if (!byId(el, 'conversation-dsh-model-info').textContent.includes('provider/long-model-name'))
+        errors.push('conversation engine switch kept model');
+      verifyTip(el, '分工协作', '智能体团队协作', false, true);
+    }
+    for (const el of panels) {
+      const language = byId(el, 'ui-language');
+      language.value = 'en';
+      language.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-settings');
+      verify(el, 'conversation-engine');
+      verifyTip(el, 'Split up the work', 'Agent teams', false, true);
+      verify(el, 'conversation-dsh-model');
+      verify(el, 'conversation-dsh-effort');
+      verify(el, 'conversation-dsh-team');
+      verify(el, 'conversation-output-tokens');
+      verify(el, 'conversation-effective');
+      if (!byId(el, 'conversation-engine-inherit').textContent.includes('Inherit')) errors.push('conversation English inherit');
+      if (!byId(el, 'conversation-dsh-model').options[0].textContent.includes('Inherit'))
+        errors.push('conversation English model inherit');
+      if (!byId(el, 'conversation-dsh-model-info').textContent.includes('provider/long-model-name'))
+        errors.push('conversation language kept model');
+      if (!byId(el, 'conversation-effective').textContent.includes('Unsaved')) errors.push('conversation English preview');
+      if (!byId(el, 'conversation-workspace').textContent.startsWith('Workspace: ')) errors.push('conversation English workspace');
+    }
+    for (const el of panels) {
+      const language = byId(el, 'ui-language');
+      language.value = 'zh-CN';
+      language.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'conversation-settings');
+      if (byId(el, 'conversation-engine').value !== 'dsh') errors.push('conversation language kept engine');
+      if (!byId(el, 'conversation-dsh-model-info').textContent.includes('provider/long-model-name'))
+        errors.push('conversation Chinese kept model');
+      if (!byId(el, 'conversation-engine-inherit').textContent.includes('继承上级')) errors.push('conversation Chinese inherit');
     }
     for (const [id, expected] of [['nav-tasks', 'task-list'],
       ['nav-history', 'history-list'], ['nav-diagnostics', 'run-check']]) {
