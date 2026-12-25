@@ -15,7 +15,7 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const script = fs.readFileSync(new URL('../scripts/package.ps1', import.meta.url), 'utf8');
 const block = script.match(/\$files = @\(([^)]+)\)/)[1].replace('$doc', "'Agent Bridge 安装与使用.md'");
 const files = Array.from(block.matchAll(/'([^']+)'/g), ([, file]) => file);
-assert.equal(files.length, 19);
+assert.equal(files.length, 20);
 
 // Small synthetic fixtures only. No build or package script is executed.
 function zip({ patch = () => {}, list = files, info = manifest(version) } = {}) {

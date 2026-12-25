@@ -14,10 +14,27 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   const s = scenario(t);
   const a = await s.start();
   const tools = (await a.client.listTools()).tools;
-  assert.equal(tools.length, 20);
+  assert.equal(tools.length, 23);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_update')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_environment_repair')?._meta.ui.visibility, ['model']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_prepare_ai_repair')?._meta.ui.visibility, ['app']);
+  const openPanel = tools.find((tool) => tool.name === 'opencode_open_panel');
+  assert.deepEqual(openPanel?._meta['com.google.antigravity/ui'].entrypoints.map((entry) => entry.type), ['aux_pane', 'global']);
+  assert.deepEqual(openPanel?.inputSchema.required ?? [], []);
+  assert.ok(openPanel?.inputSchema.properties.conversationId);
+  assert.ok(openPanel?.inputSchema.properties.workspace);
+  const presetTool = tools.find((tool) => tool.name === 'opencode_preset');
+  assert.deepEqual(presetTool?._meta.ui.visibility, ['app']);
+  assert.equal(presetTool?._meta.ui.resourceUri, 'ui://opencode-executor/status.html');
+  const jobSessionConfig = tools.find((tool) => tool.name === 'opencode_job_session_config');
+  assert.deepEqual(jobSessionConfig?._meta.ui.visibility, ['app']);
+  assert.equal(jobSessionConfig?._meta.ui.resourceUri, 'ui://opencode-executor/status.html');
+  const sessionConfig = tools.find((tool) => tool.name === 'opencode_session_config');
+  assert.deepEqual(sessionConfig?._meta.ui.visibility, ['model']);
+  assert.equal(sessionConfig?._meta.ui.resourceUri, 'ui://opencode-executor/status.html');
+  assert.equal(sessionConfig?.annotations.readOnlyHint, true);
+  assert.ok(sessionConfig?.inputSchema.properties.proposedPresetId);
+  assert.ok(sessionConfig?.inputSchema.properties.proposedPresetName);
   for (const name of ['opencode_history', 'opencode_self_check', 'opencode_repair', 'opencode_log_policy', 'opencode_job_retry',
     'opencode_project', 'opencode_conversation', 'opencode_tasks', 'opencode_jobs_stop', 'opencode_delegate']) {
     assert.deepEqual(tools.find((tool) => tool.name === name)?._meta.ui.visibility, ['app']);

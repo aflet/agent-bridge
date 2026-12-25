@@ -20,9 +20,9 @@ const eager = 'mcp_opencode-executor_runner_opencode_delegate';
 const planned = 'mcp_opencode-executor_runner_opencode_execute_plan';
 const stop = { terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false };
 
-function session(s, lastUserInput = htmlPrompt, work = s.workspace) {
+function session(s, lastUserInput = htmlPrompt, work = s.workspace, host = s.appData ?? path.join(s.data, 'host')) {
   const conversationId = randomUUID();
-  const transcriptPath = path.join(s.appData ?? path.join(s.data, 'host'), 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  const transcriptPath = path.join(host, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
   const fields = { conversationId, cwd: work, workspacePaths: work ? [work] : [], transcriptPath, lastUserInput };
   async function event(hookEventName, details = {}, input = {}) {
     const payload = { ...fields, hookEventName, ...details };
@@ -46,7 +46,7 @@ function session(s, lastUserInput = htmlPrompt, work = s.workspace) {
   function start(initialNumSteps = 1) {
     return event('PreInvocation', { invocationNum: 0, initialNumSteps });
   }
-  return { event, log, start };
+  return { event, log, start, conversationId, transcriptPath };
 }
 
 function calls(workspace) {
@@ -297,6 +297,43 @@ test('同一会话的新用户回合重新编排，同一轮的工程执行编�
   assert.equal((await turn()).overwrite.requestId, first.requestId);
   chat.log([user, { type: 'PLANNER_RESPONSE', content: '已交接' }, user]);
   assert.notEqual((await turn()).overwrite.requestId, first.requestId);
+});
+
+test('Windows 下 .gemini 目录联接可读取 transcript、提取标题并生成稳定编号，越界联接仍被拦截', windows, async (t) => {
+  const s = scenario(t);
+  fs.writeFileSync(path.join(s.data, 'preferences.json'), '{"autoExecute":true}');
+  const host = path.join(s.data, 'host');
+  fs.mkdirSync(host, { recursive: true });
+  const gemini = path.join(s.workspace, '.gemini');
+  fs.symlinkSync(host, gemini, 'junction');
+  const chat = session(s, htmlPrompt, s.workspace, gemini);
+  chat.log([
+    { type: 'USER_INPUT', content: '联接会话标题' },
+    { type: 'USER_INPUT', content: htmlPrompt },
+  ]);
+  const toolCall = { name: planned, args: { plan: { goal: htmlPrompt, steps: ['生成单页页面'] } } };
+  const first = await chat.event('PreToolUse', { toolCall });
+  const second = await chat.event('PreToolUse', { toolCall });
+  assert.equal(first.decision, 'allow');
+  assert.match(first.overwrite.requestId, /^file-delivery-v1-[a-f0-9]{64}$/);
+  assert.equal(second.overwrite.requestId, first.overwrite.requestId);
+  const saved = read(path.join(s.data, 'sessions', chat.conversationId.toLowerCase() + '.json'));
+  assert.equal(saved.title, '联接会话标题');
+
+  const outside = path.join(s.data, 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'transcript.jsonl'), [
+    { step_index: 0, status: 'DONE', type: 'USER_INPUT', content: '越界标题' },
+    { step_index: 1, status: 'DONE', type: 'USER_INPUT', content: htmlPrompt },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const escaped = session(s, htmlPrompt);
+  fs.mkdirSync(path.dirname(path.dirname(escaped.transcriptPath)), { recursive: true });
+  fs.symlinkSync(outside, path.dirname(escaped.transcriptPath), 'junction');
+  const blocked = await escaped.event('PreToolUse', { toolCall });
+  assert.equal(blocked.decision, 'allow');
+  assert.equal(blocked.overwrite.requestId, undefined);
+  const escapedSaved = read(path.join(s.data, 'sessions', escaped.conversationId.toLowerCase() + '.json'));
+  assert.notEqual(escapedSaved.title, '越界标题');
 });
 
 test('已标注的文件交付需要实际存在于工作区的产物，空成功报告与外部文件都无法通过', windows, (t) => {

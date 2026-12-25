@@ -4,6 +4,7 @@ import { dshModelPicker } from './dsh-model-view.mjs';
 
 const levels = { off: 'Off', low: 'Low', high: 'High', max: 'Max' };
 const zh = { off: '关闭', low: '低', high: '高', max: '最大' };
+const inheritMarker = '@inherit';
 const followHarness = () => t('跟随 Harness', 'Harness default');
 const effortLabel = (value) => Object.hasOwn(levels, value)
   ? t(zh[value] + '（' + levels[value] + '）', levels[value]) : followHarness();
@@ -18,7 +19,7 @@ export function describeHarness(item) {
 
 // Each field is independently nullable. In particular, false explicitly disables teams.
 export function dshSelection({ dshModel = null, dshEffort = null, dshTeam = null } = {}) {
-  return { dshModel: dshModel || null, dshEffort, dshTeam };
+  return { dshModel: dshModel ?? null, dshEffort: dshEffort ?? null, dshTeam: dshTeam ?? null };
 }
 
 export function sameDsh(a, b) {
@@ -39,16 +40,24 @@ export function dshPicker(scope, onChange, request) {
   const effort = byId('effort');
   const toggle = byId('team');
   const scoped = scope !== 'execution';
+  const conversationScope = scope === 'conversation' || scope === 'session';
+  const inheritLabel = () => conversationScope ? t('继承上级', 'Inherit') : t('继承全局', 'Inherit');
   const resetTeam = scoped ? byId('team-default') : null;
-  let team, follow, defaults;
+  let team, follow, followDefault, defaults;
 
   function relocalize() {
     model.relocalize();
-    const value = effort.value ?? '';
-    follow = new Option(followHarness(), '');
-    effort.replaceChildren(follow, ...Object.keys(levels).map((id) => new Option(effortLabel(id), id)));
-    effort.value = value;
+    const previous = effort.value;
+    follow = new Option(followHarness(), conversationScope ? inheritMarker : '');
+    followDefault = conversationScope
+      ? new Option(t('跟随 Harness 默认', 'Harness default'), 'default') : undefined;
+    effort.replaceChildren(follow, ...(followDefault ? [followDefault] : []),
+      ...Object.keys(levels).map((id) => new Option(effortLabel(id), id)));
+    effort.value = conversationScope
+      ? (previous === '' || previous === undefined || previous === null ? inheritMarker : previous)
+      : (previous ?? '');
     if (defaults) inherit(defaults);
+    else if (team !== undefined) selectTeam(team);
   }
   relocalize();
 
@@ -59,7 +68,11 @@ export function dshPicker(scope, onChange, request) {
   }
 
   effort.addEventListener('change', () => {
-    if (!effort.disabled) return onChange({ dshEffort: effort.value || null });
+    if (effort.disabled) return;
+    if (conversationScope) {
+      return onChange({ dshEffort: effort.value === inheritMarker ? null : (effort.value || null) });
+    }
+    return onChange({ dshEffort: effort.value || null });
   });
   toggle.addEventListener('change', () => {
     if (toggle.disabled) return;
@@ -74,7 +87,8 @@ export function dshPicker(scope, onChange, request) {
 
   function render({ dshModel, dshEffort, dshTeam }) {
     model.render(dshModel);
-    if (effort.value !== (dshEffort ?? '')) effort.value = dshEffort ?? '';
+    const encoded = conversationScope ? (dshEffort == null ? inheritMarker : dshEffort) : (dshEffort ?? '');
+    if (effort.value !== encoded) effort.value = encoded;
     selectTeam(dshTeam);
   }
 
@@ -89,18 +103,32 @@ export function dshPicker(scope, onChange, request) {
   function inherit(global) {
     defaults = global;
     model.inherit(global.dshModel);
-    const label = scope === 'conversation' ? t('继承上级', 'Inherit') : t('继承全局', 'Inherit');
-    follow.textContent = label + ' · ' + effortLabel(global.dshEffort);
+    follow.textContent = inheritLabel() + ' · ' + effortLabel(global.dshEffort);
+    if (followDefault) followDefault.textContent = t('跟随 Harness 默认', 'Harness default');
     selectTeam(team);
   }
 
   function describe(global) {
-    const selected = model.value() || global.dshModel;
-    return (selected ? selected + ' · ' : '') + t('推理 ', 'Reasoning ') + effortLabel(effort.value || global.dshEffort) +
+    const ownModel = model.value();
+    const selected = conversationScope
+      ? (ownModel === null ? global.dshModel : ownModel)
+      : (ownModel || global.dshModel);
+    let effortValue;
+    if (conversationScope) {
+      effortValue = effort.value === inheritMarker ? global.dshEffort : (effort.value || 'default');
+    } else {
+      effortValue = effort.value || global.dshEffort;
+    }
+    return (selected ? selected + ' · ' : '') + t('推理 ', 'Reasoning ') + effortLabel(effortValue) +
       t(' · 团队 ', ' · Team ') + teamLabel(team ?? global.dshTeam ?? nativeTeam);
   }
 
-  const value = () => ({ dshModel: model.value(), dshEffort: effort.value || null, dshTeam: team });
+  const value = () => {
+    const dshEffort = conversationScope
+      ? (effort.value === inheritMarker ? null : (effort.value || null))
+      : (effort.value || null);
+    return { dshModel: model.value(), dshEffort, dshTeam: team };
+  };
   function reset() {
     nativeTeam = false;
     model.reset();

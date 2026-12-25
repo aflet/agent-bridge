@@ -47,7 +47,7 @@ test('插件信息、推荐指令和组件摘要为英文，概览保留中文�
   assert.match(overview, /DeepSeek Harness/);
   assert.doesNotMatch(overview, /opencode_(?:execute|await|delegate)/);
 
-  for (const file of ['skills/opencode-execute/SKILL.md', 'rules/opencode-delegation.md']) {
+  for (const file of ['skills/opencode-execute/SKILL.md', 'skills/bridge-session/SKILL.md', 'rules/opencode-delegation.md']) {
     const text = fs.readFileSync(path.join(plugin, file), 'utf8');
     const header = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
     assert.ok(header, file);
@@ -100,8 +100,13 @@ test('插件、依赖锁、文档、服务与卡片版本一致，入口配置�
   assert.equal(hook.hooks[0].command, 'node ./scripts/default-routing.mjs');
   const delivery = read(path.join(plugin, 'hooks.json'))['opencode-file-delivery'];
   assert.equal(delivery.PreInvocation[0].command, 'node ./bundle/file-delivery-hook.mjs');
+  assert.equal(delivery.SessionStart[0].command, 'node ./bundle/file-delivery-hook.mjs');
+  assert.equal(delivery.SessionStart[0].timeout, 10);
   assert.equal(delivery.Stop, undefined);
   assert.match('mcp_opencode-executor_runner_opencode_execute_plan', new RegExp(delivery.PreToolUse[0].matcher));
+  assert.match('mcp_opencode-executor_runner_opencode_session_config', new RegExp(delivery.PreToolUse[0].matcher));
+  assert.match('mcp_opencode-executor_runner_opencode_open_panel', new RegExp(delivery.PreToolUse[0].matcher));
+  assert.match('call_mcp_tool', new RegExp(delivery.PreToolUse[0].matcher));
   assert.equal(delivery.PreToolUse[0].hooks[0].command, 'node ./bundle/file-delivery-hook.mjs');
   if (packaged) assert.ok(fs.statSync(path.join(plugin, 'bundle/file-delivery-hook.mjs')).size > 0);
 });

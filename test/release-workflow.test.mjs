@@ -120,7 +120,7 @@ for (const version of ['4.4.0', '4.4.0-rc.1', '4.4.0-beta.12']) {
 // package.ps1 runs this suite again on the extracted ZIP before the release
 // workflow can stage it. Keep the archive free of development and CI files.
 if (process.env.OPENCODE_TEST_PLUGIN) {
-  test('The release ZIP contains the 19 plugin files under opencode-executor', () => {
+  test('The release ZIP contains the 20 plugin files under opencode-executor', () => {
     const folder = process.env.OPENCODE_TEST_PLUGIN;
     assert.equal(path.basename(folder), 'opencode-executor');
     const files = fs.readdirSync(folder, { recursive: true })
@@ -130,6 +130,7 @@ if (process.env.OPENCODE_TEST_PLUGIN) {
       'plugin.json', 'mcp_config.json', 'hooks.json', 'assets/logo.svg',
       'bundle/server.mjs', 'bundle/worker.mjs', 'bundle/card.html', 'bundle/file-delivery-hook.mjs',
       'rules/opencode-delegation.md', 'scripts/default-routing.mjs', 'skills/opencode-execute/SKILL.md',
+      'skills/bridge-session/SKILL.md',
       'skills/opencode-execute/scripts/run-opencode.ps1', 'skills/opencode-execute/guard/index.js',
       'skills/opencode-execute/guard/test-writes.mjs', 'skills/opencode-execute/guard/dsh.mjs',
       'Agent Bridge 安装与使用.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt',

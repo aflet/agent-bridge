@@ -14,19 +14,20 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
     return sessions.get(panel) === session && session.expires > now();
   }
 
-  async function check(panel, workspace) {
+  async function check(panel, workspace, conversationId = '') {
     for (const [key, entry] of sessions) if (!current(key, entry)) sessions.delete(key);
     // A new inspection supersedes even an older inspection that is still running.
-    const session = { workspace, expires: now() + lifetime, actions: new Map(), aiActions: new Map() };
+    const session = { workspace, conversationId: conversationId || '', expires: now() + lifetime, actions: new Map(), aiActions: new Map() };
     sessions.set(panel, session);
     if (sessions.size > 64) sessions.delete(sessions.keys().next().value);
-    const scope = context(workspace);
+    const scope = context(workspace, conversationId || undefined);
     const report = await inspect(scope);
     if (!current(panel, session)) return report;
     session.engine = scope.engine;
     session.directory = scope.project?.workspace;
     session.issue = scope.issue?.id;
     session.language = scope.language;
+    session.conversationId = scope.conversation?.conversationId || conversationId || '';
     const failed = (id) => report.checks.some((item) => item.id === id && item.status === 'error');
     for (const item of report.checks) {
       if (scope.issue || item.status !== 'error' || !['cli', 'shell'].includes(item.id)) continue;
@@ -58,22 +59,24 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
     return report;
   }
 
-  function consume(panel, session, action, workspace) {
+  function consume(panel, session, action, workspace, conversationId = '') {
     if (!action || !current(panel, session)) throw new Error(expired);
     if (busy) throw new Error('正在修复环境，请等待完成后再检查。');
     // Consume before any await. A retry requires a fresh report and a new confirmation.
     sessions.delete(panel);
     if (workspace !== session.workspace) throw new Error(changed);
-    const scope = context(workspace);
-    if (scope.issue?.id !== session.issue || scope.engine !== session.engine || scope.project?.workspace !== session.directory) {
+    if ((conversationId || '') !== (session.conversationId || '')) throw new Error(changed);
+    const scope = context(workspace, conversationId || undefined);
+    if (scope.issue?.id !== session.issue || scope.engine !== session.engine || scope.project?.workspace !== session.directory ||
+        (scope.conversation?.conversationId || '') !== (session.conversationId || '')) {
       throw new Error(changed);
     }
   }
 
-  function prepare({ panel, token, workspace, confirm }) {
+  function prepare({ panel, token, workspace, conversationId, confirm }) {
     const session = sessions.get(panel);
     const action = confirm === true && session?.aiActions.get(token);
-    consume(panel, session, action, workspace);
+    consume(panel, session, action, workspace, conversationId);
     if (!action.plan) return { text: action.preview };
     // Only a confirmed path restoration or CLI installation gets a model-facing ID.
     const requestId = randomUUID();
@@ -88,19 +91,19 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
     for (const [panel, session] of sessions) {
       if (!session.pending || session.pending.requestId !== requestId) continue;
       const { action } = session.pending;
-      const result = await apply(panel, session, action, session.workspace);
+      const result = await apply(panel, session, action, session.workspace, session.conversationId || '');
       return repairOutcome(result, action.id, session.language);
     }
     throw new Error(expired);
   }
 
-  async function repair({ panel, token, workspace, confirm }) {
+  async function repair({ panel, token, workspace, conversationId, confirm }) {
     const session = sessions.get(panel);
-    return apply(panel, session, confirm === true && session?.actions.get(token), workspace);
+    return apply(panel, session, confirm === true && session?.actions.get(token), workspace, conversationId);
   }
 
-  async function apply(panel, session, action, workspace) {
-    consume(panel, session, action, workspace);
+  async function apply(panel, session, action, workspace, conversationId = session?.conversationId || '') {
+    consume(panel, session, action, workspace, conversationId);
     busy = true;
     sessions.clear();
     try {
@@ -113,11 +116,12 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
       invalidate();
       let report;
       try {
-        report = await check(panel, workspace);
+        report = await check(panel, workspace, conversationId);
       } catch {
         return { ok: false, message: result.message + ' 无法完成复检，请重新运行自检。' };
       }
-      const matches = report.engine === session.engine && report.project?.workspace === session.directory;
+      const matches = report.engine === session.engine && report.project?.workspace === session.directory &&
+        (report.conversation?.conversationId || '') === (session.conversationId || '');
       const passed = matches && report.checks.some((row) => row.id === action.id && row.status === 'ok');
       const message = result.message + (passed ? ' 该项复检已通过。'
         : matches ? ' 该项复检未通过，请查看解决步骤。' : ' 当前范围已改变，请重新检查。');

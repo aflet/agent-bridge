@@ -139,7 +139,7 @@ async function checkFiles(add, launcher, worker, pluginVersion) {
   if (path.basename(path.dirname(worker)) === 'bundle') {
     for (const file of ['mcp_config.json', 'hooks.json', 'bundle/server.mjs', 'bundle/card.html',
       'bundle/file-delivery-hook.mjs', 'rules/opencode-delegation.md', 'scripts/default-routing.mjs',
-      'skills/opencode-execute/SKILL.md', 'skills/opencode-execute/guard/index.js',
+      'skills/opencode-execute/SKILL.md', 'skills/bridge-session/SKILL.md', 'skills/opencode-execute/guard/index.js',
       'skills/opencode-execute/guard/test-writes.mjs', 'skills/opencode-execute/guard/dsh.mjs']) {
       required.push(path.join(root, file));
     }

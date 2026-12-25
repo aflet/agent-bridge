@@ -27,7 +27,8 @@ $files = @(
     'plugin.json', 'mcp_config.json', 'hooks.json', 'assets/logo.svg',
     'bundle/server.mjs', 'bundle/worker.mjs', 'bundle/card.html', 'bundle/file-delivery-hook.mjs',
     'rules/opencode-delegation.md', 'scripts/default-routing.mjs',
-    'skills/opencode-execute/SKILL.md', 'skills/opencode-execute/scripts/run-opencode.ps1',
+    'skills/opencode-execute/SKILL.md', 'skills/bridge-session/SKILL.md',
+    'skills/opencode-execute/scripts/run-opencode.ps1',
     'skills/opencode-execute/guard/index.js', 'skills/opencode-execute/guard/test-writes.mjs',
     'skills/opencode-execute/guard/dsh.mjs',
     $doc, 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt'

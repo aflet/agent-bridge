@@ -22,7 +22,7 @@ const messages = new Map([
   ['已恢复全局设置。', 'Restored global settings.'],
 ]);
 
-export function projectEditor(request, showFeedback, rememberNames) {
+export function projectEditor(request, showFeedback, rememberNames, onChanged) {
   const scope = byId('scope-project');
   const defaults = byId('scope-global');
   const list = byId('project-list');
@@ -166,7 +166,7 @@ export function projectEditor(request, showFeedback, rememberNames) {
     showEffective();
   }
 
-  function setGlobalSelection(value, model, defaults, limits = {}) {
+  function syncGlobal(value, model, defaults, limits = {}) {
     if (value === globalEngine && model === globalModel && sameDsh(defaults, globalDsh) &&
         sameClaude(claudeSelection(limits), claudeSelection(globalSettings)) && outputTokenKeys.every(key => limits[key] === globalSettings[key])) return;
     globalSettings = limits;
@@ -273,7 +273,10 @@ export function projectEditor(request, showFeedback, rememberNames) {
       showEngine(refresh);
       editor.hidden = false;
       feedback(note, message);
-      if (action !== 'read') await options(current);
+      if (action !== 'read') {
+        onChanged?.(state.workspace || path);
+        await options(current);
+      }
     } catch (error) {
       if (current !== revision) return;
       if (action === 'read') editor.hidden = true;
@@ -368,5 +371,5 @@ export function projectEditor(request, showFeedback, rememberNames) {
     if (workspace && !editor.hidden) showEffective();
     for (const [element, { message, level }] of notes) feedback(element, message, level);
   }
-  return { reset: resetEditor, setGlobalSelection, navigate, showGlobal, relocalize };
+  return { reset: resetEditor, syncGlobal, navigate, showGlobal, relocalize };
 }

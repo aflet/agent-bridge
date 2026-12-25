@@ -28,9 +28,10 @@ const help = [
     'Before reinstalling, finish any active tasks, extract the full package and install from the folder containing plugin.json.'],
 ];
 
-export function diagnosticsView({ request, openLink, chat, feedback, navigate, node, badge, date }) {
+export function diagnosticsView({ request, openLink, chat, feedback, navigate, navigateConversation, node, badge, date }) {
   const check = byId('run-check');
   const input = byId('check-workspace');
+  const conversationSelect = byId('check-conversation');
   const suggestions = byId('check-projects');
   const note = byId('check-feedback');
   const outcome = byId('repair-feedback');
@@ -38,6 +39,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
   const guides = byId('check-guides');
   let panel, busy, dismiss;
   let version = 0;
+  let conversations = [];
 
   function button(text, style, click) {
     const el = node('button', style, text);
@@ -151,7 +153,19 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     feedback(note, t('已发送给当前 Antigravity 会话，尚未确认修复结果。', 'Sent to this Antigravity chat. Repair has not been verified. ') + wait);
   }
 
-  function showActions(row, item, workspace, valid) {
+  function renderConversations() {
+    const previous = conversationSelect.value;
+    const placeholder = new Option(t('全局或项目目录', 'Global or project folder'), '');
+    conversationSelect.replaceChildren(placeholder, ...conversations.map((item) => new Option(
+      item.alias || item.title || item.conversationId.slice(0, 8), item.conversationId)));
+    conversationSelect.value = conversations.some((item) => item.conversationId === previous) ? previous : '';
+  }
+
+  function selectedConversation() {
+    return conversations.find((item) => item.conversationId === conversationSelect.value);
+  }
+
+  function showActions(row, item, workspace, valid, conversationId) {
     const controls = node('div', 'check-actions');
     const { repair, aiRepair: ai, navigate: name } = item;
     const filled = (value) => typeof value === 'string' && value.trim();
@@ -219,6 +233,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
       controls.append(button(t(...targets[name]), 'utility', () => {
         if (!valid() || busy) return;
         dismiss?.();
+        if (conversationId) return navigateConversation?.(conversationId, workspace);
         if (name !== 'workspace') return navigate(name, workspace);
         input.focus();
         input.select();
@@ -242,11 +257,16 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     const info = report.checks.filter((item) => item.status === 'info').length;
     const total = report.checks.length - info;
     const engine = report.engine ? engineName(report.engine) : t('引擎未确定', 'Unknown engine');
-    const summary = [workspace ? t('项目', 'Project') : t('全局', 'Global'), engine];
+    const conversation = report.conversation && typeof report.conversation === 'object' ? report.conversation : null;
+    const summary = conversation
+      ? [t('会话', 'Conversation'),
+        conversation.title || conversation.conversationId || t('未命名会话', 'Untitled conversation'), engine]
+      : [workspace ? t('项目', 'Project') : t('全局', 'Global'), engine];
     if (total) summary.push(passed + ' / ' + total + t(' 项通过', ' passed'));
     if (info) summary.push(info + t(' 项提示', info === 1 ? ' note' : ' notes'));
     summary.push(date(report.checkedAt));
     feedback(note, summary.join(' · '), passed !== total ? 'warning' : info ? 'info' : 'ok');
+    const conversationId = conversation?.conversationId || conversationSelect.value || '';
     for (const item of report.checks) {
       const row = node('div', 'check-item');
       const label = Object.hasOwn(labels, item.status) ? labels[item.status] : labels.warning;
@@ -254,7 +274,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
       row.append(node('strong', '', item.title), badge(t(...label), item.status), node('p', 'muted', prefix + item.message));
       if (item.status !== 'ok') {
         const actionable = item.status === 'error' || (item.status === 'warning' && item.id !== 'credential');
-        if (actionable) showActions(row, item, workspace, valid);
+        if (actionable) showActions(row, item, workspace, valid, conversationId);
         showGuide(row, item, actionable);
       }
       list.append(row);
@@ -275,10 +295,11 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     if (!panel || busy) return;
     clear();
     const workspace = input.value.trim();
-    const args = { panel, ...(workspace && { workspace }) };
+    const conversationId = conversationSelect.value || '';
+    const args = { panel, ...(conversationId && { conversationId }), ...(workspace && { workspace }) };
     const current = busy = version;
-    const valid = () => version === current && input.value.trim() === workspace;
-    check.disabled = input.disabled = true;
+    const valid = () => version === current && input.value.trim() === workspace && conversationSelect.value === conversationId;
+    check.disabled = input.disabled = conversationSelect.disabled = true;
     feedback(note, ai ? t('正在确认修复方案…', 'Confirming the repair plan…')
       : token ? t('正在修复并复检…', 'Repairing and checking again…') : t('正在检查本机环境…', 'Checking the local environment…'));
     try {
@@ -300,7 +321,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     } finally {
       if (busy === current) {
         busy = undefined;
-        check.disabled = input.disabled = false;
+        check.disabled = input.disabled = conversationSelect.disabled = false;
         if (valid()) check.textContent = t('重新检查', 'Check again');
         else if (panel) feedback(note, t('上次操作已结束，请重新检查。', 'The previous operation ended. Run the check again.'));
       }
@@ -315,6 +336,13 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
       const data = await request('opencode_project', { panel, action: 'list' });
       if (current === version) suggestions.replaceChildren(...data.projects.map((p) => new Option(p.workspace, p.workspace)));
     } catch { /* A path can also be typed manually. */ }
+    try {
+      const data = await request('opencode_conversation', { panel, action: 'list' });
+      if (current === version) {
+        conversations = Array.isArray(data.conversations) ? data.conversations : [];
+        renderConversations();
+      }
+    } catch { /* Conversation-scoped checks stay optional. */ }
   }
 
   function close(reset = false) {
@@ -323,7 +351,10 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     if (!reset) return;
     busy = undefined;
     input.value = '';
-    check.disabled = input.disabled = false;
+    conversations = [];
+    conversationSelect.value = '';
+    conversationSelect.replaceChildren(new Option(t('全局或项目目录', 'Global or project folder'), ''));
+    check.disabled = input.disabled = conversationSelect.disabled = false;
     suggestions.replaceChildren();
     byId('check-help').open = false;
     guides.replaceChildren();
@@ -340,5 +371,12 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
   });
   check.addEventListener('click', () => run());
   input.addEventListener('input', clear);
+  conversationSelect.addEventListener('change', () => {
+    clear();
+    const conversation = selectedConversation();
+    if (!conversation) return;
+    if (conversation.workspace) input.value = conversation.workspace;
+    else input.value = '';
+  });
   return { open, close };
 }

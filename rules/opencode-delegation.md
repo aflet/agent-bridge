@@ -20,3 +20,5 @@ description: Antigravity handles read-only analysis, planning and review. Delega
 交接返回 `accepted` 后，原会话会显示执行状态卡。用返回的 `ticket` 调用同一服务器的 `opencode_await_result` 一次。该调用由宿主在后台等待，登记后即可结束本轮。完成结果回到原会话时，Antigravity 对照原方案审查一次，直接回复结论、关键依据和未核实项。报告只需主要改动、检查结果、实际退出码和证据缺口。证据不足时只做必要的只读核对。不要轮询、安排定时检查、自动返工或重复委托。
 
 交接返回 `skipped`（模式关闭或项目暂停）时，当前 Antigravity 会话按自身权限完成用户请求。
+
+用户调用 `/bridge-session` 或要求修改当前会话的执行引擎、模型、推理等级、团队协作、输出上限、产物目录、自定义别名或暂停委托时，只调用一次 `opencode_session_config` 打开内联会话配置卡片，由用户确认后生效。用户口头要求套用命名预设时，也通过 `opencode_session_config` 的 `proposedPresetId` 或 `proposedPresetName` 展开为待确认建议，同样由用户确认后才生效。该工具只读不写盘，禁止直接改写插件数据文件；确认应用后，卡片内手动点选控件会自动保存。

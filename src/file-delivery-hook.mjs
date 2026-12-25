@@ -1,18 +1,23 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { deliveryRequestId, inDeliveryWorkspace, isDeliveryRequestId, isFileDelivery } from './file-delivery.mjs';
 import { readJson, writeWorkerJson } from './jobs.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
 import { aiRepairHeader, aiRepairHeaderEn } from './ai-repair.mjs';
 import { reviewHeader, reviewHeaderEn } from './retry-review.mjs';
 import { isReadOnlyRequest } from './read-only-request.mjs';
+import { shouldSyncSnapshot, syncSessionSnapshot } from './session-snapshot.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan)$/;
+const delegate = /^mcp_opencode[-_]executor_runner_opencode_(delegate|execute_plan|session_config|open_panel)$/;
 const routeLifetime = 2 * 60 * 60 * 1000;
 const transcriptLimit = 192 * 1024;
+const sessionPruneCooldown = 5 * 60 * 1000;
+const snapshotCooldown = 60 * 1000;
 
 function hash(text) {
   return createHash('sha256').update(text).digest('hex');
@@ -56,18 +61,19 @@ function activeEngine(dataRoot, workspace, conversationId) {
   try {
     const global = readJson(path.join(dataRoot, 'preferences.json'));
     if (global.autoExecute !== true) return false;
-    const project = path.join(dataRoot, 'projects', hash(workspace.toLowerCase()) + '.json');
-    const overrides = existsSync(project) ? readJson(project).overrides : { paused: false };
-    if (overrides?.paused !== false) return false;
+    let conversationOverrides;
     if (conversationId) {
       try {
         const file = path.join(dataRoot, 'conversations', conversationId.toLowerCase() + '.json');
-        if (existsSync(file)) {
-          const engine = readJson(file)?.overrides?.engine;
-          if (engine) return engine;
-        }
+        if (existsSync(file)) conversationOverrides = readJson(file)?.overrides;
       } catch { /* Fall back to the project or global engine. */ }
     }
+    if (conversationOverrides?.paused === true) return false;
+    const keyWorkspace = typeof workspace === 'string' ? workspace : '';
+    const project = path.join(dataRoot, 'projects', hash(keyWorkspace.toLowerCase()) + '.json');
+    const overrides = existsSync(project) ? readJson(project).overrides : { paused: false };
+    if (overrides?.paused !== false) return false;
+    if (conversationOverrides?.engine) return conversationOverrides.engine;
     const engine = path.join(dataRoot, 'engine.json');
     return overrides.engine || (existsSync(engine) ? readJson(engine).engine : 'opencode');
   } catch { return false; }
@@ -94,8 +100,13 @@ function sessionTitle(info, prompt) {
   return prompt && !isInternalHeader(prompt) ? titleOf(prompt) : '';
 }
 
-function pruneSessions(folder, keep) {
+function pruneSessions(folder, keep, force = false) {
   try {
+    const marker = path.join(path.dirname(folder), '.sessions-prune');
+    let lastPruned = 0;
+    try { lastPruned = Number(readFileSync(marker, 'utf8')) || 0; } catch { /* First cleanup. */ }
+    if (!force && Date.now() - lastPruned < sessionPruneCooldown) return;
+    try { writeFileSync(marker, String(Date.now())); } catch { /* Cleanup stays best effort. */ }
     const names = readdirSync(folder).filter((name) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.json$/i.test(name));
     if (names.length <= 100) return;
     const items = names.map((name) => {
@@ -115,28 +126,37 @@ function recordSession(input, conversationId) {
     const dataRoot = dataDirectory(info);
     const folder = path.join(dataRoot, 'sessions');
     const file = path.join(folder, conversationId + '.json');
+    const existed = existsSync(file);
     let previous = {};
+    let readable = false;
     try {
-      if (existsSync(file)) {
+      if (existed) {
         const saved = readJson(file);
-        if (saved && typeof saved === 'object') previous = saved;
+        if (saved && typeof saved === 'object') {
+          previous = saved;
+          readable = true;
+        }
       }
     } catch { /* Replace unreadable session metadata. */ }
     const workspace = localWorkspace(input) || (typeof previous.workspace === 'string' ? previous.workspace : '');
     const prompt = userText(input?.lastUserInput);
     const title = typeof previous.title === 'string' && previous.title ? previous.title : sessionTitle(info, prompt);
+    if (existed && readable && input?.hookEventName === 'PreInvocation' && Number(input?.invocationNum) > 0 &&
+        workspace === (previous.workspace ?? '') && title === (previous.title ?? '')) {
+      return;
+    }
     const now = Date.now();
     mkdirSync(folder, { recursive: true });
+    const { lastPrompt: _legacy, ...rest } = previous;
     writeWorkerJson(file, {
-      ...previous,
+      ...rest,
       conversationId,
       workspace,
       title,
-      lastPrompt: prompt || (typeof previous.lastPrompt === 'string' ? previous.lastPrompt : ''),
       firstSeenAt: Number.isFinite(previous.firstSeenAt) ? previous.firstSeenAt : now,
       updatedAt: now,
     });
-    pruneSessions(folder, conversationId + '.json');
+    pruneSessions(folder, conversationId + '.json', !existed);
   } catch { /* Session discovery must never affect routing. */ }
 }
 
@@ -150,8 +170,8 @@ function readRecentSteps(info) {
   if (!info || !existsSync(info.file)) return [];
   let fd;
   try {
+    if (!inDeliveryWorkspace(info.conversation, info.file)) return [];
     const actual = realpathSync(info.file);
-    if (!inDeliveryWorkspace(info.conversation, actual)) return [];
     fd = openSync(actual, 'r');
     const stat = fstatSync(fd);
     if (!stat.isFile()) return [];
@@ -173,13 +193,23 @@ function readRecentSteps(info) {
 
 function delegateArgs(tool) {
   const direct = delegate.exec(tool?.name ?? '');
-  if (direct) return { args: tool.args ?? {}, planned: direct[1] === 'execute_plan' };
+  if (direct) return {
+    args: tool.args ?? {},
+    planned: direct[1] === 'execute_plan',
+    sessionConfig: direct[1] === 'session_config',
+    openPanel: direct[1] === 'open_panel',
+  };
   if (tool?.name !== 'call_mcp_tool' ||
       !/^opencode[-_]executor_runner$/.test(tool.args?.ServerName ?? '') ||
-      !['opencode_delegate', 'opencode_execute_plan'].includes(tool.args?.ToolName)) return;
+      !['opencode_delegate', 'opencode_execute_plan', 'opencode_session_config', 'opencode_open_panel'].includes(tool.args?.ToolName)) return;
   const encoded = typeof tool.args.Arguments === 'string';
   const args = encoded ? JSON.parse(tool.args.Arguments) : tool.args.Arguments;
-  return { args: args ?? {}, wrapped: true, encoded, planned: tool.args.ToolName === 'opencode_execute_plan' };
+  return {
+    args: args ?? {}, wrapped: true, encoded,
+    planned: tool.args.ToolName === 'opencode_execute_plan',
+    sessionConfig: tool.args.ToolName === 'opencode_session_config',
+    openPanel: tool.args.ToolName === 'opencode_open_panel',
+  };
 }
 
 function requestStep(info, prompt) {
@@ -214,6 +244,17 @@ function preInvocation(input, options) {
   };
 }
 
+function toolOverwrite(tool, overwrite) {
+  if (!Object.keys(overwrite).length) return {};
+  const args = { ...tool.args, ...overwrite };
+  return {
+    decision: 'allow',
+    overwrite: tool.wrapped
+      ? { Arguments: tool.encoded ? JSON.stringify(args) : args }
+      : overwrite,
+  };
+}
+
 function routeFileDelivery(input) {
   const conversationId = uuid.test(input?.conversationId ?? '') ? input.conversationId.toLowerCase() : '';
   if (conversationId) recordSession(input, conversationId);
@@ -234,14 +275,36 @@ function routeFileDelivery(input) {
       ? 'Handle the repair in this Antigravity chat. Do not delegate or retry the original task.'
       : '环境修复由当前 Antigravity 会话直接处理，不交接、不重试原任务。' };
   }
-  if (!conversationId || /^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
+  if (!conversationId) return {};
+  if (tool?.sessionConfig || tool?.openPanel) {
+    // Inline settings and panel entry must stay bound to this conversation even
+    // when delegation is off, paused, read-only or in multi-root workspaces.
+    const overwrite = { conversationId };
+    const workspace = localWorkspace(input);
+    if (workspace) overwrite.workspace = workspace;
+    return toolOverwrite(tool, overwrite);
+  }
+  if (/^(?:plan|read[-_]?only)$/i.test(input.agentMode ?? input.mode ?? '')) return {};
   if (!tool && input.hookEventName !== 'PreInvocation') return {};
   const workspace = localWorkspace(input);
-  if (!workspace) return {};
+  if (!tool && !workspace) return {};
   const info = transcript(input);
   const dataRoot = dataDirectory(info);
   const engine = activeEngine(dataRoot, workspace, conversationId);
-  if (!engine) return {};
+  if (!engine) {
+    if (!tool || tool.sessionConfig) return {};
+    let paused = false;
+    try {
+      const global = readJson(path.join(dataRoot, 'preferences.json'));
+      const conversationFile = path.join(dataRoot, 'conversations', conversationId + '.json');
+      paused = global?.autoExecute === true && existsSync(conversationFile) &&
+        readJson(conversationFile)?.overrides?.paused === true;
+    } catch { paused = false; }
+    if (!paused) return {};
+    const overwrite = { conversationId };
+    if (workspace) overwrite.workspace = workspace;
+    return toolOverwrite(tool, overwrite);
+  }
   if (isReadOnlyRequest(prompt)) {
     const message = /[\u4e00-\u9fff]/.test(prompt)
       ? '本轮只读分析由 Antigravity 在当前会话直接完成。可自行搜索、读取和核对源码，直接回答并注明依据。不要委托执行器或重试交接。'
@@ -255,7 +318,7 @@ function routeFileDelivery(input) {
   const userStep = requestStep(info, prompt);
   const promptHash = hash(prompt);
   const overwrite = {};
-  if (delivery) {
+  if (delivery && workspace) {
     const file = path.join(dataRoot, 'file-routes', conversationId + '.json');
     if (!tool) return preInvocation(input, { file, promptHash, workspace, userStep });
     const record = existsSync(file) ? readJson(file) : null;
@@ -271,10 +334,10 @@ function routeFileDelivery(input) {
   }
   if (!tool) return {};
   if (tool.planned) {
-    overwrite.workspace = workspace;
+    if (workspace) overwrite.workspace = workspace;
     overwrite.conversationId = conversationId;
     if (!overwrite.requestId && userStep !== undefined && prompt) {
-      const id = hash(JSON.stringify([conversationId, userStep, workspace.toLowerCase(), promptHash]));
+      const id = hash(JSON.stringify([conversationId, userStep, (workspace || '').toLowerCase(), promptHash]));
       overwrite.requestId = delivery ? deliveryRequestId(id) : 'plan-v1-' + id;
     }
   }
@@ -289,22 +352,32 @@ function routeFileDelivery(input) {
       overwrite.plan = { ...plan, constraints: [...constraints, noTestCodeInstruction] };
     }
   }
-  if (!Object.keys(overwrite).length) return {};
-  const args = { ...tool.args, ...overwrite };
-  return {
-    decision: 'allow',
-    overwrite: tool.wrapped
-      ? { Arguments: tool.encoded ? JSON.stringify(args) : args }
-      : overwrite,
-  };
+  return toolOverwrite(tool, overwrite);
 }
 
-let decision = {};
-try {
-  const input = JSON.parse(readFileSync(0, 'utf8'));
-  const defaultDecision = input.hookEventName === 'PreToolUse' ? { decision: 'allow' }
-    : input.hookEventName === 'Stop' ? { decision: 'stop' } : {};
-  decision = defaultDecision;
-  decision = { ...defaultDecision, ...routeFileDelivery(input) };
-} catch { /* Leave incomplete or unsupported events to the host. */ }
-process.stdout.write(JSON.stringify(decision));
+function scheduleSnapshotSync(dataRoot) {
+  try {
+    if (!dataRoot || !shouldSyncSnapshot(dataRoot, snapshotCooldown, process.env)) return;
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--sync-snapshot', dataRoot], {
+      detached: true, windowsHide: true, stdio: 'ignore', env: process.env,
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch { /* Snapshot sync is optional and must never block hooks. */ }
+}
+
+if (process.argv[2] === '--sync-snapshot') {
+  try { await syncSessionSnapshot(process.argv[3], process.env); } catch { /* Silent background sync. */ }
+} else {
+  let decision = {};
+  try {
+    const input = JSON.parse(readFileSync(0, 'utf8'));
+    const info = transcript(input);
+    scheduleSnapshotSync(dataDirectory(info));
+    const defaultDecision = input.hookEventName === 'PreToolUse' ? { decision: 'allow' }
+      : input.hookEventName === 'Stop' ? { decision: 'stop' } : {};
+    decision = defaultDecision;
+    decision = { ...defaultDecision, ...routeFileDelivery(input) };
+  } catch { /* Leave incomplete or unsupported events to the host. */ }
+  process.stdout.write(JSON.stringify(decision));
+}

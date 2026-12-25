@@ -14,14 +14,16 @@ export const isClaudeModel = value => typeof value === 'string' && value.length 
   /^[a-z0-9][a-z0-9._+@:/-]*(?:\[1m\])?$/i.test(value);
 export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+const isSet = value => value !== null && value !== undefined;
+
 export function engineOptions(engine, settings, defaults = {}) {
   if (engine === 'dsh') return harnessOptions(settings, defaults);
   if (engine !== 'claude') return {};
-  const claudeModel = settings.claudeModel || defaults.claudeModel;
-  const claudeEffort = settings.claudeEffort ?? defaults.claudeEffort;
+  const claudeModel = isSet(settings.claudeModel) ? settings.claudeModel : defaults.claudeModel;
+  const claudeEffort = isSet(settings.claudeEffort) ? settings.claudeEffort : defaults.claudeEffort;
   return {
-    ...(claudeModel && { claudeModel }),
-    ...(claudeEffort && claudeEffort !== 'default' && { claudeEffort }),
+    ...(isSet(claudeModel) && claudeModel !== '' && { claudeModel }),
+    ...(isSet(claudeEffort) && claudeEffort !== '' && claudeEffort !== 'default' && { claudeEffort }),
   };
 }
 
@@ -29,15 +31,16 @@ export function engineOptions(engine, settings, defaults = {}) {
 // to collaborate, including on retries, without rewriting existing records.
 export const teamSetting = value => value === 'required' ? true : value;
 
-// A blank model also means inherit. Explicit false overrides a global team opt-in.
+// null/undefined means inherit the upper layer; "" explicitly follows the
+// engine default and "default" explicitly resets the reasoning effort.
 export function harnessOptions(settings, defaults = {}) {
-  const dshModel = settings.dshModel || defaults.dshModel;
-  const dshEffort = settings.dshEffort ?? defaults.dshEffort;
-  const dshTeam = teamSetting(settings.dshTeam ?? defaults.dshTeam);
+  const dshModel = isSet(settings.dshModel) ? settings.dshModel : defaults.dshModel;
+  const dshEffort = isSet(settings.dshEffort) ? settings.dshEffort : defaults.dshEffort;
+  const dshTeam = teamSetting(isSet(settings.dshTeam) ? settings.dshTeam : defaults.dshTeam);
   return {
-    ...(dshModel && { dshModel }),
-    ...(dshEffort != null && { dshEffort }),
-    ...(dshTeam != null && { dshTeam }),
+    ...(isSet(dshModel) && dshModel !== '' && { dshModel }),
+    ...(isSet(dshEffort) && dshEffort !== '' && dshEffort !== 'default' && { dshEffort }),
+    ...(isSet(dshTeam) && { dshTeam }),
   };
 }
 

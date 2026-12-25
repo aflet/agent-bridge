@@ -17,7 +17,8 @@ export const ticket = (result) => result._meta.opencodeRun.ticket;
 
 export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = false, busyProgress = false, busyLimit = false,
   hostAppData = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-executor-test-'));
+  const tmp = fs.realpathSync(os.tmpdir());
+  const root = fs.mkdtempSync(path.join(tmp, 'opencode-executor-test-'));
   const bin = path.join(root, 'bin');
   const appData = hostAppData ? path.join(root, 'app-data') : undefined;
   const data = appData ? path.join(appData, 'plugin_data', 'opencode-executor') : path.join(root, 'data');
@@ -92,7 +93,7 @@ export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = fal
     })) {
       await delay(100);
     }
-    assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(root), tmp);
     assert.ok(path.basename(root).startsWith('opencode-executor-test-'));
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   });

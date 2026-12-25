@@ -17,8 +17,9 @@ export function projectStore(root, schema, defaults) {
     const global = defaults();
     // A single retry may use a different engine without changing the saved choice.
     const engine = requestedEngine ?? overrides.engine ?? global.engine;
+    const configSource = saved ? 'project' : 'global';
     return {
-      workspace, saved, global, overrides,
+      workspace, saved, global, overrides, configSource,
       effective: {
         enabled: global.enabled && !overrides.paused,
         engine,

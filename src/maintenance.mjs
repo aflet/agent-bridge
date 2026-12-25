@@ -21,8 +21,10 @@ async function readRecord(file) {
 }
 
 // Read only task metadata for ordering. Results and plans are loaded for the requested page.
-export async function historyPage(root, page, describe) {
+export async function historyPage(root, page, describe, options = {}) {
   const records = [];
+  const conversationIds = [];
+  const seenConversations = new Set();
   let unreadable = 0;
   async function readMetadata(ticket) {
     const file = path.join(root, ticket, 'task.json');
@@ -30,7 +32,9 @@ export async function historyPage(root, page, describe) {
       const task = await readRecord(file);
       if (typeof task.workspace !== 'string') throw new Error('Invalid task');
       const createdAt = Number.isFinite(task.createdAt) ? task.createdAt : (await lstat(file)).mtimeMs;
-      records.push({ ticket, createdAt, workspace: task.workspace });
+      const conversationId = typeof task.conversationId === 'string' && task.conversationId.trim()
+        ? task.conversationId.trim().toLowerCase() : '';
+      records.push({ ticket, createdAt, workspace: task.workspace, conversationId });
     } catch {
       unreadable++;
     }
@@ -44,18 +48,26 @@ export async function historyPage(root, page, describe) {
   }
   await Promise.all(batch);
   records.sort((a, b) => b.createdAt - a.createdAt || b.ticket.localeCompare(a.ticket));
+  for (const record of records) {
+    if (!record.conversationId || seenConversations.has(record.conversationId)) continue;
+    seenConversations.add(record.conversationId);
+    conversationIds.push(record.conversationId);
+  }
+  const filter = typeof options?.conversationId === 'string' && options.conversationId.trim()
+    ? options.conversationId.trim().toLowerCase() : '';
+  const filtered = filter ? records.filter((record) => record.conversationId === filter) : records;
   const size = 8;
-  const pages = Math.max(1, Math.ceil(records.length / size));
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
   page = Math.min(page, pages);
   const items = [];
-  for (const { ticket, createdAt, workspace } of records.slice((page - 1) * size, page * size)) {
+  for (const { ticket, createdAt, workspace } of filtered.slice((page - 1) * size, page * size)) {
     try {
       items.push({ ticket, createdAt, ...describe(ticket, workspace) });
     } catch {
       items.push({ ticket, createdAt, status: 'unknown', problem: '这条任务记录不完整，无法读取详情。' });
     }
   }
-  return { items, page, pages, total: records.length, unreadable };
+  return { items, page, pages, total: filtered.length, unreadable, conversationIds };
 }
 
 export function logMaintenance(dataRoot, jobsRoot) {

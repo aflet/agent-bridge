@@ -9,6 +9,8 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
   const refresh = byId('refresh');
   const feedback = byId('feedback');
   const scoped = scope !== 'execution';
+  const conversationScope = scope === 'conversation' || scope === 'session';
+  const inheritMarker = '@inherit';
   let target, pending, catalog, inherited;
   let failed = false;
   let disabled = true;
@@ -18,8 +20,15 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
     refresh.setAttribute('aria-busy', String(Boolean(pending)));
   }
 
+  function selectionOf() {
+    if (conversationScope) return model.value === inheritMarker ? null : model.value;
+    return model.value || null;
+  }
+
   function update() {
-    const explicit = model.value || inherited;
+    const raw = model.value;
+    const inheritSelected = conversationScope ? raw === inheritMarker : raw === '';
+    const explicit = inheritSelected ? inherited : (raw || '');
     let message = '';
     if (pending) message = t('正在读取 Harness 模型…', 'Loading Harness models…');
     else if (failed) message = t('无法读取 Harness 模型，请检查配置后刷新。', 'Could not load Harness models. Check your configuration and refresh.');
@@ -44,33 +53,55 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
     return name ? name + ' · ' + id : id;
   }
 
-  function render(selection, force = false) {
-    const value = selection ?? '';
-    if (!force && model.value === value && model.childElementCount) return;
-    const label = scope === 'conversation'
+  function inheritLabel() {
+    return conversationScope
       ? t('继承上级模型', 'Inherit from project or global')
       : scoped ? t('继承全局模型', 'Inherit global model') : t('跟随 Harness', 'Harness default');
+  }
+
+  function followLabel() {
+    return t('跟随 Harness 默认', 'Harness default');
+  }
+
+  function render(selection, force = false) {
+    const encoded = conversationScope
+      ? (selection === null || selection === undefined ? inheritMarker : selection)
+      : (selection ?? '');
+    if (!force && model.value === encoded && model.childElementCount) return;
+    const label = inheritLabel();
     const fallback = inherited || catalog?.defaultModel;
     const firstLabel = label + (fallback ? ' · ' + describe(fallback) : '');
     const ids = new Set(catalog?.models);
-    if (value) ids.add(value);
-    model.replaceChildren(new Option(firstLabel, ''), ...Array.from(ids, (id) => new Option(describe(id), id)));
-    model.value = value;
-    const id = value || fallback;
-    model.title = value ? describe(value) : firstLabel;
-    model.dataset.named = String(Boolean(id));
-    info.hidden = !id;
+    const explicitValue = conversationScope
+      ? (encoded === inheritMarker ? '' : encoded)
+      : encoded;
+    if (explicitValue) ids.add(explicitValue);
+    const options = conversationScope
+      ? [new Option(firstLabel, inheritMarker),
+        new Option(followLabel() + (catalog?.defaultModel ? ' · ' + describe(catalog.defaultModel) : ''), '')]
+      : [new Option(firstLabel, '')];
+    model.replaceChildren(...options, ...Array.from(ids, (id) => new Option(describe(id), id)));
+    model.value = encoded;
+    const inheritSelected = conversationScope ? encoded === inheritMarker : encoded === '';
+    const followSelected = conversationScope && encoded === '';
+    const display = inheritSelected ? fallback : (encoded || catalog?.defaultModel || '');
+    model.title = inheritSelected ? firstLabel
+      : followSelected ? followLabel() + (catalog?.defaultModel ? ' · ' + describe(catalog.defaultModel) : '')
+      : display ? describe(display) : label;
+    model.dataset.named = String(Boolean(display));
+    info.hidden = !display;
     info.replaceChildren();
-    if (id) {
-      const title = displayName(id);
-      if (!value) info.append(label + (title ? ' · ' + title : ''));
+    if (display) {
+      const title = displayName(display);
+      if (inheritSelected) info.append(label + (title ? ' · ' + title : ''));
+      else if (followSelected) info.append(followLabel() + (title ? ' · ' + title : ''));
       else if (title) info.append(title);
-      const slash = id.indexOf('/');
+      const slash = display.indexOf('/');
       const provider = document.createElement('b');
-      provider.textContent = id.slice(0, slash);
+      provider.textContent = display.slice(0, slash);
       const line = document.createElement('span');
       line.className = 'model-id';
-      line.append(provider, id.slice(slash));
+      line.append(provider, display.slice(slash));
       info.append(line);
     }
     update();
@@ -104,7 +135,7 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
       .finally(() => {
         if (current !== target) return;
         pending = undefined;
-        render(model.value, true);
+        render(selectionOf(), true);
       });
     update();
     return pending;
@@ -115,17 +146,17 @@ export function dshModelPicker(scope, request, onChange, onDefaultTeam) {
   });
   model.addEventListener('change', () => {
     if (model.disabled) return;
-    render(model.value, true);
-    return onChange({ dshModel: model.value || null });
+    render(selectionOf(), true);
+    return onChange({ dshModel: selectionOf() });
   });
   return {
-    render, load, reset, value: () => model.value || null,
+    render, load, reset, value: selectionOf,
     inherit(id) {
       if (inherited === id) return;
       inherited = id;
-      render(model.value, true);
+      render(selectionOf(), true);
     },
     setDisabled(value) { disabled = value; controls(); },
-    relocalize: () => render(model.value, true),
+    relocalize: () => render(selectionOf(), true),
   };
 }

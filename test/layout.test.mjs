@@ -21,6 +21,7 @@ function simulate(html, version, keepOpen) {
   const conversationId = '12345678-1234-4123-8123-123456789abc';
   const job = {
     ticket: 'local-demo', engine: 'dsh', plan: '检查项目构建并整理运行结果', workspace, status: 'done',
+    conversationId, conversationTitle: '示例会话', configSource: 'conversation',
     summary: '[SUCCESS] 已完成项目检查。\n[WARNING] 本次未连接外部服务。',
     reviewOwner: 'antigravity',
     createdAt: Date.now() - 78_000, finishedAt: Date.now(), exitCode: 0, pluginVersion: version,
@@ -50,7 +51,12 @@ function simulate(html, version, keepOpen) {
     opencode_project: { projects: [{ workspace }] },
     opencode_tasks: { items: [{ ...job, status: 'running', finishedAt: null, canStop: true }], limit: 3 },
     opencode_history: { items: [job, { ...job, engine: 'opencode', ticket: 'b', status: 'failed', plan: '长标题'.repeat(30),
-      summary: '', exitCode: 1, acceptance: undefined, canRetry: true, retryEngine: 'dsh' }], page: 1, pages: 1, total: 2 },
+      summary: '', exitCode: 1, acceptance: undefined, canRetry: true, retryEngine: 'dsh' }], page: 1, pages: 1, total: 2,
+      conversations: [{ conversationId, title: '示例会话', conversationTitle: '示例会话' }] },
+    opencode_preset: { presets: [
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001', name: 'Flash 预设', engine: 'opencode',
+        model: 'studio/auto/flash-preview-v1.0', maxOutputTokens: 128000, updatedAt: 1 },
+    ] },
     opencode_job_status: job,
     opencode_self_check: { checkedAt: Date.now(), engine: 'dsh', checks: [
       { title: '插件文件', status: 'ok', message: '运行版本 v' + version },
@@ -66,6 +72,27 @@ function simulate(html, version, keepOpen) {
   const frames = new Map();
   const errors = [];
   const requests = [];
+  const sessionPayload = {
+    sessionToken: '99999999-9999-4999-8999-999999999999',
+    conversation: {
+      conversationId, workspace, title: '示例会话', alias: '', updatedAt: Date.now(), saved: false,
+      inherited: { enabled: true, engine: 'opencode', model: 'studio/auto/flash-preview-v1.0#max',
+        dshModel: null, dshEffort: 'low', dshTeam: null, claudeModel: null, claudeEffort: null,
+        opencodeMaxOutputTokens: 128000, dshMaxOutputTokens: 128000, claudeMaxOutputTokens: 128000,
+        outputDirectory: '' },
+      overrides: { engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null,
+        claudeModel: null, claudeEffort: null, paused: null, outputDirectory: null,
+        opencodeMaxOutputTokens: null, dshMaxOutputTokens: null, claudeMaxOutputTokens: null },
+      hiddenOverrides: [], overridesSummary: { engine: null, model: null, paused: false, outputDirectory: null },
+      effective: { enabled: true, engine: 'opencode', model: 'studio/auto/flash-preview-v1.0#max',
+        maxOutputTokens: 128000, outputDirectory: '' },
+    },
+    proposedOverrides: { engine: 'dsh', dshModel: 'magpie/auto/deepseek-v4.1-flash', dshEffort: 'max',
+      paused: true, alias: '建议别名' },
+    proposedPreset: { id: 'cccccccc-cccc-4ccc-8ccc-000000000001', name: 'Harness 团队' },
+    presets: data.opencode_preset.presets,
+    language: 'zh-CN', pluginVersion: version,
+  };
   const retryTicket = 'f6d08200-0000-8000-8000-123456789012';
   const retryMessages = [];
   const releaseText = '<img> Release notes\n' + 'long-version-note'.repeat(20);
@@ -84,7 +111,15 @@ function simulate(html, version, keepOpen) {
       (info.credentialFailure ? retryMessages : requests).push(msg.params.content[0].text);
       send({ id: msg.id, result: {} });
     } else if (msg.method === 'ui/notifications/initialized') {
-      if (info.chat) send({ method: 'ui/notifications/tool-result', params: {
+      if (info.sessionConfig) {
+        const language = info.sessionLanguage ?? 'zh-CN';
+        send({ method: 'ui/notifications/tool-result', params: {
+          content: [{ type: 'text', text: '会话配置' }],
+          structuredContent: { ...sessionPayload, language },
+          _meta: { opencodeSessionConfig: { sessionToken: sessionPayload.sessionToken, conversationId }, uiLanguage: language },
+        } });
+      }
+      else if (info.chat) send({ method: 'ui/notifications/tool-result', params: {
         content: [{ type: 'text', text: '后台任务已登记' }],
         structuredContent: { status: 'accepted', ticket: job.ticket, message: '后台任务已登记' },
       } });
@@ -109,6 +144,31 @@ function simulate(html, version, keepOpen) {
         }
         send({ id: msg.id, result: { content: [], structuredContent: { ...data.opencode_switch, engine: info.engine,
           language: info.language ?? 'zh-CN', dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_job_session_config') {
+        if (msg.params.arguments.ticket !== job.ticket) errors.push('job session config ticket');
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          sessionToken: sessionPayload.sessionToken, conversation: sessionPayload.conversation,
+          presets: data.opencode_preset.presets, language: 'zh-CN', pluginVersion: version,
+        } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_history') {
+        const all = data.opencode_history;
+        const filter = msg.params.arguments.conversationId;
+        const items = filter ? all.items.filter((item) => item.conversationId === filter) : all.items;
+        if (filter && filter !== conversationId) errors.push('history conversation filter');
+        send({ id: msg.id, result: { content: [], structuredContent: { ...all, items, total: items.length } } });
+        return;
+      }
+      if (msg.params.name === 'opencode_self_check' && msg.params.arguments.conversationId) {
+        send({ id: msg.id, result: { content: [], structuredContent: {
+          checkedAt: Date.now(), engine: 'opencode',
+          conversation: { conversationId: msg.params.arguments.conversationId, title: '示例会话', workspace },
+          checks: [{ id: 'models', title: '执行模型', status: 'error', message: '当前模型未在列表中。',
+            navigate: 'models', guide: '刷新模型列表' }],
+        } } });
         return;
       }
       if (msg.params.name === 'opencode_self_check' && info.language === 'en') {
@@ -139,35 +199,44 @@ function simulate(html, version, keepOpen) {
         };
         const previous = info.conversationOverrides ?? {
           engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null,
-          claudeModel: null, claudeEffort: null, opencodeMaxOutputTokens: null, dshMaxOutputTokens: null,
-          claudeMaxOutputTokens: null,
+          claudeModel: null, claudeEffort: null, paused: null, outputDirectory: null,
+          opencodeMaxOutputTokens: null, dshMaxOutputTokens: null, claudeMaxOutputTokens: null,
         };
         if (action === 'list') {
           send({ id: msg.id, result: { content: [], structuredContent: {
-            conversations: [{ conversationId, workspace, title: '示例会话', updatedAt: Date.now(),
-              saved: Boolean(info.conversationOverrides) }],
+            conversations: [{ conversationId, workspace, title: '示例会话', alias: info.conversationAlias ?? '',
+              updatedAt: Date.now(), saved: Boolean(info.conversationOverrides) }],
           } } });
           return;
         }
-        if (action === 'save') info.conversationOverrides = { ...previous, ...overrides };
+        if (action === 'save') {
+          info.conversationOverrides = { ...previous, ...(overrides ?? {}) };
+          if (Object.hasOwn(msg.params.arguments, 'alias')) info.conversationAlias = msg.params.arguments.alias;
+        }
         if (action === 'reset') info.conversationOverrides = undefined;
         const overridesState = info.conversationOverrides ?? {
           engine: null, model: null, dshModel: null, dshEffort: null, dshTeam: null,
-          claudeModel: null, claudeEffort: null, opencodeMaxOutputTokens: null, dshMaxOutputTokens: null,
-          claudeMaxOutputTokens: null,
+          claudeModel: null, claudeEffort: null, paused: null, outputDirectory: null,
+          opencodeMaxOutputTokens: null, dshMaxOutputTokens: null, claudeMaxOutputTokens: null,
         };
         const engine = overridesState.engine || inherited.engine;
         const saved = Boolean(info.conversationOverrides);
         send({ id: msg.id, result: { content: [], structuredContent: {
           conversationId, workspace, title: '示例会话', updatedAt: Date.now(), saved,
-          inherited, overrides: overridesState,
+          alias: info.conversationAlias ?? '', inherited, overrides: overridesState,
+          hiddenOverrides: [],
+          overridesSummary: { engine: overridesState.engine ?? null,
+            model: engine === 'dsh' ? (overridesState.dshModel ?? null)
+              : engine === 'claude' ? (overridesState.claudeModel ?? null) : (overridesState.model ?? null),
+            paused: overridesState.paused === true, outputDirectory: overridesState.outputDirectory ?? null },
           effective: {
-            enabled: inherited.enabled, engine,
+            enabled: inherited.enabled && overridesState.paused !== true, engine,
             model: engine === 'opencode' ? overridesState.model ?? inherited.model : '',
             maxOutputTokens: 128000,
             ...(engine === 'dsh' && { dshEffort: overridesState.dshEffort ?? inherited.dshEffort,
-              dshTeam: overridesState.dshTeam ?? inherited.dshTeam }),
-            outputDirectory: '',
+              dshTeam: overridesState.dshTeam ?? inherited.dshTeam,
+              ...(overridesState.dshModel ? { dshModel: overridesState.dshModel } : {}) }),
+            outputDirectory: overridesState.outputDirectory ?? '',
           },
         } } });
         return;
@@ -228,13 +297,13 @@ function simulate(html, version, keepOpen) {
       send({ id: msg.id, result: { content: [], structuredContent: state } });
     }
   });
-  function frame(width, theme, chat = false, messages = true) {
+  function frame(width, theme, chat = false, messages = true, sessionConfig = false) {
     const el = document.createElement('iframe');
     el.width = width;
     el.height = chat ? 245 : 576;
     el.style.background = theme === 'dark' ? '#111317' : '#fff';
     document.body.append(el);
-    frames.set(el.contentWindow, { theme, chat, messages, el });
+    frames.set(el.contentWindow, { theme, chat, messages, sessionConfig, el });
     const doc = el.contentDocument;
     doc.open();
     doc.write(html);
@@ -385,6 +454,23 @@ function simulate(html, version, keepOpen) {
         errors.push('update actions');
       }
     }
+    verify(chatFrame, 'run-config-source');
+    verify(chatFrame, 'run-session-config');
+    if (!byId(chatFrame, 'run-config-source').textContent.includes('配置来源') ||
+        !byId(chatFrame, 'run-config-source').textContent.includes('会话配置') ||
+        byId(chatFrame, 'run-session-config').textContent !== '调整本会话配置') errors.push('status config source');
+    byId(chatFrame, 'run-session-config').click();
+    for (let n = 0; n < 30 && byId(chatFrame, 'session-config-view').hidden; n++) await wait();
+    verify(chatFrame, 'session-config-view');
+    verify(chatFrame, 'session-config-back');
+    verify(chatFrame, 'session-presets');
+    verify(chatFrame, 'session-preset-select');
+    verify(chatFrame, 'session-preset-apply');
+    byId(chatFrame, 'session-config-back').click();
+    await wait();
+    verify(chatFrame, 'status-view');
+    verify(chatFrame, 'run-config-source');
+    if (!byId(chatFrame, 'session-config-view').hidden) errors.push('status return view');
     if (byId(chatFrame, 'review-send') || byId(chatFrame, 'review-text')) errors.push('summary forwarding control');
     const failedChat = frame(270, 'light', true);
     frames.get(failedChat.contentWindow).credentialFailure = true;
@@ -491,21 +577,40 @@ function simulate(html, version, keepOpen) {
     for (const el of panels) byId(el, 'scope-conversation').click();
     await wait();
     for (const el of panels) {
+      verify(el, 'conversation-search');
+      verify(el, 'conversation-filter');
+      verify(el, 'conversation-workspace-filter');
       verify(el, 'conversation-list');
       verify(el, 'conversation-refresh');
+      verify(el, 'conversation-prune-archived');
       verify(el, 'conversation-id');
+      verify(el, 'conversation-load');
       byId(el, 'conversation-id').value = conversationId;
       byId(el, 'conversation-load').click();
     }
     await wait();
     for (const el of panels) {
       verify(el, 'conversation-editor');
+      verify(el, 'conversation-presets');
+      verify(el, 'conversation-preset-select');
+      verify(el, 'conversation-preset-apply');
+      verify(el, 'conversation-preset-apply-global');
+      byId(el, 'conversation-preset-manager').open = true;
+      verify(el, 'conversation-preset-name');
+      verify(el, 'conversation-preset-create');
+      verify(el, 'conversation-preset-rename');
+      verify(el, 'conversation-preset-update');
+      verify(el, 'conversation-preset-delete');
+      if (byId(el, 'conversation-preset-apply').disabled !== true) errors.push('preset apply without selection');
       verify(el, 'conversation-engine');
       verifyTip(el, '分工协作', '智能体团队协作', false, true);
+      verify(el, 'conversation-alias');
+      verify(el, 'conversation-paused');
       verify(el, 'conversation-output-tokens');
+      verify(el, 'conversation-output-inherit');
+      verify(el, 'conversation-output');
       verify(el, 'conversation-effective');
       verify(el, 'conversation-workspace');
-      verify(el, 'conversation-save');
       verify(el, 'conversation-reset');
       if (byId(el, 'conversation-engine').value !== '') errors.push('conversation inherited engine');
       if (!byId(el, 'conversation-engine-inherit').textContent.includes('DeepSeek Harness')) errors.push('conversation engine label');
@@ -517,7 +622,7 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'conversation-dsh-model').selectedOptions[0].textContent.includes('magpie/auto/'))
         errors.push('conversation Harness inheritance');
       const model = byId(el, 'conversation-dsh-model');
-      model.selectedIndex = 2;
+      model.selectedIndex = 3;
       model.dispatchEvent(new Event('change'));
     }
     await wait();
@@ -536,6 +641,7 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'conversation-opencode');
+      verify(el, 'conversation-opencode-refresh');
       verify(el, 'conversation-model');
       verify(el, 'conversation-variant');
       const model = byId(el, 'conversation-model');
@@ -566,6 +672,18 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'conversation-settings');
+      verify(el, 'conversation-presets');
+      verify(el, 'conversation-preset-select');
+      verify(el, 'conversation-preset-apply');
+      verify(el, 'conversation-preset-apply-global');
+      verify(el, 'conversation-preset-manager');
+      verify(el, 'conversation-preset-name');
+      verify(el, 'conversation-preset-create');
+      if (byId(el, 'conversation-preset-apply').textContent !== 'Apply to conversation' ||
+          byId(el, 'conversation-preset-apply-global').textContent !== 'Apply globally' ||
+          !byId(el, 'conversation-preset-manager').querySelector('summary').textContent.includes('Manage presets') ||
+          byId(el, 'conversation-preset-select').selectedOptions[0].textContent !== 'Select a preset…')
+        errors.push('preset English labels');
       verify(el, 'conversation-engine');
       verifyTip(el, 'Split up the work', 'Agent teams', false, true);
       verify(el, 'conversation-dsh-model');
@@ -578,7 +696,7 @@ function simulate(html, version, keepOpen) {
         errors.push('conversation English model inherit');
       if (!byId(el, 'conversation-dsh-model-info').textContent.includes('provider/long-model-name'))
         errors.push('conversation language kept model');
-      if (!byId(el, 'conversation-effective').textContent.includes('Unsaved')) errors.push('conversation English preview');
+      if (!byId(el, 'conversation-effective').textContent.includes('Active')) errors.push('conversation English preview');
       if (!byId(el, 'conversation-workspace').textContent.startsWith('Workspace: ')) errors.push('conversation English workspace');
     }
     for (const el of panels) {
@@ -600,15 +718,32 @@ function simulate(html, version, keepOpen) {
       await wait();
       for (const el of panels) verify(el, expected);
       if (id === 'nav-history') {
+        for (const el of panels) {
+          verify(el, 'history-conversation-filter');
+          const filter = byId(el, 'history-conversation-filter');
+          if (filter.options.length < 2) errors.push('history conversation filter options');
+          filter.value = conversationId;
+          filter.dispatchEvent(new Event('change'));
+        }
+        await wait();
         for (const el of panels) byId(el, 'history-list').querySelector('.job:last-child').open = true;
         await wait();
         for (const el of panels) {
           const row = byId(el, 'history-list').querySelector('.job:last-child');
+          if (!row.textContent.includes('所属会话') || !row.textContent.includes('配置来源') ||
+              !row.querySelector('.history-session-actions button')) errors.push('history session details');
           row.querySelector('.retry-switch').click();
           verify(el, 'history-list');
           if (!row.textContent.includes('仅本次改用 DeepSeek Harness')) errors.push('history retry confirmation');
           row.querySelector('.retry-options .utility').click();
           row.open = false;
+          row.querySelector('.history-session-actions button').click();
+        }
+        for (const el of panels) {
+          for (let n = 0; n < 20 && byId(el, 'conversation-editor').hidden; n++) await wait();
+          verify(el, 'conversation-settings');
+          if (byId(el, 'scope-conversation').getAttribute('aria-pressed') !== 'true' ||
+              byId(el, 'conversation-id').value !== conversationId) errors.push('history open conversation');
         }
       }
     }
@@ -638,6 +773,25 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'check-list').textContent.includes('目录可用')) errors.push('missing repair report');
       if (!byId(el, 'check-feedback').textContent.includes('1 / 1 项通过 · 1 项提示') ||
           byId(el, 'check-feedback').dataset.level !== 'info') errors.push('rechecked info');
+    }
+    for (const el of panels) verify(el, 'check-conversation');
+    for (const el of panels) {
+      const select = byId(el, 'check-conversation');
+      if (select.options.length < 2) errors.push('diagnostics conversation options');
+      select.value = conversationId;
+      select.dispatchEvent(new Event('change'));
+    }
+    await wait();
+    for (const el of panels) {
+      if (byId(el, 'check-workspace').value !== workspace) errors.push('diagnostics conversation workspace');
+      if (byId(el, 'check-list').children.length) errors.push('diagnostics report not cleared');
+      byId(el, 'run-check').click();
+    }
+    await wait();
+    for (const el of panels) {
+      verify(el, 'check-conversation');
+      if (!byId(el, 'check-feedback').textContent.includes('会话 · 示例会话 · OpenCode'))
+        errors.push('diagnostics conversation summary');
     }
     for (const [i, el] of panels.entries()) {
       byId(el, ['nav-settings', 'nav-settings', 'nav-history'][i]).click();
@@ -727,6 +881,92 @@ function simulate(html, version, keepOpen) {
     await wait();
     verify(narrow, 'history-list');
     if (!byId(narrow, 'nav-history').textContent.includes('历史')) errors.push('locale restore');
+    const sessionFrame = frame(644, 'light', true, true, true);
+    for (let n = 0; n < 40 && byId(sessionFrame, 'session-config-view').hidden; n++) await wait();
+    verify(sessionFrame, 'session-config-view');
+    verify(sessionFrame, 'session-config-badge');
+    verify(sessionFrame, 'session-config-proposal');
+    verify(sessionFrame, 'session-config-changes');
+    verify(sessionFrame, 'session-config-preset-source');
+    if (!byId(sessionFrame, 'session-config-preset-source').textContent.includes('Harness 团队'))
+      errors.push('session pending preset source');
+    verify(sessionFrame, 'session-config-editor');
+    verify(sessionFrame, 'session-engine');
+    verify(sessionFrame, 'session-alias');
+    verify(sessionFrame, 'session-paused');
+    verify(sessionFrame, 'session-config-apply');
+    verify(sessionFrame, 'session-config-cancel');
+    if (!byId(sessionFrame, 'session-config-badge').textContent.includes('待确认')) errors.push('session pending badge');
+    if (!byId(sessionFrame, 'session-engine').disabled || !byId(sessionFrame, 'session-paused').disabled)
+      errors.push('session pending controls');
+    if (byId(sessionFrame, 'session-presets').getClientRects().length) errors.push('session pending presets hidden');
+    if (!byId(sessionFrame, 'session-config-changes').textContent.includes('建议别名'))
+      errors.push('session pending changes');
+    byId(sessionFrame, 'session-config-apply').click();
+    for (let n = 0; n < 40 && !byId(sessionFrame, 'session-config-proposal').hidden; n++) await wait();
+    verify(sessionFrame, 'session-config-editor');
+    verify(sessionFrame, 'session-effective');
+    verify(sessionFrame, 'session-presets');
+    verify(sessionFrame, 'session-preset-select');
+    verify(sessionFrame, 'session-preset-apply');
+    if (byId(sessionFrame, 'session-preset-select').options.length < 2) errors.push('session preset options');
+    if (byId(sessionFrame, 'session-undo').hidden || byId(sessionFrame, 'session-engine').disabled)
+      errors.push('session applied state');
+    byId(sessionFrame, 'session-undo').click();
+    for (let n = 0; n < 40 && !byId(sessionFrame, 'session-undo').hidden; n++) await wait();
+    if (!byId(sessionFrame, 'session-undo').hidden) errors.push('session undo');
+    const sessionEn = frame(644, 'dark', true, true, true);
+    frames.get(sessionEn.contentWindow).sessionLanguage = 'en';
+    for (let n = 0; n < 40 && byId(sessionEn, 'session-config-view').hidden; n++) await wait();
+    verify(sessionEn, 'session-config-view');
+    verify(sessionEn, 'session-config-proposal');
+    verify(sessionEn, 'session-config-preset-source');
+    if (!byId(sessionEn, 'session-config-preset-source').textContent.includes('Source preset'))
+      errors.push('session English preset source');
+    byId(sessionEn, 'session-config-apply').click();
+    for (let n = 0; n < 40 && !byId(sessionEn, 'session-config-proposal').hidden; n++) await wait();
+    verify(sessionEn, 'session-presets');
+    verify(sessionEn, 'session-preset-select');
+    verify(sessionEn, 'session-preset-apply');
+    if (byId(sessionEn, 'session-preset-apply').textContent !== 'Apply to conversation' ||
+        byId(sessionEn, 'session-preset-select').selectedOptions[0].textContent !== 'Select a preset…')
+      errors.push('session English preset labels');
+    const enPanel = frame(320, 'light');
+    await wait();
+    const enLanguage = byId(enPanel, 'ui-language');
+    enLanguage.value = 'en';
+    enLanguage.dispatchEvent(new Event('change'));
+    await wait();
+    byId(enPanel, 'nav-history').click();
+    await wait();
+    verify(enPanel, 'history-conversation-filter');
+    if (byId(enPanel, 'history-conversation-filter').options[0].textContent !== 'All conversations')
+      errors.push('history English filter');
+    byId(enPanel, 'history-conversation-filter').value = conversationId;
+    byId(enPanel, 'history-conversation-filter').dispatchEvent(new Event('change'));
+    await wait();
+    byId(enPanel, 'history-list').querySelector('.job:last-child').open = true;
+    await wait();
+    const enRow = byId(enPanel, 'history-list').querySelector('.job:last-child');
+    if (!enRow.textContent.includes('Conversation') || !enRow.textContent.includes('Config source') ||
+        !enRow.textContent.includes('Conversation settings') ||
+        !enRow.textContent.includes('Open conversation settings'))
+      errors.push('history English details');
+    byId(enPanel, 'nav-diagnostics').click();
+    await wait();
+    verify(enPanel, 'check-conversation');
+    if (byId(enPanel, 'check-conversation').options[0].textContent !== 'Global or project folder')
+      errors.push('diagnostics English placeholder');
+    byId(enPanel, 'check-conversation').value = conversationId;
+    byId(enPanel, 'check-conversation').dispatchEvent(new Event('change'));
+    await wait();
+    verify(enPanel, 'check-workspace');
+    byId(enPanel, 'run-check').click();
+    await wait();
+    verify(enPanel, 'check-conversation');
+    if (!byId(enPanel, 'check-feedback').textContent.includes('Conversation · 示例会话 · OpenCode'))
+      errors.push('diagnostics English summary');
+    await wait();
     await hostCollapse;
     document.body.dataset.layout = errors.length ? errors.join(', ') : 'passed';
   })().catch((error) => { document.body.dataset.layout = error.message; });

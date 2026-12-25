@@ -14,6 +14,7 @@ import { t, locale, setLanguage } from './i18n.mjs';
 import { templateLabels } from './interface-text.mjs';
 import { renderEngineTip } from './engine-tip.mjs';
 import { notice } from './notice-view.mjs';
+import { sessionConfigView } from './session-card.mjs';
 
 const translateTemplate = templateLabels();
 const languageChoice = document.getElementById('ui-language');
@@ -54,10 +55,17 @@ const stopButton = document.getElementById('stop-run');
 const retryButton = document.getElementById('retry-run');
 const retryNote = document.getElementById('retry-note');
 const stopFeedback = document.getElementById('stop-feedback');
+const runConfigSource = document.getElementById('run-config-source');
+const runSessionConfigButton = document.getElementById('run-session-config');
+const sessionConfigBack = document.getElementById('session-config-back');
 const reportLabels = () => ({ success: t('成功', 'Success'), warning: t('警告', 'Warning'), error: t('错误', 'Error') });
 let panel;
 let runTicket;
 let runExecution;
+let lastRunJob;
+let returnToRun = false;
+let hostContext = {};
+let panelFocusRequest = 0;
 let toolFinished = false;
 let successor;
 let retryWithReview = false;
@@ -84,6 +92,8 @@ function applyLanguage(language) {
   if (locale() === languageChoice.value) return;
   setLanguage(languageChoice.value);
   translateTemplate();
+  sessionCard?.relocalize();
+  if (lastRunJob) renderRunConfigSource(lastRunJob);
   if (!panel) return;
   harness.relocalize();
   claude.relocalize();
@@ -92,9 +102,52 @@ function applyLanguage(language) {
   panelTools.relocalize();
 }
 
-function applyHostStyle({ theme, styles } = {}) {
-  if (theme) applyDocumentTheme(theme);
-  if (styles?.variables) applyHostStyleVariables(styles.variables);
+function applyHostStyle(context) {
+  if (context && typeof context === 'object') {
+    hostContext = { ...hostContext, ...context };
+    if (context.theme) applyDocumentTheme(context.theme);
+    if (context.styles?.variables) applyHostStyleVariables(context.styles.variables);
+  }
+}
+
+function isAuxPaneContext(context, depth = 0) {
+  if (!context || typeof context !== 'object' || depth > 4) return false;
+  if (context.auxPane === true || context.aux_pane === true || context.isAuxPane === true) return true;
+  for (const key of ['entrypoint', 'entrypointType', 'entrypoint_type', 'container', 'surface', 'pane', 'slot',
+    'placement', 'view', 'type', 'mode', 'hostMode', 'location']) {
+    if (typeof context[key] === 'string' && context[key].toLowerCase() === 'aux_pane') return true;
+  }
+  for (const key of ['hostContext', 'context', 'ui', 'metadata', 'meta', 'entrypointInfo']) {
+    if (context[key] && typeof context[key] === 'object' && isAuxPaneContext(context[key], depth + 1)) return true;
+  }
+  return false;
+}
+
+function configSourceText(source) {
+  if (source === 'conversation') return t('会话配置', 'Conversation settings');
+  if (source === 'project') return t('项目配置', 'Project settings');
+  if (source === 'global') return t('全局默认', 'Global defaults');
+  return '';
+}
+
+function renderRunConfigSource(job) {
+  const label = !panel && job ? configSourceText(job.configSource) : '';
+  if (runConfigSource) {
+    runConfigSource.textContent = label ? t('配置来源：', 'Config source: ') + label : '';
+    runConfigSource.hidden = !label;
+    if (label) runConfigSource.dataset.source = job.configSource;
+    else delete runConfigSource.dataset.source;
+  }
+  if (runSessionConfigButton) {
+    const show = !panel && Boolean(job?.conversationId);
+    runSessionConfigButton.hidden = !show;
+    runSessionConfigButton.disabled = false;
+    if (show) runSessionConfigButton.textContent = t('调整本会话配置', 'Adjust conversation settings');
+  }
+  if (sessionConfigBack) {
+    sessionConfigBack.hidden = !returnToRun;
+    if (returnToRun) sessionConfigBack.textContent = t('返回任务状态', 'Back to task status');
+  }
 }
 
 function resultLine(text, level) {
@@ -181,6 +234,16 @@ async function request(name, args, options) {
   }
   return result.structuredContent;
 }
+
+const sessionCard = sessionConfigView({
+  request,
+  onViewChange(visible) {
+    const status = document.getElementById('status-view');
+    if (!status) return;
+    if (visible) controls.hidden = true;
+    status.hidden = visible;
+  },
+});
 
 // Mirror the selection on the group so a failed save restores the radios.
 function displayEngine(value) {
@@ -290,8 +353,9 @@ async function refreshPanel(changes = {}) {
       tokenInput.value = String(confirmedTokens ?? defaultOutputTokens);
     }
     if (loadCatalog || savingTokens) showSettingsFeedback(tokenFeedback, '');
-    panelTools.setGlobalSelection(confirmedEngine, confirmedModel, confirmedDsh, state);
+    panelTools.syncGlobal(confirmedEngine, confirmedModel, confirmedDsh, state);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
+    if (Object.keys(changes).some((key) => key !== 'language')) panelTools.syncConversation();
     outputDirectorySupported = typeof state.outputDirectory === 'string';
     if (outputDirectorySupported) {
       confirmedOutputDirectory = state.outputDirectory;
@@ -354,8 +418,10 @@ function setStopAvailable(available, queued = false) {
 
 function showRun(job) {
   if (job.language) applyLanguage(job.language);
+  lastRunJob = job;
   showPlan(job);
   showStatus(job);
+  renderRunConfigSource(job);
   successor = job.retryTicket;
   retryWithReview = !successor && job.canRetry && job.reviewOwner === 'antigravity' && chat.supported();
   retryButton.hidden = !job.canRetry && !successor;
@@ -482,6 +548,46 @@ refreshRunButton.addEventListener('click', () => {
   const target = runTicket ?? runExecution;
   if (target && !refreshRunButton.disabled) void refreshRun(target);
 });
+
+function openJobSessionConfig(payload) {
+  returnToRun = true;
+  if (sessionConfigBack) sessionConfigBack.hidden = false;
+  document.body.dataset.view = 'session-config';
+  controls.hidden = true;
+  if (payload.language) applyLanguage(payload.language);
+  sessionCard.open(payload);
+  renderRunConfigSource(lastRunJob);
+}
+
+function backToRunStatus() {
+  if (!returnToRun) return;
+  returnToRun = false;
+  sessionCard.reset();
+  if (sessionConfigBack) sessionConfigBack.hidden = true;
+  document.body.dataset.view = panel ? 'panel' : 'conversation';
+  controls.hidden = !panel;
+  const status = document.getElementById('status-view');
+  if (status) status.hidden = false;
+}
+
+runSessionConfigButton.addEventListener('click', async () => {
+  if (runSessionConfigButton.disabled || runSessionConfigButton.hidden) return;
+  const ticket = runTicket;
+  if (!ticket) return;
+  runSessionConfigButton.disabled = true;
+  try {
+    const payload = await request('opencode_job_session_config', { ticket });
+    if (runTicket !== ticket) return;
+    openJobSessionConfig(payload);
+  } catch (error) {
+    feedback.textContent = error.message || String(error);
+    feedback.dataset.level = 'error';
+    feedback.hidden = false;
+  } finally {
+    renderRunConfigSource(lastRunJob);
+  }
+});
+sessionConfigBack.addEventListener('click', backToRunStatus);
 const panelTools = createPanelTools({
   request, labels, feedback: showSettingsFeedback, resultLines,
   openLink: (url) => app.openLink({ url }),
@@ -496,6 +602,7 @@ const panelTools = createPanelTools({
     poll.cancel();
     if (settingsVisible && !readingPanel) return poll.schedule(() => refreshPanel());
   },
+  refreshGlobal: () => refreshPanel(),
 });
 stopButton.addEventListener('click', stopRun);
 retryButton.addEventListener('click', () => retryRun());
@@ -551,6 +658,45 @@ app.ontoolresult = (result) => {
   ++generation;
   ++catalogGeneration;
   poll.cancel();
+  const configMeta = result._meta?.opencodeSessionConfig;
+  if (configMeta) {
+    panel = undefined;
+    runTicket = undefined;
+    runExecution = undefined;
+    lastRunJob = undefined;
+    returnToRun = false;
+    if (sessionConfigBack) sessionConfigBack.hidden = true;
+    successor = undefined;
+    retryButton.hidden = retryNote.hidden = true;
+    refreshRunButton.hidden = true;
+    refreshRunButton.disabled = false;
+    setStopAvailable(false);
+    stopFeedback.hidden = true;
+    last.className = '';
+    settingsVisible = false;
+    readingPanel = saving = loadingModels = false;
+    panelFailures = 0;
+    harness.reset();
+    claude.reset();
+    panelTools.reset();
+    sessionCard.reset();
+    const language = result.structuredContent?.language ?? result._meta?.uiLanguage;
+    if (language) applyLanguage(language);
+    document.body.dataset.view = 'session-config';
+    controls.hidden = true;
+    sessionCard.open({
+      ...(result.structuredContent ?? {}),
+      ...(configMeta.sessionToken && !result.structuredContent?.sessionToken
+        ? { sessionToken: configMeta.sessionToken } : {}),
+    });
+    updates.reset();
+    return;
+  }
+  sessionCard.reset();
+  returnToRun = false;
+  if (sessionConfigBack) sessionConfigBack.hidden = true;
+  lastRunJob = undefined;
+  renderRunConfigSource();
   const previousTicket = runTicket;
   const receipt = result.structuredContent?.status === 'accepted' || result.structuredContent?.status === 'skipped'
     ? result.structuredContent : result._meta?.opencodeRun;
@@ -599,7 +745,19 @@ app.ontoolresult = (result) => {
     showSettingsFeedback(engineFeedback, '');
     showSettingsFeedback(outputFeedback, '');
     modelChoice.render('', { models: [] });
-    void refreshPanel();
+    const openedPanel = panel;
+    const focusConversationId = typeof result._meta?.focusConversationId === 'string'
+      ? result._meta.focusConversationId : '';
+    const focusWorkspace = typeof result._meta?.focusWorkspace === 'string' ? result._meta.focusWorkspace : '';
+    const host = app.getHostContext?.() ?? hostContext ?? {};
+    const auxPane = !focusConversationId && isAuxPaneContext(host);
+    const requestId = ++panelFocusRequest;
+    void (async () => {
+      await refreshPanel();
+      if (panel !== openedPanel || requestId !== panelFocusRequest) return;
+      if (focusConversationId) await panelTools.openConversation(focusConversationId, focusWorkspace);
+      else if (auxPane) await panelTools.openConversation();
+    })();
   } else if (result.isError && !receipt?.ticket) {
     const message = result.content?.find((item) => item.type === 'text')?.text ?? t('执行引擎启动失败。', 'Engine failed to start.');
     showError(notice(message), 'startup_failed');
@@ -622,8 +780,13 @@ app.onteardown = async () => {
   updates.reset();
   harness.reset();
   claude.reset();
+  sessionCard.reset();
+  returnToRun = false;
+  if (sessionConfigBack) sessionConfigBack.hidden = true;
+  lastRunJob = undefined;
   panelTools.reset();
   ++generation;
+  ++panelFocusRequest;
   ++catalogGeneration;
   poll.cancel();
   runTicket = undefined;
@@ -632,5 +795,8 @@ app.onteardown = async () => {
 };
 app.onhostcontextchanged = applyHostStyle;
 app.connect()
-  .then(() => applyHostStyle(app.getHostContext()))
+  .then(() => {
+    const context = app.getHostContext?.();
+    if (context) applyHostStyle(context);
+  })
   .catch((error) => showError(error.message || String(error)));

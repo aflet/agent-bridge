@@ -10,12 +10,15 @@
     ]
   },
   "opencode-file-delivery": {
+    "SessionStart": [
+      { "type": "command", "command": "node ./bundle/file-delivery-hook.mjs", "timeout": 10 }
+    ],
     "PreInvocation": [
       { "type": "command", "command": "node ./bundle/file-delivery-hook.mjs", "timeout": 10 }
     ],
     "PreToolUse": [
       {
-        "matcher": "^(call_mcp_tool|mcp_opencode[-_]executor_runner_opencode_(execute_plan|delegate))$",
+        "matcher": "^(call_mcp_tool|mcp_opencode[-_]executor_runner_opencode_(execute_plan|delegate|session_config|open_panel))$",
         "hooks": [
           { "type": "command", "command": "node ./bundle/file-delivery-hook.mjs", "timeout": 10 }
         ]

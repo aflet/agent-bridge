@@ -15,12 +15,13 @@ function levelLabel(id) {
 export function modelPicker({ project = false, scope: requestedScope, onChange } = {}) {
   const scope = requestedScope ?? (project ? 'project' : 'execution');
   const scoped = scope !== 'execution';
+  const conversationScope = scope === 'conversation' || scope === 'session';
   const prefix = scoped ? scope + '-' : 'execution-';
-  const field = (name) => document.getElementById(prefix + (name === 'id' && scope === 'conversation' ? 'model-id' : name));
-  const inheritModelLabel = () => scope === 'conversation'
+  const field = (name) => document.getElementById(prefix + (name === 'id' && conversationScope ? 'model-id' : name));
+  const inheritModelLabel = () => conversationScope
     ? t('继承上级模型', 'Inherit from project or global')
     : t('继承全局模型', 'Inherit global model');
-  const inheritEffortLabel = () => scope === 'conversation'
+  const inheritEffortLabel = () => conversationScope
     ? t('继承上级等级', 'Inherit effort from project or global')
     : t('继承全局等级', 'Inherit global effort');
   const model = field('model');

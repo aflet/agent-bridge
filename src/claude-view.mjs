@@ -2,10 +2,11 @@ import { claudeEfforts, isClaudeModel } from './engines.mjs';
 import { t } from './i18n.mjs';
 
 const manual = ':custom';
+const inheritMarker = '@inherit';
 const level = id => ({ low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Xhigh', max: 'Max' })[id];
 
 export function claudeSelection(state = {}) {
-  return { claudeModel: state.claudeModel || null, claudeEffort: state.claudeEffort || null };
+  return { claudeModel: state.claudeModel ?? null, claudeEffort: state.claudeEffort ?? null };
 }
 
 export function sameClaude(a, b) {
@@ -22,14 +23,21 @@ export function claudePicker(scope, request, onChange) {
   const refresh = byId('refresh');
   const note = byId('feedback');
   const scoped = scope !== 'execution';
-  const conversation = scope === 'conversation';
+  const conversation = scope === 'conversation' || scope === 'session';
   const inheritPrefix = () => conversation ? t('继承上级 · ', 'Inherit · ') : t('继承全局 · ', 'Inherit · ');
   const inheritName = () => conversation ? t('继承上级', 'Inherit') : t('继承全局', 'Inherit');
   let selected = claudeSelection();
   let inherited = claudeSelection();
   let editing = false, disabled = true, pending, target, catalog, failed;
   const value = () => ({ ...selected, ...(editing && { claudeModel: custom.value.trim() || null }) });
-  const activeModel = () => selected.claudeModel || inherited.claudeModel;
+  const activeModel = () => {
+    if (conversation && selected.claudeModel === '') return '';
+    return selected.claudeModel || inherited.claudeModel;
+  };
+  const inheritSelected = () => conversation
+    ? selected.claudeModel === null || selected.claudeModel === undefined
+    : !selected.claudeModel;
+  const followSelected = () => conversation && selected.claudeModel === '';
 
   function controls() {
     model.disabled = disabled;
@@ -48,17 +56,31 @@ export function claudePicker(scope, request, onChange) {
     const follow = t('跟随 Claude Code 默认', 'Claude Code default');
     const fallback = scoped ? inheritPrefix() + (inherited.claudeModel || follow) : follow;
     const manualLabel = t('自定义模型 ID', 'Custom model ID');
-    model.replaceChildren(new Option(fallback, ''),
-      ...Array.from(ids, id => new Option(label(id) === id ? id : label(id) + ' · ' + id, id)),
+    const options = [];
+    if (conversation) {
+      options.push(new Option(fallback, inheritMarker), new Option(follow, ''));
+    } else {
+      options.push(new Option(fallback, ''));
+    }
+    options.push(...Array.from(ids, id => new Option(label(id) === id ? id : label(id) + ' · ' + id, id)),
       new Option(manualLabel, manual));
-    model.value = editing ? manual : current || '';
-    const id = current || inherited.claudeModel || catalog?.currentModel;
-    model.title = editing ? manualLabel : id || fallback;
+    model.replaceChildren(...options);
+    model.value = editing ? manual
+      : conversation ? (current === null || current === undefined ? inheritMarker : current) : (current || '');
+    const catalogDefault = catalog?.currentModel;
+    const id = conversation
+      ? (current === '' ? catalogDefault : (current || inherited.claudeModel || catalogDefault))
+      : (current || inherited.claudeModel || catalogDefault);
+    model.title = editing ? manualLabel
+      : inheritSelected() ? fallback
+        : followSelected() ? follow + (catalogDefault ? ' · ' + (label(catalogDefault) || catalogDefault) : '')
+          : id || fallback;
     info.hidden = editing || !id;
     model.dataset.named = String(!info.hidden);
     if (!info.hidden) {
       const name = document.createElement('span');
-      name.textContent = current ? label(id) : scoped ? inheritName() : follow;
+      name.textContent = inheritSelected() ? (scoped ? inheritName() : follow)
+        : followSelected() ? follow : label(id);
       const line = document.createElement('span');
       line.className = 'model-id';
       line.textContent = !current && label(id) !== id ? label(id) + ' · ' + id : id;
@@ -109,7 +131,11 @@ export function claudePicker(scope, request, onChange) {
   }
 
   function changeModel(id) {
-    selected = { claudeModel: id || null, claudeEffort: scoped && id ? 'default' : null };
+    const inherit = conversation
+      ? (id === inheritMarker || id === null || id === undefined)
+      : (id === null || id === undefined || id === '');
+    const nextModel = inherit ? null : id;
+    selected = { claudeModel: nextModel, claudeEffort: inherit || !scoped ? null : 'default' };
     editing = false;
     draw();
     if (scoped && target) void load(target.panel, target.workspace);
@@ -120,7 +146,7 @@ export function claudePicker(scope, request, onChange) {
     if (model.disabled) return;
     if (model.value !== manual) return changeModel(model.value);
     editing = true;
-    custom.value = selected.claudeModel || '';
+    custom.value = selected.claudeModel && selected.claudeModel !== '' ? selected.claudeModel : '';
     draw();
     custom.focus();
     custom.select();
@@ -135,7 +161,7 @@ export function claudePicker(scope, request, onChange) {
       note.textContent = t('Claude Code 模型标识无效。', 'Invalid Claude Code model ID.');
       return;
     }
-    if ((id || null) !== selected.claudeModel) return changeModel(id);
+    if ((id || null) !== selected.claudeModel) return changeModel(id || null);
     editing = false;
     draw();
   });

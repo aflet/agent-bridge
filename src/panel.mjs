@@ -39,7 +39,7 @@ function statusLevel(status) {
   return active.has(status) ? 'active' : '';
 }
 
-export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel, openLink, chat, refreshModels }) {
+export function createPanelTools({ request, labels, feedback, resultLines, onSection, describeModel, openLink, chat, refreshModels, refreshGlobal }) {
   const byId = (id) => document.getElementById(id);
   const sections = ['settings', 'tasks', 'history', 'diagnostics'];
   // Reuse the names already loaded by settings, without querying every job's workspace.
@@ -50,8 +50,10 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     if (projectNames.size >= 16) projectNames.delete(projectNames.keys().next().value);
     projectNames.set(key, names);
   }
-  const projects = projectEditor(request, feedback, rememberNames);
-  const conversations = conversationEditor(request, feedback, rememberNames);
+  const conversations = conversationEditor(request, feedback, rememberNames, {
+    onGlobalSynced: () => refreshGlobal?.(),
+  });
+  const projects = projectEditor(request, feedback, rememberNames, () => { void conversations.syncActive(); });
   const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
     : item.engine === 'claude' ? [item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'),
       item.claudeEffort && t('推理 ', 'Effort ') + item.claudeEffort].filter(Boolean).join(' · ')
@@ -59,9 +61,10 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   const tasks = taskCenter(request, labels, feedback, jobModel);
   const retention = byId('retention-days');
   const retentionNote = byId('retention-feedback');
-  const diagnostics = diagnosticsView({ request, openLink, chat, feedback, navigate, node, badge, date });
+  const diagnostics = diagnosticsView({ request, openLink, chat, feedback, navigate, navigateConversation, node, badge, date });
   const list = byId('history-list');
   const historyNote = byId('history-feedback');
+  const historyFilter = byId('history-conversation-filter');
   const refresh = byId('history-refresh');
   const prev = byId('history-prev');
   const next = byId('history-next');
@@ -71,6 +74,8 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   let page = 1;
   let pages = 1;
   let historyRequest = 0;
+  let historyConversationId = '';
+  let historyConversations = [];
   const historyPoll = visiblePoll();
   let savedDays;
   let savedPolicy;
@@ -122,6 +127,33 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     (field.disabled ? byId('execution-engine') : field).focus();
   }
 
+  async function navigateConversation(conversationId, workspace) {
+    const current = generation;
+    select('settings');
+    if (current !== generation || section !== 'settings') return;
+    await conversations.openConversation(conversationId, workspace);
+  }
+
+  function renderHistoryConversations(items = []) {
+    historyConversations = Array.isArray(items) ? items : [];
+    const selected = historyConversationId;
+    historyFilter.replaceChildren(new Option(t('全部会话', 'All conversations'), ''),
+      ...historyConversations.map((item) => new Option(item.title || item.conversationTitle || item.conversationId.slice(0, 8), item.conversationId)));
+    if (selected && historyConversations.some((item) => item.conversationId === selected)) {
+      historyFilter.value = selected;
+    } else {
+      historyConversationId = '';
+      historyFilter.value = '';
+    }
+  }
+
+  function configSourceLabel(source) {
+    if (source === 'conversation') return t('会话配置', 'Conversation settings');
+    if (source === 'project') return t('项目配置', 'Project settings');
+    if (source === 'global') return t('全局默认', 'Global defaults');
+    return '';
+  }
+
   function rowMeta(item) {
     return [engineName(item.engine), date(item.createdAt), duration(item), item.workspace?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
   }
@@ -159,7 +191,9 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     if (item.plan) details.append(node('p', '', item.plan));
     const fields = node('dl');
     for (const [label, value] of [
-      [t('工作目录', 'Workspace'), item.workspace], [t('执行器版本', 'Plugin version'), item.pluginVersion ? 'v' + item.pluginVersion : t('未记录', 'Not recorded')],
+      [t('工作目录', 'Workspace'), item.workspace], [t('所属会话', 'Conversation'), item.conversationId ? (item.conversationTitle || item.conversationId) : undefined],
+      [t('配置来源', 'Config source'), configSourceLabel(item.configSource) || undefined],
+      [t('执行器版本', 'Plugin version'), item.pluginVersion ? 'v' + item.pluginVersion : t('未记录', 'Not recorded')],
       [t('执行模型', 'Model'), item.workspace && jobModel(item)],
       [t('最大输出 Token', 'Max output tokens'), item.maxOutputTokens],
       [t('产物目录', 'Output folder'), item.outputDirectory], [t('任务编号', 'Task ID'), item.ticket], [t('重试来源', 'Retry of'), item.retryOf],
@@ -172,6 +206,16 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
       if (value != null) fields.append(node('dt', '', label), node('dd', '', String(value)));
     }
     details.append(fields);
+    if (item.conversationId) {
+      const sessionActions = node('div', 'history-session-actions');
+      const openConversation = node('button', 'utility', t('打开会话配置', 'Open conversation settings'));
+      openConversation.type = 'button';
+      openConversation.addEventListener('click', () => {
+        if (section === 'history') void navigateConversation(item.conversationId, item.workspace);
+      });
+      sessionActions.append(openConversation);
+      details.append(sessionActions);
+    }
     // The sidebar can be opened from a different conversation. Never post
     // from here on behalf of the original chat.
     if (item.retryOf && item.reviewOwner === 'antigravity' && !item.retryTicket) {
@@ -272,10 +316,13 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     refresh.disabled = prev.disabled = next.disabled = true;
     feedback(historyNote, t('正在读取任务…', 'Loading tasks…'));
     try {
-      const history = await request('opencode_history', { panel, page: target });
+      const history = await request('opencode_history', {
+        panel, page: target, ...(historyConversationId && { conversationId: historyConversationId }),
+      });
       if (current !== historyRequest) return;
       page = history.page;
       pages = history.pages;
+      renderHistoryConversations(history.conversations);
       byId('history-count').textContent = t('本机任务 · ', 'Local tasks · ') + history.total;
       const expanded = new Set([...rows.values()].filter(({ row }) => row.open).map(({ item }) => item.ticket));
       rows.clear();
@@ -318,6 +365,11 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
 
   for (const key of sections) byId('nav-' + key).addEventListener('click', () => select(key));
   retention.addEventListener('change', () => loadPolicy(Number(retention.value)));
+  historyFilter.addEventListener('change', () => {
+    historyConversationId = historyFilter.value || '';
+    page = 1;
+    void loadHistory(1);
+  });
   refresh.addEventListener('click', () => loadHistory(page));
   prev.addEventListener('click', () => loadHistory(page - 1));
   next.addEventListener('click', () => loadHistory(page + 1));
@@ -331,6 +383,10 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     select('settings', true);
     savedDays = savedPolicy = undefined;
     page = pages = 1;
+    historyConversationId = '';
+    historyConversations = [];
+    historyFilter.replaceChildren(new Option(t('全部会话', 'All conversations'), ''));
+    historyFilter.value = '';
     rows.clear();
     list.replaceChildren();
     if (panel) void loadPolicy();
@@ -339,12 +395,15 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     projects.relocalize();
     conversations.relocalize();
     tasks.relocalize();
+    renderHistoryConversations(historyConversations);
     if (savedPolicy) showPolicy(savedPolicy.last);
     if (section !== 'diagnostics') diagnostics.close(true);
   }
-  function setGlobalSelection(...selection) {
-    projects.setGlobalSelection(...selection);
-    conversations.setGlobalSelection(...selection);
+  function syncGlobal(...selection) {
+    projects.syncGlobal(...selection);
   }
-  return { reset, relocalize, setGlobalSelection };
+  function syncConversation() {
+    void conversations.syncActive();
+  }
+  return { reset, relocalize, syncConversation, syncGlobal, openConversation: (id, workspace) => conversations.openConversation(id, workspace) };
 }
