@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.2.0**。
+当前版本 **5.3.0**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责只读分析、项目规划、设计决策和结果审查。OpenCode、DeepSeek Harness 或 Claude Code 按全局、项目或会话设置执行修改、构建、测试和文件交付。
 
@@ -51,7 +51,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.2.0**。原有配置和任务记录继续使用。
+首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.3.0**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -311,6 +311,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.3.0** 「设置 → 会话配置」改为更改即自动保存，新增单会话暂停、自定义别名和独立产物目录，并为 OpenCode、DeepSeek Harness 和 Claude Code 明确区分「跟随引擎默认」与继承上级配置。支持 `/bridge-session` 及口头修改配置时弹出只读预填的内联确认卡片，确认后应用并可撤销。会话列表在后台非阻塞同步真实标题与状态，支持搜索、筛选和清理已归档会话；侧栏插件同时提供 `aux_pane` 与 `global` 入口。新增最多 5 套命名预设（Profiles），应用前核对模型可用性，模型缺失时保留原有效配置并允许刷新后重试。任务状态卡、任务历史和环境自检支持跳转会话配置与按会话筛选；修复 Windows 上通过 `.gemini` 跨盘目录联接读取会话记录的问题。
 - **5.2.0** 新增「设置 → 会话配置」，可为每个聊天窗口独立覆盖执行引擎、模型、推理等级、团队协作开关和最大输出 Token。支持在 VS Code 的 Antigravity 扩展和桌面版 App 中使用，按「会话配置 > 项目配置 > 全局默认」三级继承；会话配置与钩子记录分开存储，切换语言或重载不会丢失草稿。
 - **5.1.5** 只读搜索、分析和审查默认留在 Antigravity。实际修改、构建、测试、文件交付和明确指定的后台任务仍由所选引擎执行。
 - **5.1.4** 修复 VS Code 延迟创建「已运行」分组时状态卡未展开的问题，保留手动折叠。修复 Harness 在只读任务中将「无独立交付文件」误判为无效路径的问题。要求交付文件时仍须核实实际产物。
