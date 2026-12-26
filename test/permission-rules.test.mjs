@@ -58,8 +58,32 @@ function shellFor(engine, workspace) {
 }
 
 const workspaceProbe = dir => `if (Test-Path -LiteralPath '${dir}') { 'DIR_EXISTS'; Get-ChildItem -LiteralPath '${dir}' -Force | Select-Object -ExpandProperty Name } else { 'DIR_MISSING' }; 'OPENCODE_TASK_TEMP=' + $env:OPENCODE_TASK_TEMP; 'TEMP=' + $env:TEMP`;
+const showTaskTemp = 'Write-Output "OPENCODE_TASK_TEMP=$env:OPENCODE_TASK_TEMP"';
+const findPython = 'Get-Command python,py -ErrorAction SilentlyContinue | Format-Table -AutoSize Name,Source';
+const bashTemp = String.raw`printf 'OPENCODE_TASK_TEMP=%s\n' "$OPENCODE_TASK_TEMP"; printf 'TMP=%s\nTEMP=%s\n' "$TMP" "$TEMP"`;
 
 for (const engine of ['opencode', 'dsh', 'claude']) {
+  test(engine + ' 仅智能模式自动通过带标签的临时目录查询和工具位置表格', windows, async t => {
+    const s = scenario(t);
+    const shell = shellFor(engine, s.workspace);
+    const request = shell(showTaskTemp);
+    const { invoke } = session(s, engine);
+    const bash = { kind: engine === 'dsh' ? 'other' : 'execute', title: 'Bash', rawInput: { command: bashTemp } };
+    assert.equal(await invoke(bash), 'allow_once');
+    assert.equal(await session(s, engine, 'ask').invoke(bash, 'once'), 'allow_once');
+    assert.equal(await session(s, engine, 'strict').invoke(bash), 'reject_once');
+    assert.equal(await invoke(request), 'allow_once');
+    assert.equal(await invoke(shell(findPython)), 'allow_once');
+    assert.equal(await invoke(shell(findPython + ' | Set-Content file'), 'deny'), 'reject_once');
+    assert.equal(await session(s, engine, 'ask').invoke(shell(findPython), 'once'), 'allow_once');
+    assert.equal(await session(s, engine, 'strict').invoke(shell(findPython)), 'reject_once');
+    assert.equal(await invoke(shell(showTaskTemp + '; Write-Output "TEMP=$env:TEMP"')), 'allow_once');
+    assert.equal(await session(s, engine, 'ask').invoke(request, 'once'), 'allow_once');
+    assert.equal(await session(s, engine, 'strict').invoke(request), 'reject_once');
+    assert.equal(await invoke(shell(showTaskTemp + '; Write-Output "extra"'), 'deny'), 'reject_once');
+    assert.deepEqual(listRules(s.data), []);
+  });
+
   test(engine + ' 仅智能模式自动通过当前目录文件名和临时目录变量的组合查询', windows, async t => {
     const s = scenario(t);
     const shell = shellFor(engine, s.workspace);
@@ -109,6 +133,66 @@ for (const engine of ['opencode', 'dsh', 'claude']) {
     assert.equal(await next.invoke(escalation, 'deny'), 'reject_once');
   });
 }
+
+test('临时目录文本仅允许固定变量和匹配标签，表达式、其他变量和额外操作不自动通过', () => {
+  const job = { engine: 'claude' };
+  const shell = shellFor(job.engine);
+  const automatic = command => commandPolicy(shell(command), job, command)?.automatic === true;
+  for (const name of ['OPENCODE_TASK_TEMP', 'TEMP', 'TMP', 'TMPDIR']) {
+    const variable = '$env:' + name;
+    const braced = '${env:' + name + '}';
+    for (const command of [
+      variable, braced, '"' + variable + '"', 'Write-Output "' + name + '=' + variable + '"',
+      'Write-Output "' + name + ': ' + braced + '"', 'Write-Output (' + variable + ')',
+      'Write-Host "' + name + ' = ' + variable + '"', 'echo "' + variable + '"',
+      'Write-Output ("' + name + '=" + ' + variable + ')',
+    ]) assert.equal(automatic(command), true, command);
+  }
+  for (const command of [
+    'Write-Output "TEMP=$env:PATH"', 'Write-Output "TEMP=$env:OPENCODE_TASK_TEMP"',
+    'Write-Output "TEMP=${env:TEMP_EXTRA}"', 'Write-Output "TEMP=$env:TEMP$env:HOME"',
+    'Write-Output "TEMP=$($env:TEMP)"', 'Write-Output "TEMP=$env:TEMP$(Get-Date)"',
+    'Write-Output "TEMP=$env:TEMP`n"', 'Write-Output (Get-Date)', 'Write-Output $env:TEMP.Length',
+    'Write-Output "TEMP=$env:TEMP" -NoEnumerate', showTaskTemp + ' > file',
+    showTaskTemp + '; Get-ChildItem Env:', showTaskTemp + ' | Set-Content file',
+    showTaskTemp + '\nWrite-Output $env:TEMP', showTaskTemp + '; python build_99.py',
+  ]) assert.equal(automatic(command), false, command);
+});
+
+test('Bash 临时路径只能输出带引号的指定变量，校验每个格式和对应参数', () => {
+  const job = { engine: 'claude' };
+  const automatic = command => commandPolicy({ kind: 'execute', _meta: { claudeCode: { toolName: 'Bash' } },
+    rawInput: { command } }, job, command)?.automatic === true;
+  for (const command of [bashTemp, 'echo "${TMPDIR}"', 'echo "TEMP=$TEMP"; echo "$TMP"',
+    'printf "%s" "${OPENCODE_TASK_TEMP}"',
+  ]) assert.equal(automatic(command), true, command);
+  for (const command of [
+    bashTemp.replace('$TEMP', '$HOME'), bashTemp.replace('$TMP', '$TEMP'), bashTemp.replace('%s', '%b'),
+    bashTemp.replace('"$TMP"', '$TMP'), bashTemp.replace('$TMP', '$(pwd)'), bashTemp + ' > tmp.txt',
+    bashTemp + '; pwd', bashTemp + ' | tee output', 'echo "${TEMP:-other}"', 'echo "$TMP" && date',
+    'echo "$TEMP$HOME"', 'echo "$tmp"', 'printf "%s" "$TEMP" "$TMP"', 'printf "%s%s" "$TEMP"',
+  ]) assert.equal(automatic(command), false, command);
+  assert.equal(commandPolicy(shellFor('claude')(bashTemp), job, bashTemp), undefined);
+});
+
+test('工具位置查询仅可选择已知输出字段，拒绝计算属性、重定向或多余管道', () => {
+  const job = { engine: 'claude' };
+  const shell = shellFor(job.engine);
+  const automatic = command => commandPolicy(shell(command), job, command)?.automatic === true;
+  for (const command of [findPython, showTaskTemp + '; ' + findPython,
+    'Get-Command python | Select-Object -ExpandProperty Source',
+    'Get-Command py | Format-Table Name, Version -AutoSize',
+    'Get-Command node | Format-List -Property Name,Path',
+  ]) assert.equal(automatic(command), true, command);
+  for (const command of [
+    findPython.replace('python,py', '*'), findPython.replace('python,py', '$(Get-Date)'),
+    findPython.replace('Name,Source', 'Name,Definition'), findPython + ' | Out-File report.txt',
+    findPython.replace('Name,Source', '@{Expression={Get-Date}}'), findPython + ' > report.txt',
+    findPython + '; python build_99.py', 'Get-Command python | Select-Object -ExpandProperty *',
+    'Get-Command python | Select-Object -Property Name -AutoSize', 'Get-Command py |',
+  ]) assert.equal(automatic(command), false, command);
+  assert.equal(commandPolicy({kind: 'execute', name: 'bash', rawInput: {command: findPython}}, job, findPython), undefined);
+});
 
 test('独立目录查询和组合探测仅允许固定命令、当前目录和任务临时变量', windows, t => {
   const s = scenario(t);

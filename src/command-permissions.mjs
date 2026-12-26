@@ -37,8 +37,77 @@ export function environmentProbe(command) {
 const testFolder = /^Test-Path +-LiteralPath +('[^']+'|"[^"]+")(?: +-PathType +Container)?$/i;
 const listFolder = /^Get-ChildItem +-LiteralPath +('[^']+'|"[^"]+")(?: +-Name(?: +-Force)?| +-Force +-Name|(?: +-Force)? *\| *Select-Object +(?:(?:-ExpandProperty|-Property) +)?Name)$/i;
 const conditional = /^if *\( *(Test-Path [^;{}]+)\) *\{ *(?:(?:'DIR_EXISTS'|"DIR_EXISTS") *; *)?(Get-ChildItem [^;{}]+);? *\} *(?:else *\{ *(?:'DIR_MISSING'|"DIR_MISSING") *;? *\})? *(?=;|$)/i;
-// The worker supplies both temporary paths for this job.
-const taskTemp = /^(?:Write-Output +)?(?:(['"])(OPENCODE_TASK_TEMP|TEMP)=\1 *\+ *\$env:\2|\$env:(?:OPENCODE_TASK_TEMP|TEMP))$/i;
+
+// A projection can change how a known tool lookup is displayed, but cannot
+// introduce a script block, calculated property, second pipe or redirect.
+const toolField = /^(?:Name|Source|Path|Version|CommandType)$/i;
+function toolLookup(statement) {
+  if (/^Test-Path /i.test(statement)) return environmentProbe(statement);
+  if (!/^Get-Command /i.test(statement)) return false;
+  const [query, projection, extra] = statement.split('|');
+  if (extra !== undefined || !environmentProbe(query.trimEnd())) return false;
+  if (projection === undefined) return true;
+  const output = projection.trim();
+  const expand = /^Select-Object +-ExpandProperty +(\w+)$/i.exec(output);
+  if (expand) return toolField.test(expand[1]);
+  const projectionType = /^(Format-Table|Format-List|Select-Object) +/i.exec(output);
+  if (!projectionType) return false;
+  let fields = output.slice(projectionType[0].length);
+  if (projectionType[1].toLowerCase() === 'format-table') {
+    fields = fields.replace(/^-AutoSize +| +-AutoSize$/i, '');
+  }
+  return fields.replace(/^-Property +/i, '').split(',').every(field => toolField.test(field.trim()));
+}
+
+// These are the four environment entries set to the job folder in worker.mjs.
+const tempVariables = new Set(['OPENCODE_TASK_TEMP', 'TEMP', 'TMP', 'TMPDIR']);
+
+// Accept one reference with an optional matching label. Never evaluate PowerShell.
+function taskTempQuery(statement) {
+  let value = statement.replace(/^(?:Write-Output|Write-Host|echo) +/i, '');
+  if (value.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
+
+  // 'TEMP=' + $env:TEMP and "TEMP=$env:TEMP" describe the same query.
+  const prefix = /^(['"])(\w+) *[:=] *\1 *\+ */.exec(value);
+  let label = prefix?.[2];
+  if (prefix) value = value.slice(prefix[0].length);
+  if (value.startsWith('"') && value.endsWith('"')) {
+    value = value.slice(1, -1).trim();
+    const inline = /^(\w+) *[:=] */.exec(value);
+    if (inline && !label) {
+      label = inline[1];
+      value = value.slice(inline[0].length);
+    }
+  }
+
+  const ref = /^\$(?:env:(\w+)|\{env:(\w+)\})$/i.exec(value);
+  if (!ref) return false;
+  const name = (ref[1] ?? ref[2]).toUpperCase();
+  return tempVariables.has(name) && (!label || label.toUpperCase() === name);
+}
+
+// Bash expansions must be quoted and must consist of exactly one variable.
+// Check every printf field against its argument, without interpreting escapes.
+function bashTempQuery(statement) {
+  const echo = /^echo +"(?:(\w+)=)?(\$\S+)"$/.exec(statement);
+  if (echo) return bashTempVariable(echo[2], echo[1]);
+  const print = /^printf +(['"])([^'"]+)\1 +(.+)$/.exec(statement);
+  if (!print) return false;
+  const fields = print[2].replace(/\\n$/, '').split('\\n');
+  const args = print[3].split(/ +/);
+  return fields.length === args.length && fields.every((field, index) => {
+    const format = /^(?:(\w+)=)?%s$/.exec(field);
+    const quoted = /^"([^"]+)"$/.exec(args[index]);
+    return format && quoted && bashTempVariable(quoted[1], format[1]);
+  });
+}
+
+function bashTempVariable(value, label) {
+  const ref = /^\$(?:(\w+)|\{(\w+)\})$/.exec(value);
+  if (!ref) return false;
+  const name = ref[1] ?? ref[2];
+  return tempVariables.has(name) && (!label || label === name);
+}
 
 function workspaceLiteral(statement, pattern, workspace) {
   const quoted = pattern.exec(statement)?.[1];
@@ -51,8 +120,7 @@ function workspaceLiteral(statement, pattern, workspace) {
     samePath(value, workspace);
 }
 
-function workspaceProbe(command, workspace) {
-  if (command.length > 4096 || /[\p{Cc}\p{Cf}]|[^\S ]/u.test(command)) return false;
+function powershellProbe(command, workspace) {
   let rest = command.trim();
   if (!rest) return false;
   while (rest) {
@@ -66,8 +134,7 @@ function workspaceProbe(command, workspace) {
     } else {
       const end = rest.indexOf(';');
       const statement = (end < 0 ? rest : rest.slice(0, end)).trim();
-      const lookup = /^(?:Get-Command|Test-Path) /i.test(statement) && environmentProbe(statement);
-      if (!lookup && !taskTemp.test(statement) && !workspaceLiteral(statement, testFolder, workspace) &&
+      if (!toolLookup(statement) && !taskTempQuery(statement) && !workspaceLiteral(statement, testFolder, workspace) &&
           !workspaceLiteral(statement, listFolder, workspace)) return false;
       rest = end < 0 ? '' : rest.slice(end);
     }
@@ -95,6 +162,11 @@ export function commandPolicy(call, job, command) {
   if (environmentProbe(command)) return { automatic: true };
   const powershell = tool === 'powershell' || tool === 'pwsh' ||
     (process.platform === 'win32' && job.engine === 'opencode' && tool === 'shell');
-  if (powershell && workspaceProbe(command, job.workspace)) return { automatic: true };
+  if (command.length <= 4096 && !/[\p{Cc}\p{Cf}]|[^\S ]/u.test(command)) {
+    if (powershell && powershellProbe(command, job.workspace)) return { automatic: true };
+    if (tool === 'bash' && command.trim().replace(/;$/, '').split(';').every(part => bashTempQuery(part.trim()))) {
+      return { automatic: true };
+    }
+  }
   if (repeatable.test(command)) return { kind: 'execute', value: command, engine: job.engine, tool };
 }

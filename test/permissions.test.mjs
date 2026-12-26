@@ -86,6 +86,9 @@ for (const engine of ['opencode', 'dsh', 'claude']) {
     assert.deepEqual(actual.readScope, []);
     assert.deepEqual(actual.realTargets, initial.targets);
     assert.equal(actual.outputDirectory, initial.output);
+    const instructions = fs.readFileSync(s.file(ticket, 'plan.md'), 'utf8');
+    assert.match(instructions, /定位程序优先用 Get-Command 或 command -v/);
+    assert.match(instructions, /权限被拒绝或超时后，不要换工具或改写命令重复申请同一操作/);
     assert.equal(read(path.join(s.data, 'sessions', task.conversationId + '.json')).workspace, s.workspace);
     const next = await a.rawCall('execute_plan', { ...args(s.workspace), conversationId: task.conversationId });
     const { choice: followup } = await a.status(next.structuredContent.ticket);
