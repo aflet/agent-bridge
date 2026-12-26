@@ -158,6 +158,147 @@ test('跨目录交付首屏直接带出目标项目和真实文件，不提示�
   assert.deepEqual(JSON.parse(JSON.stringify(submitted.access)), { workspace, permissionMode: 'smart', readPaths: [] });
 });
 
+test('输入和交付分开显示，外部只读项随本次确认，记住权限需明确勾选', async () => {
+  const workspace = 'D:/B';
+  const file = 'D:/A/材料.txt', folder = 'D:/A/附件', manual = 'D:/other/readme.txt';
+  const initial = { workspace, engine: 'opencode', source: 'project', defaults: awaitingChoice.choice.defaults,
+    output: workspace, targets: [workspace + '/成品.pdf'] };
+  const access = { initial, suggestions: [workspace], inputPaths: [file, folder], inputs: [file],
+    suggestedReads: [{ path: file, directory: false }, { path: folder, directory: true, remembered: true }] };
+  const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access } };
+  for (const remember of [false, true]) {
+    let submitted;
+    const ui = card((name, args) => {
+      if (name === 'opencode_job_status') return submitted ? running : pending;
+      if (name === 'opencode_list_models') return { models: [] };
+      assert.equal(name, 'opencode_execution_choice');
+      submitted = args;
+      return { status: 'accepted', ticket: 'one' };
+    }, { hostContext: { conversationId: 'window-a' } });
+    await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+    const view = ui.element('execution-choice');
+    const find = css => view.querySelectorAll().find(el => el.className === css);
+    assert.ok(!find('access-settings').open && !find('access-extras').open);
+    assert.match(textOf(view), /只读文件 · D:\/A\/材料\.txt/);
+    assert.match(textOf(view), /只读目录（含子目录） · D:\/A\/附件 · 项目已记住/);
+    assert.match(textOf(view), /交付文件 · D:\/B\/成品\.pdf/);
+    assert.doesNotMatch(textOf(view), /工作目录外/);
+    const [first, second, save] = view.querySelectorAll().filter(el => el.type === 'checkbox');
+    assert.ok(first.checked && second.checked && !save.checked);
+    assert.equal(submitted, undefined);
+    if (remember) {
+      find('extra-input').value = manual;
+      save.checked = true;
+    }
+    await control(view, '确认执行')();
+    await flush();
+    assert.deepEqual(JSON.parse(JSON.stringify(submitted.access)), {
+      workspace, permissionMode: 'smart', readPaths: [file, folder, ...(remember ? [manual] : [])],
+      readPreview: [{ path: file, directory: false }, { path: folder, directory: true }],
+      ...(remember && { rememberReads: true }),
+    });
+  }
+});
+
+test('重挂同一张卡片保留取消的必要输入，缺少授权时禁止确认，不恢复长期授权', async () => {
+  const cache = new Map();
+  const sessionStorage = { setItem: (key, value) => cache.set(key, value),
+    getItem: key => cache.get(key) ?? null, removeItem: key => cache.delete(key) };
+  const expiresAt = Date.now() + 300_000;
+  const file = 'D:/A/input.txt', folder = 'D:/A/docs';
+  let submitted;
+  async function mount(ticket = 'one', expiry = expiresAt, workspace = 'D:/B') {
+    const access = { inputPaths: [file, folder], inputs: [file], suggestions: [], output: workspace,
+      suggestedReads: [{ path: file, directory: false }, { path: folder, directory: true }] };
+    const pending = { ...awaitingChoice, ticket, choice: { ...awaitingChoice.choice, expiresAt: expiry, workspace, access } };
+    const ui = card((name, args) => {
+      if (name === 'opencode_job_status') return submitted ? running : pending;
+      if (name === 'opencode_list_models') return { models: [] };
+      assert.equal(name, 'opencode_execution_choice');
+      submitted = args;
+      return { status: 'accepted', ticket };
+    }, { sessionStorage });
+    await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket } });
+    const view = ui.element('execution-choice');
+    const [input, directory, remember] = view.querySelectorAll().filter(el => el.type === 'checkbox');
+    return { ui, view, input, directory, remember, confirm: findButton(view, '确认执行') };
+  }
+  const first = await mount();
+  first.input.checked = false;
+  first.input.listeners.change();
+  assert.equal(first.confirm.disabled, true);
+  assert.match(textOf(first.view), /请勾选必要的只读输入/);
+  await control(first.view, '确认执行')();
+  assert.equal(submitted, undefined);
+  first.remember.checked = true;
+  await control(first.view, 'Claude Code')();
+  await first.ui.teardown();
+  assert.doesNotMatch([...cache.values()].join(''), /one-token|rememberReads|D:\/A\/docs/);
+  const next = await mount();
+  assert.ok(!next.input.checked && next.directory.checked && !next.remember.checked);
+  assert.equal(next.confirm.disabled, true);
+  assert.equal(findButton(next.view, 'Claude Code')['aria-pressed'], 'true');
+  assert.ok((await mount('another')).input.checked);
+  assert.ok((await mount('one', expiresAt, 'D:/other')).input.checked);
+  next.input.checked = true;
+  next.input.listeners.change();
+  assert.equal(next.confirm.disabled, false);
+  assert.doesNotMatch(textOf(next.view), /请勾选必要的只读输入/);
+  next.input.checked = false;
+  next.input.listeners.change();
+  assert.ok((await mount('one', expiresAt + 1000)).input.checked);
+  const extra = next.view.querySelectorAll().find(el => el.className === 'extra-input');
+  extra.value = 'D:/A';
+  extra.listeners.input();
+  assert.equal(next.confirm.disabled, false);
+  await control(next.view, '确认执行')();
+  await flush();
+  assert.deepEqual([...submitted.access.readPaths], [folder, 'D:/A']);
+  assert.equal(submitted.access.rememberReads, undefined);
+});
+
+test('被阻止的输入不预选，取消勾选后切换权限模式不重置，严格模式不授权', async () => {
+  const file = 'D:/A/input.txt', blocked = 'D:/A/blocked';
+  const access = { inputPaths: [file, blocked], inputs: [file], suggestions: [], output: 'D:/out',
+    suggestedReads: [{ path: file, directory: false }, { path: blocked, directory: true, blocked: true }] };
+  const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access } };
+  let submitted;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return pending;
+    if (name === 'opencode_list_models') return { models: [] };
+    submitted = args;
+    return { status: 'cancelled', ticket: 'one' };
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const view = ui.element('execution-choice');
+  const boxes = () => view.querySelectorAll().filter(el => el.type === 'checkbox');
+  const [first, second, save] = boxes();
+  assert.ok(first.checked && !second.checked && second.disabled && !save.checked);
+  assert.match(textOf(view), /已阻止，请先在「授权管理」撤销/);
+  assert.equal(findButton(view, '确认执行').disabled, true);
+  first.checked = false;
+  first.listeners.change();
+  const mode = view.querySelectorAll().find(el => el.className === 'run-mode');
+  mode.value = 'strict';
+  mode.listeners.change();
+  assert.match(textOf(view), /严格模式无法读取/);
+  assert.equal(findButton(view, '确认执行').disabled, true);
+  mode.value = 'ask';
+  mode.listeners.change();
+  assert.ok(boxes().every(box => !box.checked));
+  assert.ok(save.parent.hidden);
+  access.suggestedReads = [{ path: file, directory: false }, { path: blocked, directory: true }];
+  await control(view, '重新检查权限')();
+  await flush();
+  assert.ok(!boxes()[0].checked && boxes()[1].checked);
+  assert.doesNotMatch(textOf(view), /已阻止|重新检查权限/);
+  assert.equal(submitted, undefined);
+  await control(view, '取消')();
+  await flush();
+  assert.equal(submitted.action, 'cancel');
+  assert.equal(submitted.access, undefined);
+});
+
 test('自动带入工程仍要求确认新目录检查命令，手动恢复原目录后沿用原项目', async () => {
   const original = awaitingChoice.choice;
   const workspace = 'D:/V104';
@@ -241,6 +382,38 @@ test('换目录带入目标配置，权限确认时展开原卡，答复后释�
   assert.deepEqual(JSON.parse(JSON.stringify(allowed)), { ticket: 'one', token: 'op-token', decision: 'once', conversationId: 'window-a' });
   assert.equal(view.hidden, true);
   assert.equal(ui.element('last').className, '');
+});
+
+test('权限卡只为可复用的完整命令提供任务与项目选择，显式升级权限仅限本次', async () => {
+  for (const [label, decision] of [['总是允许', 'always'], ['总是拒绝', 'block'], ['本次任务允许', 'task'], ['拒绝', 'deny']]) {
+    const reusable = decision !== 'deny';
+    const command = 'git status --short';
+    const permission = { kind: 'execute', token: 'tok', paths: [], workspace: 'D:/workspace', command, reusable,
+      expiresAt: Date.now() + 60000, conversationId: 'window-a', ...(reusable
+        ? { rule: { kind: 'execute', value: command, engine: 'opencode', tool: 'shell' } }
+        : { sandbox: 'danger-full-access' }) };
+    const replies = [];
+    const ui = card((name, args) => {
+      if (name === 'opencode_job_status') return { ...running, ticket: 'job', engine: 'opencode',
+        ...(!replies.length && { permission }) };
+      assert.equal(name, 'opencode_permission');
+      replies.push(args);
+      return { handled: true };
+    }, { hostContext: { conversationId: 'window-a' } });
+    await ui.open();
+    const view = ui.element('execution-choice');
+    if (reusable) assert.match(textOf(view), /本项目中此执行器的这条完整命令/);
+    else {
+      assert.match(textOf(view), /danger-full-access/);
+      assert.equal(findButton(view, '总是允许'), undefined);
+      assert.equal(findButton(view, '本次任务允许'), undefined);
+    }
+    await control(view, label)();
+    await flush();
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].decision, decision);
+    assert.equal(replies[0].token, 'tok');
+  }
 });
 
 test('Harness 命令权限提示只对应当前工作目录和所选执行器', async () => {
@@ -590,6 +763,104 @@ function panelData(name) {
 }
 
 const panelResult = { _meta: { opencodePanel: 'demo' } };
+
+test('授权管理按项目和类型筛选，切换语言保留内容，单条撤销只提交目标 ID', async () => {
+  const first = 'D:/demo';
+  const other = 'D:/archive/demo';
+  const command = 'echo "<img src=x>"';
+  const rules = [
+    { workspace: first, kind: 'execute', value: command, engine: 'claude' },
+    { workspace: first, kind: 'read', value: 'D:/docs/manual.pdf' },
+    { workspace: first, kind: 'directory', value: 'D:/data' },
+    { workspace: first, effect: 'deny', kind: 'execute', value: 'npm test', engine: 'dsh' },
+    { workspace: other, kind: 'execute', value: command, engine: 'opencode' },
+  ].map((rule, i) => ({ id: '17f85a88-3b75-4fef-93bc-ae85beaa000' + i, createdAt: 100, effect: 'allow', ...rule }));
+  const calls = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch') return { ...panelData(name), language: args.language || 'zh-CN' };
+    if (name === 'opencode_project') return { projects: [] };
+    if (name !== 'opencode_permission_rules') return panelData(name);
+    calls.push({ ...args });
+    return { rules: rules.filter(rule => rule.id !== args.id) };
+  });
+  await ui.open(panelResult);
+  assert.deepEqual(calls, []);
+  await ui.click('scope-permissions');
+  assert.deepEqual(calls, [{ panel: 'demo', action: 'list' }]);
+  assert.equal(ui.element('scope-permissions')['aria-pressed'], 'true');
+  assert.equal(ui.element('global-settings').hidden, true);
+  const list = ui.element('permissions-list');
+  assert.equal(list.childElementCount, rules.length);
+  assert.match(textOf(list), /已允许.*Claude Code.*读取文件.*读取目录.*已阻止.*DeepSeek Harness.*OpenCode/);
+  assert.ok(textOf(list).includes(command));
+  const filter = (id, value) => {
+    const select = ui.element('permissions-' + id);
+    select.value = value;
+    select.listeners.change();
+  };
+  filter('project', first);
+  assert.equal(list.childElementCount, 4);
+  assert.ok(!textOf(list).includes(other));
+  for (const [type, match] of [['read', 'manual.pdf'], ['directory', 'D:/data'], ['deny', 'npm test'], ['execute', 'Claude Code']]) {
+    filter('type', type);
+    assert.equal(list.childElementCount, 1);
+    assert.ok(textOf(list).includes(match));
+  }
+  control(list, '撤销')();
+  control(list, '取消')();
+  const language = ui.element('ui-language');
+  language.value = 'en';
+  await language.listeners.change();
+  assert.equal(calls.length, 1);
+  assert.equal(ui.element('permissions-project').value, first);
+  assert.equal(list.childElementCount, 1);
+  assert.ok(textOf(list).includes(command));
+  control(list, 'Revoke')();
+  await control(list, 'Confirm revoke')();
+  assert.deepEqual(calls[1], { panel: 'demo', action: 'revoke', id: rules[0].id });
+  assert.equal(list.childElementCount, 0);
+  assert.match(ui.element('permissions-feedback').textContent, /No matching rules/);
+  filter('project', '');
+  assert.match(textOf(list), /OpenCode/);
+  await ui.click('scope-project');
+  assert.equal(ui.element('permissions-settings').hidden, true);
+  assert.equal(ui.element('scope-permissions')['aria-pressed'], 'false');
+  await ui.click('scope-permissions');
+  await ui.click('scope-global');
+  assert.equal(ui.element('global-settings').hidden, false);
+  assert.equal(ui.element('permissions-settings').hidden, true);
+  await ui.teardown();
+});
+
+test('授权管理撤销失败保留原规则，等待时阻止重复提交，刷新后显示空状态', async () => {
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  const ui = card((name, args) => {
+    if (name !== 'opencode_permission_rules') return panelData(name);
+    ++requests;
+    if (args.action === 'revoke') return pending.promise;
+    return { rules: requests === 1 ? [{ id: 'test-id', workspace: 'D:/project', createdAt: 10,
+      effect: 'deny', kind: 'read', value: 'D:/docs/note.txt' }] : [] };
+  });
+  await ui.open(panelResult);
+  await ui.click('scope-permissions');
+  const list = ui.element('permissions-list');
+  control(list, '撤销')();
+  const revoke = control(list, '确认撤销');
+  const attempt = revoke();
+  assert.equal(ui.element('permissions-refresh').disabled, true);
+  await revoke();
+  assert.equal(requests, 2);
+  pending.reject(new Error('disk busy'));
+  await attempt;
+  assert.match(textOf(list), /note.txt/);
+  assert.match(ui.element('permissions-feedback').textContent, /撤销失败.*disk busy/);
+  assert.equal(ui.element('permissions-refresh').disabled, false);
+  await ui.click('permissions-refresh');
+  assert.equal(list.childElementCount, 0);
+  assert.match(ui.element('permissions-feedback').textContent, /暂无规则/);
+  await ui.teardown();
+});
 
 test('引擎建议等待读取配置，随选择即时切换，保存失败时跟随选择回退', async () => {
   const initial = Promise.withResolvers();

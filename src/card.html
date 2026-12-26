@@ -96,6 +96,27 @@
         <button type="button" id="scope-global" aria-pressed="true">全局默认</button>
         <button type="button" id="scope-project" aria-pressed="false">项目配置</button>
         <button type="button" id="scope-conversation" aria-pressed="false">会话配置</button>
+        <button type="button" id="scope-permissions" aria-pressed="false">授权管理</button>
+      </div>
+      <div id="permissions-settings" hidden>
+        <div class="field-title">
+          <strong id="permissions-count">项目授权规则</strong>
+          <button type="button" id="permissions-refresh" class="utility">刷新</button>
+        </div>
+        <div class="permissions-filters">
+          <select id="permissions-project" class="field" aria-label="按项目筛选"></select>
+          <select id="permissions-type" class="field" aria-label="按规则类型筛选">
+            <option value="">全部规则</option>
+            <option value="execute">允许的命令</option>
+            <option value="read">允许的文件</option>
+            <option value="directory">允许的目录</option>
+            <option value="deny">已阻止</option>
+          </select>
+        </div>
+        <p class="muted">智能授权按项目匹配，阻止规则优先。命令仅限指定执行器，文件和目录的读取规则由三个执行器共用。</p>
+        <p class="muted">仅处理执行器发给 Agent Bridge 的权限请求，不修改执行器自身设置。</p>
+        <p id="permissions-feedback" class="muted" role="status" hidden></p>
+        <div id="permissions-list"></div>
       </div>
       <div id="project-settings" hidden>
         <label for="project-list">项目工作目录</label>
@@ -532,7 +553,7 @@
             <option value="ask">逐次确认</option>
           </select>
         </div>
-        <p class="muted" id="permission-hint">控制三个执行器发来的额外权限请求，每次执行前可单独调整。</p>
+        <p class="muted" id="permission-hint">仅处理执行器发来的权限请求。智能授权自动允许已授权的读取、可识别的只读环境检测和本项目已允许的操作，阻止规则优先。逐次确认每次询问，严格模式拒绝额外请求。</p>
         <p class="muted" id="permission-feedback" role="status" hidden></p>
         <details class="output-options" id="output-options">
           <summary>

@@ -101,6 +101,9 @@ export function loadJob(directory) {
   };
 }
 
+// Keep the original identity in the worker as well as the cleanup record.
+const scratchOwners = new WeakMap();
+
 // Each job gets an exclusive directory. Never accept a cleanup path from the CLI or the plan.
 function scratchIdentity(job) {
   const dir = lstatSync(job.scratch, { bigint: true, throwIfNoEntry: false });
@@ -115,10 +118,17 @@ export function createScratch(job) {
   const identity = scratchIdentity(job);
   if (!identity) throw new Error('无法确认任务临时目录。');
   writeFileSync(job.scratchOwner, JSON.stringify({ identity }), { flag: 'wx' });
+  scratchOwners.set(job, identity);
   return job.scratch;
 }
 
+export function ownsScratch(job) {
+  const identity = scratchOwners.get(job);
+  return Boolean(identity && identity === scratchIdentity(job) && readJson(job.scratchOwner).identity === identity);
+}
+
 export function cleanupScratch(job, { afterStop = false } = {}) {
+  scratchOwners.delete(job);
   // After taskkill, Windows can still hold handles to the task's scratch files.
   // Only the finished worker waits, and it checks ownership on every attempt.
   const retryDelays = afterStop && process.platform === 'win32' ? [250, 500, 1000, 2000, 2500] : [];

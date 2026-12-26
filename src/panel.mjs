@@ -1,5 +1,6 @@
 import { projectEditor } from './project-view.mjs';
 import { conversationEditor } from './conversation-view.mjs';
+import { permissionRules } from './permission-view.mjs';
 import { taskCenter } from './tasks-view.mjs';
 import { engineName } from './engines.mjs';
 import { describeHarness } from './dsh-view.mjs';
@@ -54,6 +55,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     onGlobalSynced: () => refreshGlobal?.(),
   });
   const projects = projectEditor(request, feedback, rememberNames, () => { void conversations.syncActive(); });
+  const permissions = permissionRules({ request, feedback, node, badge, date });
   const jobModel = (item) => item.engine === 'dsh' ? describeHarness(item)
     : item.engine === 'claude' ? [item.claudeModel || t('跟随 Claude Code 默认', 'Claude Code default'),
       item.claudeEffort && t('推理 ', 'Effort ') + item.claudeEffort].filter(Boolean).join(' · ')
@@ -388,6 +390,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     panel = id;
     projects.reset(panel);
     conversations.reset(panel);
+    permissions.reset(panel);
     select('settings', true);
     savedDays = savedPolicy = undefined;
     page = pages = 1;
@@ -402,6 +405,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   function relocalize() {
     projects.relocalize();
     conversations.relocalize();
+    permissions.relocalize();
     tasks.relocalize();
     renderHistoryConversations(historyConversations);
     if (savedPolicy) showPolicy(savedPolicy.last);

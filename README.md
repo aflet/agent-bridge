@@ -30,6 +30,18 @@ For example, a chat in `D:\Project` can request a PDF at `D:\Reports\table.pdf`.
 
 When preparing a plan, put the target project in `suggestedWorkspace` and list each standalone deliverable in `plan.outputPaths`. Reserve `plan.inputPaths` for required existing inputs. Omit folders used only for saving files.
 
+For a report based on `D:\Project\data.csv` and saved to `D:\Reports\table.pdf`, the card can preselect the exact input file for reading and `D:\Reports` as the working folder. Review the checked inputs and delivery path, then confirm once. A folder grant includes subfolders. Prefer a single file when that is all the task needs. The card leaves sensitive paths, drive roots, redirected junctions and paths mentioned only in prose unchecked.
+
+### Manage project permissions
+
+In Smart mode, select **Remember the selected read permissions for this project** to save the checked inputs when you confirm. This option starts unchecked. Paths entered manually under **Adjust** apply to one run.
+
+During a task, eligible requests offer **Always allow** and **Always deny**. File and folder read rules apply across all three executors within the same project. A command rule matches the working project, executor, shell tool and full command. For example, remembering `git status` does not cover `git status --short`. Only specific commands support reuse. Review project scripts before saving a build or test command.
+
+Open **Settings → Permissions** to filter rules by project or type. Choose **Revoke**, then **Confirm revoke**. A matching block takes priority over an allow rule. After removing a block, choose **Recheck permissions** on the pending card, review the inputs and confirm.
+
+Agent Bridge stores decisions locally and replies to individual ACP requests. These rules leave native executor and operating system permissions unchanged. Operations handled directly by the executor may produce no card.
+
 ### Configure a conversation
 
 Open **Settings → Conversation settings** and check the title, workspace and ID at the top. Each panel uses its own conversation ID. If Antigravity supplies no ID or passes conflicting IDs, select a conversation manually. Recent activity only affects list order. If the host sends no notification when you switch chats, the panel keeps its previous target. Use `/bridge-session` in the chat to check the full ID when titles match.
@@ -122,9 +134,9 @@ Agent Bridge was previously called OpenCode Executor. The plugin ID, MCP tools, 
 ## Local data and permissions
 
 - All engines can edit files and run commands under your account. Review the plan and only enable project commands you trust. Harness retains its native workspace write policy. Execution and review use your configured model providers and may incur charges.
-- Before each run, review folder suggestions, required inputs and output location. Only paths you explicitly select for additional read access are included for this run. The plugin checks declared inputs and the output folder locally. Busy folders and concurrency limits can cause a queue.
-- In **Global defaults** choose **Smart**, **Strict** or **Ask each time**. Smart accepts routine single-file read requests within the working folder or the confirmed read scope. Other requests need a decision. Strict declines extra requests. Ask each time prompts for every supported request the engine sends over ACP. Native permissions still apply, so an operation allowed or blocked by the engine itself may produce no prompt.
-- Use the chat card or **Task Manager** to deny an operation, allow it once, or allow repeated ordinary reads of the same file during this task. This resumes the original ACP turn. The task holds its slot while waiting. After five minutes, an unanswered request is denied. Agent Bridge never selects a permanent permission.
+- Before each run, review the working folder, checked inputs and delivery paths. Confirming the run grants the displayed read access, including paths you added manually. The plugin checks declared inputs and the output folder locally. Busy folders and concurrency limits can cause a queue.
+- In **Global defaults** choose **Smart**, **Strict** or **Ask each time**. Smart accepts routine single-file reads in scope, a limited set of tool location queries such as `Get-Command python`, and operations covered by saved allow rules. Smart also recognizes structured requests to create a new, confirmed delivery file in the workspace or a supported temporary file in the current task’s verified scratch folder. This grants no permission to overwrite a file, execute a script or expand the sandbox. Strict declines extra requests. Ask each time prompts for supported requests. Project blocks still apply.
+- In the chat card or **Task Manager**, deny an operation or allow it once. Eligible requests also offer task and project choices in Smart mode. Task grants expire before a retry. While waiting, the task holds its slot. After five minutes, an unanswered request is denied.
 - Task history and logs live under `PLUGIN_DATA` or `%USERPROFILE%\.gemini\antigravity\plugin_data\opencode-executor`. Logs may contain prompts, file paths and command output. Redact them before sharing. The default cleanup period for completed task logs is 30 days.
 - On Windows, Agent Bridge keeps the task card open while waiting for your initial confirmation or an extra permission decision. When the Antigravity desktop app exposes its local DevTools connection, mouse and keyboard actions cannot collapse the pending group. After you confirm, cancel or let the choice expire, you can fold and reopen the status card to check progress.
 - Tasks without standalone deliverables can omit `[FILE]`. Agent Bridge also recognizes explicit empty lists such as `[FILE] None` in inline reports. A requested file delivery still requires valid paths to the actual files.

@@ -66,31 +66,39 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   const confirm = button(t('确认执行', 'Confirm and run'), 'primary', () => decide('confirm'));
   const cancel = button(t('取消', 'Cancel'), 'utility', () => decide('cancel'));
   footer.append(hint, cancel, confirm);
+  // A host fold can destroy the iframe. Restore only declined inputs, never
+  // manual read grants, persistent consent, or the confirmation token.
+  const storageKey = 'agent-bridge:choice:' + ticket;
+  const declined = new Set();
+  const selection = initialSelection();
   const access = choice.access && runAccess(choice, binding, request, valid, result => {
     defaults = result.defaults;
     describeProject(result);
     select(defaults[result.engine]);
-  }, draw);
+  }, draw, declined, rememberDraft);
   root.append(intro, ...(access ? [access.root] : []), engineRow, fields, actions, note, footer);
   host.replaceChildren(root);
   host.hidden = false;
 
   let draft, catalog, loading, submitting = false, revision = 0;
-  // The host can destroy the entire iframe on a fold. Restore only this
-  // pending attempt in this tab. Never store the confirmation token.
-  const storageKey = 'agent-bridge:choice:' + ticket;
   function rememberDraft() {
     try {
-      sessionStorage.setItem(storageKey, JSON.stringify({ expiresAt: choice.expiresAt, workspace: access?.workspace(), ...draft }));
+      sessionStorage.setItem(storageKey, JSON.stringify({ expiresAt: choice.expiresAt, workspace: access?.workspace(), ...draft,
+        ...(declined.size && { initialWorkspace: initial.workspace, declined: [...declined] }) }));
     } catch { /* Some embedded views disable storage. */ }
   }
   function initialSelection() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
-      if (saved?.expiresAt === choice.expiresAt && (saved.workspace ?? workspace) === initial.workspace
-          && choice.expiresAt > Date.now() && engineIds.includes(saved.engine)
-          && typeof saved.model === 'string' && typeof saved.effort === 'string') {
-        return { engine: saved.engine, model: saved.model, effort: saved.effort };
+      if (saved?.expiresAt === choice.expiresAt && choice.expiresAt > Date.now()) {
+        if (saved.initialWorkspace === initial.workspace && Array.isArray(saved.declined)) {
+          for (const path of saved.declined) if (typeof path === 'string') declined.add(path);
+        }
+        if ((saved.workspace ?? workspace) === initial.workspace && engineIds.includes(saved.engine)
+            && typeof saved.model === 'string' && typeof saved.effort === 'string') {
+          return { engine: saved.engine, model: saved.model, effort: saved.effort };
+        }
+        if (declined.size) return defaults[initial.engine];
       }
       sessionStorage.removeItem(storageKey);
     } catch { /* Use project defaults on an unavailable or stale draft. */ }
@@ -222,5 +230,5 @@ export function showExecutionChoice(host, request, job, valid, finish) {
       message(error.message || String(error), 'error');
     }
   }
-  select(initialSelection());
+  select(selection);
 }

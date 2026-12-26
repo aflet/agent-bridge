@@ -348,7 +348,7 @@ test('只预填明确工程或唯一的本地交付目录，不从输入、正�
     {}, { inputPaths: [manual] }, { inputPaths: [folder] }, { outputPaths: ['表格.pdf'] },
     { outputPaths: [path.join(s.workspace, 'subfolder', 'x')] },
     { outputPaths: [file, path.join(other, '附录.pdf')] }, { outputPaths: [file, 'relative.txt'] },
-    { outputPaths: [file], inputPaths: [manual] }, { outputPaths: [file], inputPaths: ['relative.txt'] },
+    { outputPaths: [file], inputPaths: ['relative.txt'] },
     { outputPaths: [file], suggestedWorkspace: other }, { outputPaths: [path.join(folder, 'missing', 'x')] },
     { outputPaths: [file], managedChecks: [{ command: 'pwd' }] }, { outputPaths: [file], retryOf: 'previous' },
     { suggestedWorkspace: path.parse(folder).root }, { outputPaths: [path.join(path.parse(folder).root, 'a.pdf')] },

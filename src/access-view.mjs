@@ -14,7 +14,7 @@ function action(label, css, click) {
   return button;
 }
 
-export function runAccess(choice, binding, request, valid, change, draw) {
+export function runAccess(choice, binding, request, valid, change, draw, declined, rememberDraft) {
   const access = choice.access;
   let current = access.initial ?? { ...access, workspace: choice.workspace };
   const root = node('div', 'run-access');
@@ -55,12 +55,20 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   input.placeholder = t('每行一个本机绝对路径，可填文件或目录', 'One local absolute file or folder path per line');
   input.setAttribute('aria-label', input.placeholder);
   extras.append(summary, list, input);
+  // Keep proposed grants visible even when the folder editor is folded.
+  const proposed = node('div', 'choice-paths');
+  const missing = node('div', 'access-warning');
+  missing.setAttribute('role', 'status');
+  const remember = node('input');
+  remember.type = 'checkbox';
+  const rememberRow = node('label', 'scope-item');
+  rememberRow.append(remember, node('span', '', t('在本项目记住已勾选的只读权限', 'Remember the selected read permissions for this project')));
   const commands = node('div', 'choice-paths');
   const approval = node('input');
   approval.type = 'checkbox';
   approval.addEventListener('change', draw);
   settings.append(overview, fields, candidates, hint, extras);
-  root.append(settings, output, warning, sandbox, commands);
+  root.append(settings, proposed, missing, output, warning, sandbox, commands);
   let pending = Boolean(access.previewError), timer, revision = 0;
   let inspecting = false, probeId = 0;
   async function checkEngine(engine) {
@@ -85,6 +93,54 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   }
   const checks = new Map();
   const normalize = path => path.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
+  const original = normalize(current.workspace);
+  let suggestions = access.suggestedReads ?? [], reads = [], required = [], strictConflict = false;
+  async function recheckReads() {
+    const stamp = revision;
+    try {
+      const state = await request('opencode_job_status', { ticket: binding.ticket });
+      if (!valid() || stamp !== revision || state.choice?.token !== binding.token) return;
+      const next = state.choice.access;
+      const refreshed = next.suggestedReads ?? [];
+      if (next.previewError || normalize(next.initial?.workspace ?? state.choice.workspace) !== original ||
+          suggestions.length !== refreshed.length || suggestions.some(entry => !refreshed.some(item =>
+            entry.path === item.path && entry.directory === item.directory))) {
+        throw new Error(t('输入或目录已变更，请重新打开确认卡。', 'Inputs or folders changed. Reopen the confirmation card.'));
+      }
+      suggestions = refreshed;
+      describe();
+      draw();
+    } catch (error) {
+      if (!valid() || stamp !== revision) return;
+      warning.hidden = false;
+      warning.textContent = error.message || String(error);
+    }
+  }
+  function selectedReads() {
+    return reads.filter(entry => checks.get(entry.path)?.checked);
+  }
+  function readPaths() {
+    if (mode.value === 'strict') return [];
+    const checked = [...checks].filter(([, box]) => box.checked).map(([path]) => path);
+    return [...new Set([...checked, ...input.value.split(/\r?\n/).map(p => p.trim()).filter(Boolean)])];
+  }
+  // The server still verifies physical paths and file types at confirmation.
+  function checkInputs() {
+    const grants = readPaths().map(normalize);
+    const absent = !strictConflict && required.find(file => !grants.some(path =>
+      normalize(file) === path || normalize(file).startsWith(path + '\\')));
+    missing.hidden = !absent || reads.some(entry => entry.blocked);
+    missing.textContent = missing.hidden ? '' : t('请勾选必要的只读输入或调整工作目录 · ',
+      'Select the required read access or change the working folder · ') + absent;
+  }
+  function inputsChanged() {
+    checkInputs();
+    draw();
+  }
+  function updateRemember() {
+    rememberRow.hidden = mode.value !== 'smart' || !selectedReads().some(entry => !entry.remembered);
+    if (rememberRow.hidden) remember.checked = false;
+  }
   function describe() {
     const strict = mode.value === 'strict';
     const base = normalize(current.workspace);
@@ -95,9 +151,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     hint.textContent = strict ? t('执行器请求额外权限时自动拒绝。', 'Automatically deny extra permissions.')
       : mode.value === 'ask' ? t('执行器发来的每项权限请求都需确认。', 'Confirm each permission request from the executor.')
       : t('授权范围内的普通文件可直接读取，其他额外请求需确认。', 'Allow ordinary file reads in scope. Confirm other requests.');
-    const suggestions = access.suggestions.filter(path => normalize(path) !== base);
-    const buttons = suggestions.map(path => action(t('切换到 ', 'Switch to ') + path, 'choice-link', () => edit(path)));
-    if (access.recommended && suggestions.includes(access.recommended)) {
+    const folders = access.suggestions.filter(path => normalize(path) !== base);
+    const buttons = folders.map(path => action(t('切换到 ', 'Switch to ') + path, 'choice-link', () => edit(path)));
+    if (access.recommended && folders.includes(access.recommended)) {
       buttons.unshift(node('strong', 'access-warning', t('目标工程与当前目录不同，建议切换。相对路径将使用当前工作目录。',
         'The target project differs. Switch to it to resolve relative paths there.')));
     }
@@ -109,24 +165,67 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     // A suggested workspace is not an extra read request. In particular a
     // destination should never be offered as a read-only permission.
     const targets = current.targets ?? [];
-    const inputs = [...access.inputPaths.filter(p => /^[a-z]:[\\/]/i.test(p)),
+    required = access.inputPaths.filter(p => /^[a-z]:[\\/]/i.test(p) && !inside(p));
+    const inputs = [...required,
       ...access.inputs.filter(file => !targets.some(target => normalize(target) === normalize(file)))];
-    const files = [...new Map(inputs.filter(file => !inside(file)).map(file => [normalize(file), file])).values()];
+    const display = new Map(inputs.filter(file => !inside(file)).map(file => [normalize(file), file]));
     list.replaceChildren();
     checks.clear();
+    proposed.replaceChildren();
+    strictConflict = strict && required.length > 0;
+    reads = strict || pending || access.previewError || base !== original ? [] : suggestions.filter(entry =>
+      required.some(file => normalize(file) === normalize(entry.path)));
+    proposed.hidden = !reads.length;
+    if (reads.length) {
+      proposed.append(node('strong', '', t('确认执行时允许读取', 'Allow reading when you confirm')));
+      for (const entry of reads) {
+        const { path, directory, remembered, blocked } = entry;
+        const box = node('input');
+        box.type = 'checkbox';
+        box.checked = !blocked && !declined.has(normalize(path));
+        box.disabled = Boolean(blocked);
+        box.addEventListener('change', () => {
+          if (box.checked) declined.delete(normalize(path));
+          else declined.add(normalize(path));
+          rememberDraft();
+          remember.checked = false;
+          updateRemember();
+          inputsChanged();
+        });
+        const row = node('label', 'scope-item');
+        const label = directory ? t('只读目录（含子目录）', 'Read-only folder (including subfolders)') : t('只读文件', 'Read-only file');
+        const status = blocked ? t(' · 已阻止，请先在「授权管理」撤销', ' · Blocked. Revoke in Permissions first.')
+          : remembered ? t(' · 项目已记住', ' · Remembered for this project') : '';
+        row.append(box, node('span', '', label + ' · ' + path + status));
+        proposed.append(row);
+        checks.set(path, box);
+        display.delete(normalize(path));
+      }
+      proposed.append(rememberRow);
+      if (reads.some(entry => entry.blocked)) {
+        proposed.append(action(t('重新检查权限', 'Recheck permissions'), 'choice-link', recheckReads));
+      }
+    }
+    remember.checked = false;
+    updateRemember();
+    const files = [...display.values()];
     for (const path of files) {
       const box = node('input');
       box.type = 'checkbox';
+      box.addEventListener('change', inputsChanged);
       const row = node('label', 'scope-item');
       row.append(box, node('span', '', path));
       checks.set(path, box);
       list.append(row);
     }
+    checkInputs();
     extras.open = files.length > 0;
-    if (files.length || (!access.initial && suggestions.length) || pending) settings.open = true;
+    if (files.length || (!access.initial && !reads.length && folders.length) || pending) settings.open = true;
     const warnings = [];
     if (pending && access.previewError) warnings.push(access.previewError);
-    if (files.length) warnings.push(t('方案涉及工作目录外的路径。请核对工程目录和只读输入。',
+    if (strictConflict) warnings.push(t('严格模式无法读取工作目录外的必要输入，请调整工作目录或权限模式。',
+      'Strict mode blocks required inputs outside the working folder. Change the folder or permission mode.'));
+    else if (files.length) warnings.push(t('方案涉及工作目录外的路径。请核对工程目录和只读输入。',
       'The plan refers to paths outside this folder. Check the project and read access.'));
     if (current.queue?.position) warnings.push(current.queue.conflict
       ? t('工作目录或产物目录正被占用，确认后将排队。', 'Working or output folder in use. This run will queue.')
@@ -179,6 +278,7 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     }, wait);
   }
   directory.addEventListener('input', () => edit(directory.value, 400));
+  input.addEventListener('input', inputsChanged);
   mode.addEventListener('change', () => { describe(); draw(); });
   describe();
   return {
@@ -186,13 +286,16 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     checkEngine,
     busy(value) {
       for (const control of root.querySelectorAll('input, select, button, textarea')) control.disabled = value;
+      for (const entry of reads) if (entry.blocked) checks.get(entry.path).disabled = true;
     },
-    ready: () => !pending && !inspecting && (!current.checkApproval || approval.checked),
+    ready: () => !pending && !inspecting && !strictConflict && missing.hidden && !reads.some(entry => entry.blocked) &&
+      (!current.checkApproval || approval.checked),
     workspace: () => current.workspace,
     value() {
-      const readPaths = [...checks].filter(([, box]) => box.checked).map(([path]) => path);
-      return { workspace: current.workspace, permissionMode: mode.value,
-        readPaths: mode.value === 'strict' ? [] : [...new Set([...readPaths, ...input.value.split(/\r?\n/).map(p => p.trim()).filter(Boolean)])],
+      const readPreview = selectedReads().map(({ path, directory }) => ({ path, directory }));
+      return { workspace: current.workspace, permissionMode: mode.value, readPaths: readPaths(),
+        ...(readPreview.length && { readPreview }),
+        ...(readPreview.length && mode.value === 'smart' && !rememberRow.hidden && remember.checked && { rememberReads: true }),
         ...(approval.checked && current.checkApproval && { checkApproval: current.checkApproval }) };
     },
   };
@@ -210,14 +313,31 @@ export function showPermission(host, request, job, finish) {
   const kind = Object.hasOwn(names, info.kind) ? names[info.kind] : t('额外权限', 'Additional permission');
   root.append(node('strong', '', t('等待权限确认 · ', 'Permission required · ') + kind),
     node('div', 'muted', t('工作目录 · ', 'Working directory · ') + info.workspace));
-  if (info.title && info.title !== info.command && !info.paths.some(path => info.title.endsWith(path))) {
+  if (info.sandbox) root.append(node('strong', '', t('请求更改沙箱权限 · ', 'Requested sandbox access · ') + info.sandbox));
+  if (!info.command && info.title && !info.paths.some(path => info.title.endsWith(path))) {
     root.append(node('div', '', info.title));
   }
-  for (const path of info.paths) root.append(node('code', '', path));
-  if (info.command) root.append(node('code', '', info.command));
-  if (info.reason) root.append(node('div', 'muted', t('工具说明 · ', 'Tool description · ') + info.reason));
+  if (info.reason) root.append(node('div', '', t('工具说明 · ', 'Tool description · ') + info.reason));
+  for (const path of info.paths) if (path !== info.workspace) root.append(node('code', '', path));
+  if (info.command) {
+    const code = node('code', '', info.command);
+    if (info.command.length > 140 || /[\r\n]/.test(info.command)) {
+      const details = node('details', 'permission-command');
+      details.open = true;
+      details.append(node('summary', '', t('完整命令', 'Full command')), code);
+      root.append(details);
+    } else root.append(code);
+  }
+  if (info.rule) {
+    root.append(node('div', 'muted', info.rule.kind === 'execute'
+      ? t('“总是”只记住本项目中此执行器的这条完整命令。可在「授权管理」撤销。',
+        'Always applies to this exact command and executor in this project. Revoke it in Permissions.')
+      : t('“总是”只记住本项目对此文件的读取决定。可在「授权管理」撤销。',
+        'Always applies to reads of this file in this project. Revoke it in Permissions.')));
+    if (info.rule.kind === 'read' && !info.paths.includes(info.rule.value)) root.append(node('code', '', info.rule.value));
+  }
   const deadline = new Date(info.expiresAt).toLocaleTimeString();
-  root.append(node('div', 'muted', t('仅本次任务有效，' + deadline + ' 前未确认将拒绝此操作。', 'This task only. Automatically denied at ' + deadline + '.')));
+  root.append(node('div', 'muted', t(deadline + ' 前未确认将拒绝此操作。', 'Automatically denied at ' + deadline + '.')));
   const buttons = node('div', 'choice-footer');
   const status = node('div', 'muted');
   root.append(buttons, status);
@@ -239,7 +359,10 @@ export function showPermission(host, request, job, finish) {
     }));
   }
   add('deny', t('拒绝', 'Deny'), 'utility danger');
-  if (info.reusable) add('task', t('本次任务允许读取此文件', 'Allow this file for this task'), 'utility');
+  if (info.rule) add('block', t('总是拒绝', 'Always deny'), 'utility danger');
+  if (info.reusable) add('task', info.kind === 'read'
+    ? t('本次任务允许读取此文件', 'Allow this file for this task') : t('本次任务允许', 'Allow for this task'), 'utility');
+  if (info.rule) add('always', t('总是允许', 'Always allow'), 'utility');
   add('once', t('仅允许一次', 'Allow once'), 'primary');
   host.replaceChildren(root);
   host.hidden = false;

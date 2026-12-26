@@ -4,6 +4,7 @@ import { claudePicker, claudeSelection, sameClaude } from './claude-view.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 import { t, isEnglish } from './i18n.mjs';
 import { renderEngineTip } from './engine-tip.mjs';
+import { showSettingsScope } from './permission-view.mjs';
 import { checkPresetAvailability, presetToConversationOverrides, presetToGlobalChanges } from './preset-utils.mjs';
 
 const byId = (id) => document.getElementById(id);
@@ -67,7 +68,6 @@ function summaryFromOverrides(overrides = {}) {
 export function conversationEditor(request, showFeedback, rememberNames, options = {}) {
   const scope = byId('scope-conversation');
   const defaults = byId('scope-global');
-  const projectScope = byId('scope-project');
   const picker = byId('conversation-picker');
   const targetTitle = byId('conversation-target-title');
   const targetMeta = byId('conversation-target-meta');
@@ -463,12 +463,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
   }
 
   function mode(conversation) {
-    defaults.setAttribute('aria-pressed', String(!conversation));
-    projectScope.setAttribute('aria-pressed', 'false');
-    scope.setAttribute('aria-pressed', String(conversation));
-    byId('global-settings').hidden = conversation;
-    byId('project-settings').hidden = true;
-    byId('conversation-settings').hidden = !conversation;
+    showSettingsScope(conversation ? 'conversation' : 'global');
   }
 
   function node(tag, className, text) {

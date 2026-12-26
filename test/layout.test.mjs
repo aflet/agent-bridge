@@ -49,7 +49,16 @@ function simulate(html, version, keepOpen) {
       names: { 'studio/auto/flash-preview-v1.0': 'Flash Preview v1.0 — Studio · routing group' },
       variants: { 'studio/auto/flash-preview-v1.0': ['low', 'high', 'max', 'long-level-name'.repeat(8)] } },
     opencode_project: { projects: [{ workspace }] },
-    opencode_tasks: { items: [{ ...job, status: 'running', finishedAt: null, canStop: true }], limit: 3 },
+    opencode_permission_rules: { rules: [
+      { id: 'rule-1', workspace, effect: 'allow', kind: 'execute', engine: 'dsh',
+        value: 'npm run check -- ' + 'long-argument'.repeat(14), createdAt: Date.now() },
+      { id: 'rule-2', workspace: workspace + '/' + 'nested-project'.repeat(14), effect: 'deny',
+        kind: 'directory', value: 'D:/exports/' + 'long-directory'.repeat(12), createdAt: Date.now() },
+    ] },
+    opencode_tasks: { items: [{ ...job, status: 'running', finishedAt: null, canStop: true,
+      permission: { token: 'request-1', workspace, conversationId, paths: [], expiresAt: Date.now() + 300_000,
+        kind: 'execute', command: 'npm test -- ' + 'verylongargument'.repeat(25), reusable: true,
+        rule: { kind: 'execute', engine: 'dsh' } } }], limit: 3 },
     opencode_history: { items: [job, { ...job, engine: 'opencode', ticket: 'b', status: 'failed', plan: '长标题'.repeat(30),
       summary: '', exitCode: 1, acceptance: undefined, canRetry: true, retryEngine: 'dsh' }], page: 1, pages: 1, total: 2,
       conversations: [{ conversationId, title: '示例会话', conversationTitle: '示例会话' }] },
@@ -602,7 +611,18 @@ function simulate(html, version, keepOpen) {
       if (!byId(el, 'project-engine').selectedOptions[0].textContent.includes('DeepSeek Harness'))
         errors.push('project inheritance');
     }
-    for (const el of panels) byId(el, 'scope-conversation').click();
+    for (const el of panels) byId(el, 'scope-permissions').click();
+    await wait();
+    for (const el of panels) {
+      verify(el, 'permissions-settings');
+      const list = byId(el, 'permissions-list');
+      if (list.children.length !== 2 || !list.textContent.includes('DeepSeek Harness')) errors.push('permission rules');
+      list.querySelector('button')?.click();
+      verify(el, 'permissions-list');
+      if (!list.textContent.includes('确认撤销')) errors.push('permission revoke');
+      byId(el, 'scope-conversation').click();
+      if (!byId(el, 'permissions-settings').hidden) errors.push('permissions still visible');
+    }
     await wait();
     for (const el of panels) {
       verify(el, 'conversation-search');
@@ -754,6 +774,13 @@ function simulate(html, version, keepOpen) {
       for (const el of panels) byId(el, id).click();
       await wait();
       for (const el of panels) verify(el, expected);
+      if (id === 'nav-tasks') for (const el of panels) {
+        const details = byId(el, 'task-list').querySelector('.permission-command');
+        const code = details?.querySelector('code');
+        if (!details?.open || !code?.clientWidth || code.scrollWidth > code.clientWidth) errors.push('permission command wrap');
+        details?.querySelector('summary').click();
+        if (details?.open) errors.push('permission command collapse');
+      }
       if (id === 'nav-history') {
         for (const el of panels) {
           verify(el, 'history-conversation-filter');
@@ -859,6 +886,16 @@ function simulate(html, version, keepOpen) {
     verify(narrow, 'execution-dsh-model-info');
     if (!byId(narrow, 'execution-dsh-model-info').textContent.includes('magpie/auto/')) errors.push('change language kept selected model');
     if (language.value !== 'en' || !/settings/i.test(byId(narrow, 'nav-settings').textContent)) errors.push('English settings');
+    byId(narrow, 'scope-permissions').click();
+    await wait();
+    verify(narrow, 'permissions-settings');
+    const permissionRules = byId(narrow, 'permissions-list');
+    permissionRules.querySelector('button')?.click();
+    verify(narrow, 'permissions-list');
+    if (!permissionRules.textContent.includes('Confirm revoke') || !permissionRules.textContent.includes('Blocked')) {
+      errors.push('English permissions');
+    }
+    byId(narrow, 'scope-global').click();
     const narrowHost = frames.get(narrow.contentWindow);
     narrowHost.preview = '99.0.0-beta.10';
     byId(narrow, 'plugin-version').click();

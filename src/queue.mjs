@@ -98,15 +98,15 @@ export function liveTasks(dataRoot) {
 }
 
 // Windows grants just one process the first pipe instance. The OS releases it on exit.
-// This short-lived mutex carries no data and guards only the read-count-admit operation.
-async function withAdmissionLock(name, action) {
+// A short-lived mutex for local check-and-publish operations. No data is exchanged.
+export async function withProcessLock(name, action) {
   const lock = createServer((connection) => connection.destroy());
   const held = await new Promise((resolve, reject) => {
     lock.once('error', (error) => error.code === 'EADDRINUSE' ? resolve(false) : reject(error));
     lock.listen({ path: name, exclusive: true }, () => resolve(true));
   });
   if (!held) return;
-  try { return action(); } finally { lock.close(); }
+  try { return await action(); } finally { lock.close(); }
 }
 
 export async function awaitSlot(job) {
@@ -124,7 +124,7 @@ export async function awaitSlot(job) {
   let previous;
   let savedAt = 0;
   while (!existsSync(job.stopRequest)) {
-    const rank = await withAdmissionLock(name, () => {
+    const rank = await withProcessLock(name, () => {
       const tasks = liveTasks(dataRoot);
       const slot = admission(tasks, job.ticket, concurrency(dataRoot));
       if (!slot.position) writeWorkerJson(marker, { ...entry, admitted: true });

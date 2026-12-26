@@ -6,6 +6,7 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { decidePermission, pendingPermission } from './permissions.mjs';
+import { listRules, rememberRule, revokeRule, ruleEffect, withRuleWrite } from './permission-rules.mjs';
 import { probeCommand } from './command-probe.mjs';
 import { initialWorkspace, localPath, outputTargets, pathHints, preflight, projectDirectory, readScope, resolveTargets, samePath } from './working-paths.mjs';
 import { admission, resources, liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
@@ -1309,6 +1310,8 @@ function choiceOptions(project, conversation, previous, requestedEngine) {
   };
 }
 
+const readTarget = entry => ({ kind: entry.directory ? 'directory' : 'read', value: entry.path });
+
 function choiceStatus(record) {
   const { ticket, token, task, options, engine, expiresAt, status } = record;
   if (status !== 'awaiting_confirmation') {
@@ -1329,6 +1332,14 @@ function choiceStatus(record) {
       if (samePath(initial.workspace, directory)) hints.initial = initial;
     } catch (error) {
       hints.previewError = error.message;
+    }
+  }
+  if (hints.suggestedReads?.length) {
+    const rules = listRules(dataRoot, hints.initial?.workspace ?? task.workspace);
+    for (const entry of hints.suggestedReads) {
+      const effect = ruleEffect(rules, readTarget(entry));
+      if (effect === 'deny') entry.blocked = true;
+      if (effect === 'allow') entry.remembered = true;
     }
   }
   return { ticket, status, language: uiLanguage(), engine, plan: planForDisplay(task.plan),
@@ -1409,6 +1420,8 @@ function selectedOptions({ engine, model, effort }) {
 const accessSchema = z.object({
   workspace: checkPath, permissionMode: permissionSchema,
   readPaths: z.array(checkPath).max(24).default([]),
+  readPreview: z.array(z.object({ path: checkPath, directory: z.boolean() }).strict()).max(24).optional(),
+  rememberReads: z.boolean().optional(),
   checkApproval: z.string().max(64).optional(),
 }).strict();
 
@@ -1486,7 +1499,25 @@ function launchChoice(record, selection, access) {
     throw new Error('目录已切换，请核对并确认新工作目录的检查命令。');
   }
   const permissionMode = access?.permissionMode ?? record.options.permissionMode ?? 'smart';
-  const scope = readScope(permissionMode === 'strict' ? [] : access?.readPaths ?? []);
+  const shown = access?.readPreview ?? [];
+  const scope = readScope(permissionMode === 'strict' ? [] : access?.readPaths ?? [], shown);
+  const remember = access?.rememberReads;
+  if (remember && (permissionMode !== 'smart' || !shown.length)) throw new Error('请先确认本项目要记住的只读权限。');
+  if (shown.length) {
+    const hints = pathHints(record.task);
+    const initial = initialWorkspace(record.task, hints.recommended) ?? record.task.workspace;
+    const matches = (list, entry) => list.some(item => item.path === entry.path && item.directory === entry.directory);
+    if (!samePath(initial, workspace) || shown.some(entry =>
+      !matches(hints.suggestedReads ?? [], entry) || !matches(scope, entry))) {
+      throw new Error('只读输入与本次预览不符，请重新确认。');
+    }
+  }
+  if (scope.length) {
+    const rules = listRules(dataRoot, workspace);
+    if (scope.some(entry => ruleEffect(rules, readTarget(entry)) === 'deny')) {
+      throw new Error('项目规则已阻止读取，请先在授权管理中撤销。');
+    }
+  }
   const resolved = { ...task, permissionMode, readScope: scope, requestId: record.requestId };
   resolved.realOutput = preflight(resolved);
   if (resolved.outputPaths?.length) resolved.realTargets = resolveTargets(resolved, true);
@@ -1495,10 +1526,23 @@ function launchChoice(record, selection, access) {
   const configSource = changed || permissionMode !== record.options.permissionMode || scope.length ? 'once'
     : sameSelection(selection, options.defaults[options.engine]) ? options.source
     : sameSelection(selection, options.saved) ? 'conversation' : 'once';
-  const created = createJob(ticket, { ...resolved, engine, configSource,
+  const job = { ...resolved, engine, configSource,
     maxOutputTokens: tokenCount.parse(base.maxOutputTokens ?? config.maxOutputTokens),
     ...(engine === 'dsh' && { dshTeam: storedTeam.parse(base.dshTeam) }),
-    ...selectedOptions(selection) });
+    ...selectedOptions(selection) };
+  const saved = [];
+  let created;
+  try {
+    if (remember) {
+      for (const entry of shown) {
+        const id = rememberRule(dataRoot, workspace, readTarget(entry), 'allow');
+        if (id) saved.push(id);
+      }
+    }
+    created = createJob(ticket, job);
+  } finally {
+    if (!created) for (const id of saved) revokeRule(dataRoot, id);
+  }
   if (created) startWorker(loadJob(ticket));
   return { ticket, created, retryOf, reviewOwner: task.reviewOwner };
 }
@@ -1510,7 +1554,8 @@ registerAppTool(server, 'opencode_execution_choice', {
   _meta: appOnly,
 }, handle(async ({ ticket, token, action, selection, access }) => {
   if (action === 'confirm' && !selection) throw new Error('请选择本次执行配置。');
-  const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection, access) : null);
+  const decide = () => choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection, access) : null);
+  const result = action === 'confirm' && access?.rememberReads ? await withRuleWrite(dataRoot, decide) : await decide();
   // A rejected selection is still waiting. Once a decision succeeds the
   // host owns folding again, even if the worker must queue or start slowly.
   cards?.release(ticket);
@@ -1528,10 +1573,20 @@ registerAppTool(server, 'opencode_execution_choice', {
   return acceptedReceipt(ticket);
 }));
 
+registerAppTool(server, 'opencode_permission_rules', {
+  description: 'List or revoke project permission rules in the settings panel.',
+  inputSchema: { panel: ticketSchema, action: z.enum(['list', 'revoke']), id: ticketSchema.optional() },
+  annotations: { destructiveHint: true, openWorldHint: false }, _meta: appOnly,
+}, handle(async ({ panel, action, id }) => {
+  requirePanel(panel);
+  if (action === 'revoke') await withRuleWrite(dataRoot, () => revokeRule(dataRoot, id));
+  return respond('项目授权', { structuredContent: { rules: listRules(dataRoot) } });
+}));
+
 registerAppTool(server, 'opencode_permission', {
   description: 'Decide one pending operation from the bound conversation or task manager.',
   inputSchema: { ticket: ticketSchema, token: ticketSchema, conversationId: ticketSchema.optional(),
-    decision: z.enum(['deny', 'once', 'task']) },
+    decision: z.enum(['deny', 'once', 'task', 'always', 'block']) },
   annotations: { destructiveHint: false, openWorldHint: true }, _meta: appOnly,
 }, handle(args => {
   const job = loadJob(args.ticket);
