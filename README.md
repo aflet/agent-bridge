@@ -22,13 +22,19 @@ Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, t
 
 Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an engine, model, effort level, agent teams and output limit globally, per project or per conversation. Conversation settings inherit from project and global defaults and can be overridden from the sidebar for one chat window. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
 
+### Configure a conversation
+
+Open **Settings → Conversation settings** and check the title, workspace and ID at the top. Each panel uses its own conversation ID. If Antigravity supplies no ID or passes conflicting IDs, select a conversation manually. Recent activity only affects list order. If the host sends no notification when you switch chats, the panel keeps its previous target. Use `/bridge-session` in the chat to check the full ID when titles match.
+
+Changes made in settings save automatically and apply to the next handoff. In chat, requests to switch engines, change models or pause delegation open a preview. Confirm to apply the change, cancel to keep your settings, or undo after applying.
+
 ## Download and update
 
-Download the plugin ZIP for your version from [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest). Extract it and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. For upgrades from 4.3.x or earlier, wait for active tasks to finish and install the complete ZIP once. The automatically generated source archives require a build.
+**Upgrading from v5.3.0 or earlier?** Install the release ZIP manually once. Older updaters only accept the previous repository address. Starting with v5.3.1, in-app updates use the new repository.
 
-Starting with 4.4.0, click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. By default the first settings visit each day checks this repository's public releases. You can turn off automatic checks. No model is called and no project or task data is sent.
+Download `Agent-Bridge-<version>.zip` from [GitHub Releases](https://github.com/aflet/antigravity-agent-bridge/releases/latest). Wait for active tasks to finish, extract the ZIP and run `agy plugin validate . --strict` and `agy plugin install .` inside the extracted `opencode-executor` folder. Reload your client when ready. The automatically generated source archives require a build.
 
-Starting with 4.4.2, a badge shows the available version beside the running version. Click the badge to review the release, then choose **Update now** and confirm. **Installing…** changes to **Reload needed** when the new files are ready. Reload the window to activate the update. If you are upgrading from 4.4.0 or 4.4.1, click the version next to the purple dot and choose **Install**.
+Click the version beside **Agent Bridge** to check for updates, read the notes or select **Stable** or **Beta**. The first settings visit each day checks this repository's public releases unless you turn off automatic checks. No model is called and no project or task data is sent. Click the new version badge, choose **Update now** and confirm. When **Reload needed** appears, reload the window to activate the update.
 
 ![Update badge in a narrow Chinese sidebar and release notes in English, using sample version numbers](docs/agent-bridge-4.4.2.png)
 
@@ -47,8 +53,8 @@ Use Windows with PowerShell, Git, Node.js 22 or newer and npm. Sign in to Antigr
 Run in PowerShell from the directory where you want to clone the repository.
 
 ```powershell
-git clone https://github.com/aflet/agent-bridge.git
-Set-Location agent-bridge
+git clone https://github.com/aflet/antigravity-agent-bridge.git
+Set-Location antigravity-agent-bridge
 npm.cmd ci
 npm.cmd run package
 ```

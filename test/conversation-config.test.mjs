@@ -880,6 +880,38 @@ test('SessionStart 缺少 transcriptPath 仍同步官方 annotations.archived �
   assert.equal(fs.existsSync(path.join(s.data, 'conversations', officialId + '.json')), false);
 });
 
+test('口头修改本会话优先打开确认卡，暂停和关闭模式下也只预填，不执行任务', windows, async (t) => {
+  const s = scenario(t);
+  const chat = hookSession(s);
+  const file = path.join(s.data, 'conversations', chat.conversationId + '.json');
+  fs.writeFileSync(path.join(s.data, 'preferences.json'), '{"autoExecute":false}');
+  for (const [prompt, proposal] of [
+    ['这个会话切到 Claude Opus', { engine: 'claude', claudeModel: 'opus' }],
+    ['本会话先暂停委托', { paused: true }],
+    ['试试用 Harness 看看效果', { engine: 'dsh' }],
+    ['/bridge-session 恢复继承', { reset: true }],
+  ]) {
+    const start = await chat.event('PreInvocation', { invocationNum: 0 }, prompt);
+    assert.match(start.injectSteps[0].systemMessage.systemMessage, /opencode_session_config/);
+    const direct = await chat.event('PreToolUse', {
+      toolCall: { name: 'mcp_opencode-executor_runner_opencode_session_config', args: {} },
+    }, prompt);
+    assert.deepEqual(direct.overwrite.proposedOverrides, proposal);
+    assert.equal(direct.overwrite.conversationId, chat.conversationId);
+    assert.equal(fs.existsSync(file), false);
+  }
+  const wrapped = await chat.event('PreToolUse', { toolCall: { name: 'call_mcp_tool', args: {
+    ServerName: 'opencode-executor_runner', ToolName: 'opencode_session_config', Arguments: '{}',
+  } } }, '本会话恢复委托');
+  assert.deepEqual(JSON.parse(wrapped.overwrite.Arguments).proposedOverrides, { paused: null });
+  const wrong = await chat.event('PreToolUse', { toolCall: { name: eager, args: {} } }, '这个会话切到 Claude Opus');
+  assert.equal(wrong.decision, 'deny');
+  for (const prompt of ['帮我出一个PDF的99乘法表', 'Claude Opus 和 Harness 有什么区别？',
+    '这个会话用 Claude 帮我写代码', '这个会话切到 Claude Opus 会怎样？', '不要把本会话切到 Claude']) {
+    assert.deepEqual(await chat.event('PreInvocation', { invocationNum: 0 }, prompt), {});
+  }
+});
+
 test('多根目录工作区仍为 session_config 与 execute_plan 注入 conversationId，read-only/暂停/关闭不影响 session_config', windows, async (t) => {
   const s = scenario(t);
   const other = s.newWorkspace();
@@ -1189,6 +1221,9 @@ test('命名预设面板 CRUD、opencode_session_config 只读展开与 open_pan
   await a.settings({ enabled: true, engine: 'opencode', model: 'fake/a' });
 
   const plain = await a.call('open_panel', {});
+  const unbound = await a.call('open_panel', { conversationId: null });
+  assert.ok(unbound._meta.opencodePanel);
+  assert.equal(unbound._meta.focusConversationId, undefined);
   assert.equal(plain._meta.focusConversationId, undefined);
   assert.equal(plain._meta.focusWorkspace, undefined);
   assert.equal(plain._meta.uiLanguage, 'zh-CN');
@@ -1281,7 +1316,7 @@ test('opencode_open_panel 钩子直调与 call_mcp_tool 包装均注入会话上
   const chat = hookSession(s, { conversationId: conversation });
   const multiRoot = { cwd: '', workspacePaths: [workspace, fs.realpathSync(other)], agentMode: 'read-only' };
   const direct = await chat.event('PreToolUse', {
-    toolCall: { name: 'mcp_opencode-executor_runner_opencode_open_panel', args: {} },
+    toolCall: { name: 'mcp_opencode-executor_runner_opencode_open_panel', args: { conversationId: randomUUID() } },
     ...multiRoot,
   }, '只读分析');
   assert.equal(direct.decision, 'allow');
@@ -1302,6 +1337,28 @@ test('opencode_open_panel 钩子直调与 call_mcp_tool 包装均注入会话上
   }, '只读分析');
   assert.equal(single.overwrite?.conversationId, conversation);
   assert.equal(single.overwrite?.workspace, workspace);
+});
+
+test('宿主未给出有效会话编号时不接受模型猜测的目标', windows, async (t) => {
+  const chat = hookSession(scenario(t));
+  const args = { conversationId: randomUUID() };
+  const direct = await chat.event('PreToolUse', {
+    conversationId: undefined,
+    toolCall: { name: 'mcp_opencode-executor_runner_opencode_open_panel', args },
+  });
+  assert.equal(direct.overwrite.conversationId, null);
+  const wrapped = await chat.event('PreToolUse', {
+    conversationId: 'invalid',
+    toolCall: { name: 'call_mcp_tool', args: {
+      ServerName: 'opencode-executor_runner', ToolName: 'opencode_open_panel', Arguments: JSON.stringify(args),
+    } },
+  });
+  assert.equal(JSON.parse(wrapped.overwrite.Arguments).conversationId, null);
+  const inline = await chat.event('PreToolUse', {
+    conversationId: undefined,
+    toolCall: { name: 'mcp_opencode-executor_runner_opencode_session_config', args },
+  });
+  assert.equal(inline.decision, 'deny');
 });
 
 test('任务 configSource、opencode_job_session_config 鉴权与历史按会话筛选', windows, async (t) => {

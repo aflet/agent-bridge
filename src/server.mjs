@@ -639,7 +639,8 @@ registerAppTool(server, 'opencode_open_panel', {
   title: name,
   description: 'Open Agent Bridge settings.',
   inputSchema: {
-    conversationId: z.uuid().transform((id) => id.toLowerCase()).optional(),
+    conversationId: z.uuid().transform((id) => id.toLowerCase()).nullish()
+      .describe('仅由 Antigravity 钩子注入当前会话编号，模型请留空。'),
     workspace: z.string().trim().min(1).optional(),
   },
   annotations: { readOnlyHint: true },
@@ -958,7 +959,7 @@ registerAppTool(server, 'opencode_preset', {
 
 registerAppTool(server, 'opencode_session_config', {
   title: '会话配置',
-  description: 'Open the inline conversation settings card for this Antigravity conversation. Strictly read-only: apply any proposed changes only after the user confirms in the card.',
+  description: 'Open /bridge-session for the current conversation. For a requested change ALWAYS pass proposedOverrides (e.g. {engine:"claude",claudeModel:"opus"}, {engine:"dsh"}, {paused:true}, {reset:true}) or proposedPresetName. Omit proposals only to view current settings. Read-only until the user confirms in the card.',
   inputSchema: {
     conversationId: z.uuid().transform((id) => id.toLowerCase()).optional()
       .describe('由 Antigravity 钩子自动注入的当前会话编号，不需要模型填写。'),

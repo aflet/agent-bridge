@@ -78,12 +78,12 @@ export function keepInlineCardsOpen(pathname) {
   let timer;
 
   function isHandoff(call) {
-    if (/^mcp_opencode[-_]executor_runner_opencode_(?:execute_plan|delegate)$/.test(call?.name ?? '')) return true;
+    if (/^mcp_opencode[-_]executor_runner_opencode_(?:execute_plan|delegate|session_config)$/.test(call?.name ?? '')) return true;
     if (call?.name !== 'call_mcp_tool') return false;
     try {
       const args = JSON.parse(call.argumentsJson);
       return /^opencode[-_]executor_runner$/.test(args.ServerName ?? '') &&
-        ['opencode_execute_plan', 'opencode_delegate'].includes(args.ToolName);
+        ['opencode_execute_plan', 'opencode_delegate', 'opencode_session_config'].includes(args.ToolName);
     } catch { return false; }
   }
 

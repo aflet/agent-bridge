@@ -7,7 +7,7 @@ import { scenario, plugin, read } from './helpers.mjs';
 import { validVersion, compareVersions, findRelease, downloadRelease, archiveLimit } from '../src/update-release.mjs';
 import { updateController, updateLocked, tasksBusy } from '../src/updates.mjs';
 
-const latest = 'https://github.com/aflet/agent-bridge/releases/latest/download/agent-bridge.json';
+const latest = 'https://github.com/aflet/antigravity-agent-bridge/releases/latest/download/agent-bridge.json';
 const payload = Buffer.from('verified ZIP');
 const sha256 = createHash('sha256').update(payload).digest('hex');
 const stable = { version: '4.4.0', notes: '<b>English</b>\n中文', sha256 };
@@ -37,7 +37,7 @@ test('稳定版只访问固定仓库，允许官方资产重定向，无用户�
     assert.equal(options.credentials, 'omit');
     assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
     assert.equal(options.body, undefined);
-    if (url === latest) return Response.redirect('https://github.com/aflet/agent-bridge/releases/download/v4.4.0/agent-bridge.json');
+    if (url === latest) return Response.redirect('https://github.com/aflet/antigravity-agent-bridge/releases/download/v4.4.0/agent-bridge.json');
     if (url.endsWith('.json')) return Response.redirect('https://release-assets.githubusercontent.com/assets/file');
     if (url.endsWith('.zip')) return new Response(payload);
     return response();
@@ -46,13 +46,13 @@ test('稳定版只访问固定仓库，允许官方资产重定向，无用户�
   assert.deepEqual(release, stable);
   assert.deepEqual(await downloadRelease(release, request), payload);
   assert.equal(calls[0], latest);
-  assert.equal(calls.at(-1), 'https://github.com/aflet/agent-bridge/releases/download/v4.4.0/Agent-Bridge-4.4.0.zip');
+  assert.equal(calls.at(-1), 'https://github.com/aflet/antigravity-agent-bridge/releases/download/v4.4.0/Agent-Bridge-4.4.0.zip');
   assert.equal(calls.length, 4);
 });
 
 test('拒绝异常来源、元数据、重定向循环、内容过大和校验不符', async () => {
-  for (const url of ['http://github.com/aflet/agent-bridge/releases/t', 'https://github.com/example/repo/releases/t',
-    'https://example.org/asset', 'https://user@github.com/aflet/agent-bridge/releases/x', latest]) {
+  for (const url of ['http://github.com/aflet/antigravity-agent-bridge/releases/t', 'https://github.com/example/repo/releases/t',
+    'https://example.org/asset', 'https://user@github.com/aflet/antigravity-agent-bridge/releases/x', latest]) {
     await assert.rejects(findRelease('stable', async () => Response.redirect(url)), { code: 'UPDATE_SOURCE' });
   }
   for (const data of [preview, { ...stable, sha256: 'bad' }, { ...stable, notes: [] }, { ...stable, version: 'latest' }]) {

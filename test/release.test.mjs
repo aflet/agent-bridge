@@ -40,7 +40,7 @@ test('插件信息、推荐指令和组件摘要为英文，概览保留中文�
   const intro = overview.split('### Quick start')[0];
   assert.match(intro, /Antigravity.*规划.*审查.*OpenCode.*DeepSeek Harness.*原会话/);
   assert.match(intro, /Antigravity plans and reviews/);
-  assert.match(overview, /\[中文指南\]\(https:\/\/github\.com\/aflet\/agent-bridge\//);
+  assert.match(overview, /\[中文指南\]\(https:\/\/github\.com\/aflet\/antigravity-agent-bridge\//);
   assert.match(overview, /Quick start[\s\S]+User guide/);
   assert.match(overview, /check for updates/i);
   assert.match(overview, /OpenCode/);
@@ -84,12 +84,13 @@ test('插件、依赖锁、文档、服务与卡片版本一致，入口配置�
             overview.startsWith('## Agent Bridge v' + version + '\r\n'));
   assert.equal(manifest.author.name, 'aflet');
   assert.equal(manifest.license, 'MIT');
-  assert.equal(manifest.repository, 'https://github.com/aflet/agent-bridge');
+  assert.equal(manifest.repository, 'https://github.com/aflet/antigravity-agent-bridge');
   assert.ok(card.includes(version));
   assert.ok(fs.readFileSync(path.join(plugin, 'bundle/server.mjs'), 'utf8').includes(version));
   const { runner } = read(path.join(plugin, 'mcp_config.json')).mcpServers;
   assert.ok(runner.args[0].endsWith('/bundle/server.mjs'));
   assert.deepEqual(runner.tools.opencode_execute_plan, { eager: true, background: 'off' });
+  assert.deepEqual(runner.tools.opencode_session_config, { eager: true, background: 'off' });
   assert.deepEqual(runner.tools.opencode_await_result, { eager: true, background: 'always' });
   assert.equal(runner.env.OPENCODE_CONVERSATION_CARDS, '1');
   assert.deepEqual(runner.disabledTools, ['opencode_delegate']);

@@ -405,5 +405,5 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   function syncConversation() {
     void conversations.syncActive();
   }
-  return { reset, relocalize, syncConversation, syncGlobal, openConversation: (id, workspace) => conversations.openConversation(id, workspace) };
+  return { reset, relocalize, syncConversation, syncGlobal, bindConversation: conversations.bindConversation };
 }

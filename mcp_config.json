@@ -7,6 +7,7 @@
       "timeoutSeconds": -1,
       "disabledTools": ["opencode_delegate"],
       "tools": {
+        "opencode_session_config": { "eager": true, "background": "off" },
         "opencode_execute_plan": { "eager": true, "background": "off" },
         "opencode_await_result": { "eager": true, "background": "always" }
       }

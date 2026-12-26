@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-const releases = 'https://github.com/aflet/agent-bridge/releases';
+const releases = 'https://github.com/aflet/antigravity-agent-bridge/releases';
 const assetHosts = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 const versionPattern = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})(?:-(beta|rc)\.(0|[1-9]\d{0,7}))?$/;
 export const archiveLimit = 16 * 1024 * 1024;

@@ -56,16 +56,13 @@ const retryButton = document.getElementById('retry-run');
 const retryNote = document.getElementById('retry-note');
 const stopFeedback = document.getElementById('stop-feedback');
 const runConfigSource = document.getElementById('run-config-source');
-const runSessionConfigButton = document.getElementById('run-session-config');
-const sessionConfigBack = document.getElementById('session-config-back');
 const reportLabels = () => ({ success: t('成功', 'Success'), warning: t('警告', 'Warning'), error: t('错误', 'Error') });
 let panel;
 let runTicket;
 let runExecution;
 let lastRunJob;
-let returnToRun = false;
 let hostContext = {};
-let panelFocusRequest = 0;
+let panelConversationId;
 let toolFinished = false;
 let successor;
 let retryWithReview = false;
@@ -137,16 +134,6 @@ function renderRunConfigSource(job) {
     runConfigSource.hidden = !label;
     if (label) runConfigSource.dataset.source = job.configSource;
     else delete runConfigSource.dataset.source;
-  }
-  if (runSessionConfigButton) {
-    const show = !panel && Boolean(job?.conversationId);
-    runSessionConfigButton.hidden = !show;
-    runSessionConfigButton.disabled = false;
-    if (show) runSessionConfigButton.textContent = t('调整本会话配置', 'Adjust conversation settings');
-  }
-  if (sessionConfigBack) {
-    sessionConfigBack.hidden = !returnToRun;
-    if (returnToRun) sessionConfigBack.textContent = t('返回任务状态', 'Back to task status');
   }
 }
 
@@ -549,45 +536,6 @@ refreshRunButton.addEventListener('click', () => {
   if (target && !refreshRunButton.disabled) void refreshRun(target);
 });
 
-function openJobSessionConfig(payload) {
-  returnToRun = true;
-  if (sessionConfigBack) sessionConfigBack.hidden = false;
-  document.body.dataset.view = 'session-config';
-  controls.hidden = true;
-  if (payload.language) applyLanguage(payload.language);
-  sessionCard.open(payload);
-  renderRunConfigSource(lastRunJob);
-}
-
-function backToRunStatus() {
-  if (!returnToRun) return;
-  returnToRun = false;
-  sessionCard.reset();
-  if (sessionConfigBack) sessionConfigBack.hidden = true;
-  document.body.dataset.view = panel ? 'panel' : 'conversation';
-  controls.hidden = !panel;
-  const status = document.getElementById('status-view');
-  if (status) status.hidden = false;
-}
-
-runSessionConfigButton.addEventListener('click', async () => {
-  if (runSessionConfigButton.disabled || runSessionConfigButton.hidden) return;
-  const ticket = runTicket;
-  if (!ticket) return;
-  runSessionConfigButton.disabled = true;
-  try {
-    const payload = await request('opencode_job_session_config', { ticket });
-    if (runTicket !== ticket) return;
-    openJobSessionConfig(payload);
-  } catch (error) {
-    feedback.textContent = error.message || String(error);
-    feedback.dataset.level = 'error';
-    feedback.hidden = false;
-  } finally {
-    renderRunConfigSource(lastRunJob);
-  }
-});
-sessionConfigBack.addEventListener('click', backToRunStatus);
 const panelTools = createPanelTools({
   request, labels, feedback: showSettingsFeedback, resultLines,
   openLink: (url) => app.openLink({ url }),
@@ -658,14 +606,14 @@ app.ontoolresult = (result) => {
   ++generation;
   ++catalogGeneration;
   poll.cancel();
-  const configMeta = result._meta?.opencodeSessionConfig;
+  const configMeta = result._meta?.opencodeSessionConfig ??
+    (result.structuredContent?.sessionToken && result.structuredContent.conversation?.conversationId
+      ? result.structuredContent : null);
   if (configMeta) {
     panel = undefined;
     runTicket = undefined;
     runExecution = undefined;
     lastRunJob = undefined;
-    returnToRun = false;
-    if (sessionConfigBack) sessionConfigBack.hidden = true;
     successor = undefined;
     retryButton.hidden = retryNote.hidden = true;
     refreshRunButton.hidden = true;
@@ -693,8 +641,6 @@ app.ontoolresult = (result) => {
     return;
   }
   sessionCard.reset();
-  returnToRun = false;
-  if (sessionConfigBack) sessionConfigBack.hidden = true;
   lastRunJob = undefined;
   renderRunConfigSource();
   const previousTicket = runTicket;
@@ -745,19 +691,17 @@ app.ontoolresult = (result) => {
     showSettingsFeedback(engineFeedback, '');
     showSettingsFeedback(outputFeedback, '');
     modelChoice.render('', { models: [] });
-    const openedPanel = panel;
-    const focusConversationId = typeof result._meta?.focusConversationId === 'string'
-      ? result._meta.focusConversationId : '';
-    const focusWorkspace = typeof result._meta?.focusWorkspace === 'string' ? result._meta.focusWorkspace : '';
-    const host = app.getHostContext?.() ?? hostContext ?? {};
-    const auxPane = !focusConversationId && isAuxPaneContext(host);
-    const requestId = ++panelFocusRequest;
-    void (async () => {
-      await refreshPanel();
-      if (panel !== openedPanel || requestId !== panelFocusRequest) return;
-      if (focusConversationId) await panelTools.openConversation(focusConversationId, focusWorkspace);
-      else if (auxPane) await panelTools.openConversation();
-    })();
+    const host = app.getHostContext?.() ?? hostContext;
+    const focus = result._meta?.focusConversationId;
+    const contextId = host?.conversationId;
+    // Only an explicit conversation ID from this panel can bind it. Never
+    // substitute an MCP session, workspace, title, or last active job.
+    const conflict = focus && contextId && String(focus).toLowerCase() !== String(contextId).toLowerCase();
+    panelConversationId = conflict ? '' : (focus || contextId || '');
+    void refreshPanel();
+    if (panelConversationId || conflict || isAuxPaneContext(host)) {
+      void panelTools.bindConversation(panelConversationId, focus && !conflict ? result._meta.focusWorkspace : '', true);
+    }
   } else if (result.isError && !receipt?.ticket) {
     const message = result.content?.find((item) => item.type === 'text')?.text ?? t('执行引擎启动失败。', 'Engine failed to start.');
     showError(notice(message), 'startup_failed');
@@ -781,19 +725,25 @@ app.onteardown = async () => {
   harness.reset();
   claude.reset();
   sessionCard.reset();
-  returnToRun = false;
-  if (sessionConfigBack) sessionConfigBack.hidden = true;
   lastRunJob = undefined;
   panelTools.reset();
   ++generation;
-  ++panelFocusRequest;
+  panelConversationId = undefined;
   ++catalogGeneration;
   poll.cancel();
   runTicket = undefined;
   runExecution = undefined;
   return {};
 };
-app.onhostcontextchanged = applyHostStyle;
+app.onhostcontextchanged = context => {
+  applyHostStyle(context);
+  // Context notifications can be partial (for example theme-only).
+  if (!panel || !context || !Object.hasOwn(context, 'conversationId')) return;
+  const next = context.conversationId || '';
+  if (next === panelConversationId) return;
+  panelConversationId = next;
+  void panelTools.bindConversation(next);
+};
 app.connect()
   .then(() => {
     const context = app.getHostContext?.();

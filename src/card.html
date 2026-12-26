@@ -213,92 +213,57 @@
         <p id="project-note" role="status" class="muted" hidden></p>
       </div>
       <div id="conversation-settings" hidden>
-        <div class="conversation-tools">
-          <div class="field-title">
-            <label for="conversation-search">搜索会话</label>
+        <details id="conversation-picker" open>
+          <summary id="conversation-target">
+            <span class="conversation-target-copy">
+              <span class="muted" id="conversation-target-kind"></span>
+              <strong id="conversation-target-title"></strong>
+              <span class="muted" id="conversation-target-meta"></span>
+            </span>
+          </summary>
+          <div class="conversation-tools">
+            <div class="model-controls">
+              <input class="field" id="conversation-search" type="search" placeholder="搜索标题、别名、工作区或 UUID" aria-label="搜索会话" autocomplete="off" spellcheck="false">
+              <button type="button" id="conversation-refresh" aria-label="刷新会话列表">刷新</button>
+            </div>
+            <div class="conversation-filters">
+              <label for="conversation-filter" class="sr-only">筛选会话</label>
+              <select id="conversation-filter" class="field" aria-label="筛选会话">
+                <option value="all">全部会话</option>
+                <option value="saved">仅看已配置</option>
+              </select>
+              <label for="conversation-workspace-filter" class="sr-only">按工作区筛选</label>
+              <select id="conversation-workspace-filter" class="field" aria-label="按工作区筛选">
+                <option value="">全部工作区</option>
+              </select>
+            </div>
           </div>
-          <input class="field" id="conversation-search" type="search" placeholder="搜索标题、别名、工作区或 UUID" aria-label="搜索会话" autocomplete="off" spellcheck="false">
-          <div class="conversation-filters">
-            <label for="conversation-filter" class="sr-only">筛选会话</label>
-            <select id="conversation-filter" class="field" aria-label="筛选会话">
-              <option value="all">全部会话</option>
-              <option value="saved">仅看已配置</option>
-            </select>
-            <label for="conversation-workspace-filter" class="sr-only">按工作区筛选</label>
-            <select id="conversation-workspace-filter" class="field" aria-label="按工作区筛选">
-              <option value="">全部工作区</option>
-            </select>
-          </div>
-          <div class="model-controls project-field conversation-actions">
-            <button type="button" id="conversation-refresh">刷新</button>
-            <button type="button" id="conversation-prune-archived" class="utility">清理已归档残留</button>
-          </div>
-        </div>
-        <div id="conversation-list" class="conversation-list" role="list" aria-label="会话列表"></div>
-        <div class="model-controls project-field">
-          <input class="field" id="conversation-id" placeholder="输入会话 UUID" aria-label="会话 ID" autocomplete="off" spellcheck="false">
-          <button type="button" id="conversation-load">读取</button>
-        </div>
-        <p class="muted">按会话独立保存，优先于项目配置和全局默认。</p>
+          <div id="conversation-list" class="conversation-list" role="group" aria-label="会话列表"></div>
+        </details>
+        <p id="conversation-note" role="status" class="muted" hidden></p>
         <div id="conversation-editor" hidden>
-          <p class="muted" id="conversation-workspace"></p>
-          <p id="conversation-autosave-hint" class="muted">更改即自动保存；输入框按回车或离开后保存。</p>
-          <div id="conversation-presets" class="preset-panel">
-            <div class="field-title">
-              <label for="conversation-preset-select">命名预设</label>
-              <span class="muted">最多 5 套</span>
-            </div>
-            <select id="conversation-preset-select" class="field" aria-label="命名预设"></select>
-            <div class="preset-actions job-actions">
-              <button type="button" id="conversation-preset-apply" class="utility">应用到本会话</button>
-              <button type="button" id="conversation-preset-apply-global" class="utility">应用到全局</button>
-            </div>
-            <details id="conversation-preset-manager">
-              <summary>管理命名预设</summary>
-              <div class="field-title">
-                <label for="conversation-preset-name">预设名称</label>
-              </div>
-              <input class="field" id="conversation-preset-name" maxlength="40" placeholder="输入 1 到 40 字的预设名称" aria-label="预设名称" autocomplete="off" spellcheck="false">
-              <div class="preset-actions job-actions">
-                <button type="button" id="conversation-preset-create" class="utility">从当前配置新建</button>
-                <button type="button" id="conversation-preset-rename" class="utility">重命名</button>
-                <button type="button" id="conversation-preset-update" class="utility">更新为当前配置</button>
-                <button type="button" id="conversation-preset-delete" class="utility danger">删除</button>
-              </div>
-            </details>
-            <p id="conversation-preset-note" role="status" class="muted" hidden></p>
+          <div class="field-title">
+            <span id="conversation-engine-label">会话执行引擎</span>
+            <span id="conversation-autosave-hint" class="muted">自动保存</span>
           </div>
-          <div class="project-field">
-            <div class="field-title">
-              <label for="conversation-alias">自定义别名</label>
-              <span class="muted">最多 80 字</span>
-            </div>
-            <input class="field" id="conversation-alias" maxlength="80" placeholder="可选，便于识别会话" aria-label="会话别名" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="project-field">
-            <label class="toggle-label" for="conversation-paused">
-              <span>暂停本会话委托</span>
-              <input type="checkbox" role="switch" id="conversation-paused">
+          <fieldset id="conversation-engine" aria-labelledby="conversation-engine-label" aria-describedby="conversation-engine-tip">
+            <label class="engine-option">
+              <input type="radio" name="conversation-engine" value="opencode" id="conversation-engine-opencode">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7.5 9 3 3-3 3M13 15h3.5"/></svg>
+              <span>OpenCode</span>
             </label>
-            <p id="conversation-paused-hint" class="muted">开启后本会话的新委托和重试由 Antigravity 直接处理。</p>
-          </div>
-          <div id="conversation-hidden-overrides" class="session-hidden" hidden>
-            <p id="conversation-hidden-text" class="muted"></p>
-            <button type="button" id="conversation-prune-hidden" class="utility">清理其他引擎残留</button>
-          </div>
-          <div class="project-field">
-            <label for="conversation-engine">会话执行引擎</label>
-            <select id="conversation-engine" class="field" aria-describedby="conversation-engine-tip">
-              <option value="" id="conversation-engine-inherit">继承上级引擎</option>
-              <option value="opencode">OpenCode</option>
-              <option value="dsh">DeepSeek Harness</option>
-              <option value="claude">Claude Code</option>
-            </select>
-            <div id="conversation-engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#engine-tip-bulb"/></svg>
-              <div><strong id="conversation-engine-tip-title"></strong><p id="conversation-engine-tip-body"></p></div>
-            </div>
-          </div>
+            <label class="engine-option">
+              <input type="radio" name="conversation-engine" value="dsh" id="conversation-engine-dsh">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></svg>
+              <span>Harness</span>
+            </label>
+            <label class="engine-option">
+              <input type="radio" name="conversation-engine" value="claude" id="conversation-engine-claude">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14m0-14.14L4.93 19.07M8.2 2.8l7.6 18.4M2.8 8.2l18.4 7.6m0-7.6L2.8 15.8M15.8 2.8 8.2 21.2"/></svg>
+              <span>Claude</span>
+            </label>
+          </fieldset>
+          <button type="button" id="conversation-engine-inherit" class="utility">继承上级引擎</button>
           <div id="conversation-claude" class="project-field" hidden>
             <div class="field-title">
               <label for="conversation-claude-model">会话执行模型</label>
@@ -366,27 +331,90 @@
               <p class="muted" id="conversation-model-note" role="status" hidden></p>
             </div>
           </div>
-          <div class="project-field" id="conversation-token-field" hidden>
-            <div class="field-title">
-              <label for="conversation-output-tokens">最大输出 Token</label>
-              <span class="muted">留空继承上级</span>
-            </div>
-            <input id="conversation-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
-          </div>
           <div class="project-field">
-            <div class="field-title">
-              <label for="conversation-output">会话产物目录</label>
-            </div>
-            <label class="check-label" for="conversation-output-inherit"><input type="checkbox" id="conversation-output-inherit">继承上级目录</label>
-            <input id="conversation-output" class="field" placeholder="opencode-output" maxlength="1024" autocomplete="off" spellcheck="false">
-            <p class="muted">相对路径从工作目录算起，留空显式使用默认目录。</p>
+            <label class="toggle-label" for="conversation-paused">
+              <span>暂停本会话委托</span>
+              <input type="checkbox" role="switch" id="conversation-paused">
+            </label>
+            <p id="conversation-paused-hint" class="muted">开启后本会话的新委托和重试由 Antigravity 直接处理。</p>
           </div>
           <p class="muted" id="conversation-effective"></p>
           <div class="job-actions">
             <button class="utility" type="button" id="conversation-reset">恢复继承</button>
           </div>
+          <details id="conversation-profiles" class="conversation-fold">
+            <summary>命名预设</summary>
+            <div id="conversation-presets" class="preset-panel">
+              <div class="field-title">
+                <label for="conversation-preset-select">命名预设</label>
+                <span class="muted">最多 5 套</span>
+              </div>
+              <select id="conversation-preset-select" class="field" aria-label="命名预设"></select>
+              <div class="preset-actions job-actions">
+                <button type="button" id="conversation-preset-apply" class="utility">应用到本会话</button>
+                <button type="button" id="conversation-preset-apply-global" class="utility">应用到全局</button>
+              </div>
+              <details id="conversation-preset-manager">
+                <summary>管理命名预设</summary>
+                <div class="field-title">
+                  <label for="conversation-preset-name">预设名称</label>
+                </div>
+                <input class="field" id="conversation-preset-name" maxlength="40" placeholder="输入 1 到 40 字的预设名称" aria-label="预设名称" autocomplete="off" spellcheck="false">
+                <div class="preset-actions job-actions">
+                  <button type="button" id="conversation-preset-create" class="utility">从当前配置新建</button>
+                  <button type="button" id="conversation-preset-rename" class="utility">重命名</button>
+                  <button type="button" id="conversation-preset-update" class="utility">更新为当前配置</button>
+                  <button type="button" id="conversation-preset-delete" class="utility danger">删除</button>
+                </div>
+              </details>
+              <p id="conversation-preset-note" role="status" class="muted" hidden></p>
+            </div>
+          </details>
+          <details id="conversation-advanced" class="conversation-fold">
+            <summary>高级设置</summary>
+            <p class="muted" id="conversation-workspace"></p>
+            <p class="muted">更改即自动保存；输入框按回车或离开后保存。</p>
+            <div class="project-field" id="conversation-token-field" hidden>
+              <div class="field-title">
+                <label for="conversation-output-tokens">最大输出 Token</label>
+                <span class="muted">留空继承上级</span>
+              </div>
+              <input id="conversation-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="project-field">
+              <div class="field-title">
+                <label for="conversation-output">会话产物目录</label>
+              </div>
+              <label class="check-label" for="conversation-output-inherit"><input type="checkbox" id="conversation-output-inherit">继承上级目录</label>
+              <input id="conversation-output" class="field" placeholder="opencode-output" maxlength="1024" autocomplete="off" spellcheck="false">
+              <p class="muted">相对路径从工作目录算起，留空显式使用默认目录。</p>
+            </div>
+            <div class="project-field">
+              <div class="field-title">
+                <label for="conversation-alias">自定义别名</label>
+                <span class="muted">最多 80 字</span>
+              </div>
+              <input class="field" id="conversation-alias" maxlength="80" placeholder="可选，便于识别会话" aria-label="会话别名" autocomplete="off" spellcheck="false">
+            </div>
+            <div id="conversation-hidden-overrides" class="session-hidden" hidden>
+              <p id="conversation-hidden-text" class="muted"></p>
+              <button type="button" id="conversation-prune-hidden" class="utility">清理其他引擎残留</button>
+            </div>
+            <div id="conversation-engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#engine-tip-bulb"/></svg>
+              <div><strong id="conversation-engine-tip-title"></strong><p id="conversation-engine-tip-body"></p></div>
+            </div>
+          </details>
         </div>
-        <p id="conversation-note" role="status" class="muted" hidden></p>
+        <details id="conversation-management" class="conversation-fold">
+          <summary>其他会话管理</summary>
+          <label for="conversation-id">会话 ID</label>
+          <div class="model-controls project-field">
+            <input class="field" id="conversation-id" placeholder="输入会话 UUID" aria-label="会话 ID" autocomplete="off" spellcheck="false">
+            <button type="button" id="conversation-load">读取</button>
+          </div>
+          <button type="button" id="conversation-prune-archived" class="utility">清理已归档残留</button>
+        </details>
       </div>
       <div id="global-settings">
         <div class="field-title">
@@ -600,7 +628,6 @@
     </div>
   </div>
   <p id="run-config-source" class="muted" role="status" hidden></p>
-  <button id="run-session-config" type="button" class="utility" hidden>调整本会话配置</button>
   <p id="stop-feedback" class="muted" role="status" hidden></p>
   <section id="run-activity" class="activity-panel" aria-labelledby="activity-title" hidden>
     <div class="activity-overview"><span id="activity-title"></span><span class="muted" id="activity-metrics"></span></div>
@@ -622,7 +649,6 @@
       <span id="session-config-badge" class="badge" hidden></span>
     </div>
     <p id="session-config-workspace" class="muted"></p>
-    <button type="button" id="session-config-back" class="utility" hidden>返回任务状态</button>
     <div id="session-config-proposal" class="session-proposal" hidden>
       <p id="session-config-proposal-note" class="muted"></p>
       <p id="session-config-preset-source" class="muted" hidden></p>
@@ -632,132 +658,18 @@
         <button type="button" id="session-config-cancel" class="utility">取消</button>
       </div>
     </div>
-    <div id="session-config-editor" hidden>
-      <p id="session-config-autosave-hint" class="muted">更改即自动保存；输入框按回车或离开后保存。</p>
-      <div id="session-presets" class="preset-panel">
-        <div class="field-title">
-          <label for="session-preset-select">命名预设</label>
-        </div>
-        <select id="session-preset-select" class="field" aria-label="命名预设"></select>
-        <div class="preset-actions job-actions">
-          <button type="button" id="session-preset-apply" class="utility">应用到本会话</button>
-        </div>
-        <p id="session-preset-note" class="muted" role="status" hidden></p>
+    <p id="session-effective" class="muted"></p>
+    <div id="session-presets" class="preset-panel">
+      <div class="field-title">
+        <label for="session-preset-select">命名预设</label>
       </div>
-      <div class="project-field">
-        <div class="field-title">
-          <label for="session-alias">自定义别名</label>
-          <span class="muted">最多 80 字</span>
-        </div>
-        <input class="field" id="session-alias" maxlength="80" placeholder="可选，便于识别会话" aria-label="会话别名" autocomplete="off" spellcheck="false">
+      <select id="session-preset-select" class="field" aria-label="命名预设"></select>
+      <div class="preset-actions job-actions">
+        <button type="button" id="session-preset-apply" class="utility">预览预设</button>
       </div>
-      <div class="project-field">
-        <label class="toggle-label" for="session-paused">
-          <span>暂停本会话委托</span>
-          <input type="checkbox" role="switch" id="session-paused">
-        </label>
-        <p id="session-paused-hint" class="muted">开启后本会话的新委托和重试由 Antigravity 直接处理。</p>
-      </div>
-      <div id="session-config-hidden" class="session-hidden" hidden>
-        <p id="session-config-hidden-text" class="muted"></p>
-        <button type="button" id="session-config-prune-hidden" class="utility">清理其他引擎残留</button>
-      </div>
-      <div class="project-field">
-        <label for="session-engine">会话执行引擎</label>
-        <select id="session-engine" class="field" aria-describedby="session-engine-tip">
-          <option value="" id="session-engine-inherit">继承上级引擎</option>
-          <option value="opencode">OpenCode</option>
-          <option value="dsh">DeepSeek Harness</option>
-          <option value="claude">Claude Code</option>
-        </select>
-        <div id="session-engine-tip" class="engine-tip" role="status" aria-atomic="true" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#engine-tip-bulb"/></svg>
-          <div><strong id="session-engine-tip-title"></strong><p id="session-engine-tip-body"></p></div>
-        </div>
-      </div>
-      <div id="session-claude" class="project-field" hidden>
-        <div class="field-title">
-          <label for="session-claude-model">会话执行模型</label>
-        </div>
-        <div class="model-controls">
-          <div class="model-picker">
-            <select id="session-claude-model" aria-describedby="session-claude-feedback" disabled></select>
-            <span id="session-claude-model-info" class="model-selection" aria-hidden="true" hidden></span>
-          </div>
-          <button class="refresh-models" id="session-claude-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
-          </button>
-        </div>
-        <input id="session-claude-custom" class="field project-field" maxlength="256" spellcheck="false" autocomplete="off" aria-label="自定义模型 ID" placeholder="自定义模型 ID" disabled hidden>
-        <p class="muted" id="session-claude-feedback" role="status" hidden></p>
-        <div class="field-title project-field">
-          <label for="session-claude-effort">推理等级</label>
-        </div>
-        <select id="session-claude-effort" class="field" disabled></select>
-      </div>
-      <div id="session-dsh-note" class="project-field" hidden>
-        <div class="field-title">
-          <label for="session-dsh-model">会话执行模型</label>
-        </div>
-        <div class="model-controls">
-          <div class="model-picker">
-            <select id="session-dsh-model" aria-describedby="session-dsh-feedback" disabled></select>
-            <span id="session-dsh-model-info" class="model-selection" aria-hidden="true" hidden></span>
-          </div>
-          <button class="refresh-models" id="session-dsh-refresh" type="button" aria-label="刷新模型列表" title="刷新模型列表" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
-          </button>
-        </div>
-        <p class="muted" id="session-dsh-feedback" role="status" hidden></p>
-        <div class="field-title project-field">
-          <label for="session-dsh-effort">推理等级</label>
-        </div>
-        <select id="session-dsh-effort" class="field" disabled></select>
-        <label class="toggle-label dsh-team" for="session-dsh-team">
-          <span>智能体团队协作</span>
-          <input type="checkbox" role="switch" id="session-dsh-team" aria-describedby="session-dsh-team-hint" disabled>
-        </label>
-        <p id="session-dsh-team-hint" class="muted">默认继承上级，开启后由 Harness 按需分工。</p>
-        <button id="session-dsh-team-default" type="button" disabled hidden>继承上级</button>
-      </div>
-      <div id="session-opencode">
-        <div class="project-field">
-          <label for="session-model">会话执行模型</label>
-          <div class="model-picker">
-            <select id="session-model" class="field"></select>
-            <span id="session-selection" class="model-selection" aria-hidden="true" hidden>
-              <span id="session-name"></span>
-              <span class="model-id"><b id="session-provider"></b><span id="session-model-id"></span></span>
-            </span>
-          </div>
-        </div>
-        <div class="project-field">
-          <label for="session-variant">会话执行等级</label>
-          <select id="session-variant" class="field" disabled></select>
-          <p class="muted" id="session-model-note" role="status" hidden></p>
-        </div>
-      </div>
-      <div class="project-field" id="session-token-field" hidden>
-        <div class="field-title">
-          <label for="session-output-tokens">最大输出 Token</label>
-          <span class="muted">留空继承上级</span>
-        </div>
-        <input id="session-output-tokens" class="field" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
-      </div>
-      <div class="project-field">
-        <div class="field-title">
-          <label for="session-output">会话产物目录</label>
-        </div>
-        <label class="check-label" for="session-output-inherit"><input type="checkbox" id="session-output-inherit">继承上级目录</label>
-        <input id="session-output" class="field" placeholder="opencode-output" maxlength="1024" autocomplete="off" spellcheck="false">
-        <p class="muted">相对路径从工作目录算起，留空显式使用默认目录。</p>
-      </div>
-      <p class="muted" id="session-effective"></p>
-      <div class="job-actions">
-        <button class="utility" type="button" id="session-reset">恢复继承</button>
-        <button class="utility" type="button" id="session-undo" hidden>撤销修改</button>
-      </div>
+      <p id="session-preset-note" class="muted" role="status" hidden></p>
     </div>
+    <button class="utility" type="button" id="session-undo" hidden>撤销修改</button>
     <p id="session-note" role="status" class="muted" hidden></p>
   </section>
 </main>

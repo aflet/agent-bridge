@@ -1,5 +1,5 @@
 import { inheritedModel, modelPicker } from './model-view.mjs';
-import { engineName, outputTokenKey, outputTokenKeys } from './engines.mjs';
+import { engineIds, engineName, outputTokenKey, outputTokenKeys } from './engines.mjs';
 import { claudePicker, claudeSelection, sameClaude } from './claude-view.mjs';
 import { dshPicker, dshSelection, sameDsh } from './dsh-view.mjs';
 import { t, isEnglish } from './i18n.mjs';
@@ -68,6 +68,10 @@ export function conversationEditor(request, showFeedback, rememberNames, options
   const scope = byId('scope-conversation');
   const defaults = byId('scope-global');
   const projectScope = byId('scope-project');
+  const picker = byId('conversation-picker');
+  const targetTitle = byId('conversation-target-title');
+  const targetMeta = byId('conversation-target-meta');
+  const targetKind = byId('conversation-target-kind');
   const search = byId('conversation-search');
   const filter = byId('conversation-filter');
   const workspaceFilter = byId('conversation-workspace-filter');
@@ -84,6 +88,8 @@ export function conversationEditor(request, showFeedback, rememberNames, options
   const hiddenText = byId('conversation-hidden-text');
   const pruneHiddenButton = byId('conversation-prune-hidden');
   const engine = byId('conversation-engine');
+  const engineOptions = engineIds.map(id => [id, byId('conversation-engine-' + id)]);
+  const inheritButton = byId('conversation-engine-inherit');
   const tokens = byId('conversation-output-tokens');
   const output = byId('conversation-output');
   const outputInherit = byId('conversation-output-inherit');
@@ -112,6 +118,9 @@ export function conversationEditor(request, showFeedback, rememberNames, options
 
   let panel;
   let conversationId;
+  let boundId = '';
+  let boundWorkspace = '';
+  let source = '';
   let workspace = '';
   let title = '';
   let alias = '';
@@ -138,7 +147,6 @@ export function conversationEditor(request, showFeedback, rememberNames, options
   let claudeRequest;
   let reading = false;
   let listLoading = false;
-  let resetting = false;
   let saveChain = Promise.resolve();
   let pendingToken = { key: null, value: undefined };
   let searchTerm = '';
@@ -160,6 +168,10 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     return inheritedState.engine ?? 'opencode';
   }
 
+  function shortId(id) {
+    return id.slice(0, 8) + '…' + id.slice(-4);
+  }
+
   function shortWorkspace(value) {
     if (!value) return t('未记录工作区', 'No workspace');
     return value.split(/[\\/]/).filter(Boolean).pop() || value;
@@ -178,9 +190,11 @@ export function conversationEditor(request, showFeedback, rememberNames, options
   }
 
   function updateControls() {
-    const busy = reading || listLoading || resetting;
+    const busy = reading || listLoading;
     search.disabled = filter.disabled = workspaceFilter.disabled = refresh.disabled = pruneArchived.disabled = busy;
     input.disabled = load.disabled = busy;
+    engine.disabled = busy || !conversationId;
+    inheritButton.disabled = busy || !conversationId || !engine.value;
     reset.disabled = busy || !conversationId || editor.hidden;
     pruneHiddenButton.disabled = busy;
     if (opencodeRefresh) opencodeRefresh.disabled = busy || editor.hidden || (engine.value || inheritedEngine()) !== 'opencode' || loading;
@@ -191,7 +205,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     return presets.find((item) => item.id === presetSelect.value);
   }
 
-  function updatePresetControls(busy = reading || listLoading || resetting) {
+  function updatePresetControls(busy = reading || listLoading) {
     const locked = busy || presetBusy || loadingPresets || editor.hidden;
     const selected = Boolean(selectedPreset());
     presetSelect.disabled = locked || !presets.length;
@@ -296,6 +310,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     if (!preset) { showPresetNote('请先选择预设。', 'Select a preset first.', 'warning'); return; }
     if (!panel || !conversationId || presetBusy) return;
     const targetId = conversationId;
+    const targetRevision = revision;
     presetBusy = true;
     updateControls();
     showPresetNote('正在读取模型列表…', 'Loading models…');
@@ -303,14 +318,12 @@ export function conversationEditor(request, showFeedback, rememberNames, options
       let catalog;
       try { catalog = await probePresetCatalog(preset); }
       catch {
+        if (revision !== targetRevision) return;
         showPresetNote('无法读取模型列表，未应用预设，原有配置已保留。',
           'Could not load models. Preset not applied. Existing settings were kept.', 'warning');
         return;
       }
-      if (conversationId !== targetId) {
-        showPresetNote('会话已切换，未应用预设。', 'The conversation changed. Preset not applied.', 'warning');
-        return;
-      }
+      if (revision !== targetRevision || conversationId !== targetId) return;
       const availability = checkPresetAvailability(preset, catalog);
       if (!availability.available) {
         showPresetNote(availability.warning + ' 原有有效配置已保留。',
@@ -318,6 +331,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
         return;
       }
       const state = await autoSave(presetToConversationOverrides(preset), { success: '已应用到本会话，下次委托生效。' });
+      if (revision !== targetRevision) return;
       if (state) showPresetNote('已应用到本会话，下次委托生效。', 'Applied. Applies to the next task.', 'ok');
       else showPresetNote('应用预设失败，原有配置已保留。', 'Could not apply preset. Existing settings were kept.', 'error');
     } finally {
@@ -521,19 +535,21 @@ export function conversationEditor(request, showFeedback, rememberNames, options
       return;
     }
     const cards = visible.map((item) => {
-      const card = node('article', 'conversation-card');
+      const card = node('button', 'conversation-card');
+      card.type = 'button';
+      card.title = [item.title, item.workspace, item.conversationId].filter(Boolean).join(' · ');
+      card.setAttribute('aria-pressed', String(item.conversationId === conversationId));
       card.dataset.conversationId = item.conversationId;
-      card.setAttribute('role', 'listitem');
       if (item.conversationId === conversationId) card.className += ' selected';
-      if (item.conversationId === recentId) card.className += ' recent';
-      const head = node('div', 'conversation-card-head');
+      const head = node('span', 'conversation-card-head');
       const titleEl = node('strong', 'conversation-title', item.alias || item.title || item.conversationId);
       titleEl.title = item.conversationId;
       head.append(titleEl);
       if (item.conversationId === recentId) head.append(makeBadge(t('最近活跃', 'Recent'), 'active'));
+      if (item.conversationId === boundId) head.append(makeBadge(t('关联会话', 'Linked'), 'active'));
       if (item.archived) head.append(makeBadge(t('已归档', 'Archived'), 'warning'));
       if (item.saved) head.append(makeBadge(t('已配置', 'Configured'), 'active'));
-      const badges = node('div', 'conversation-badges');
+      const badges = node('span', 'conversation-badges');
       const summary = item.overridesSummary ?? emptySummary();
       if (summary.engine) badges.append(makeBadge(engineName(summary.engine)));
       if (summary.model !== null && summary.model !== undefined) {
@@ -547,120 +563,99 @@ export function conversationEditor(request, showFeedback, rememberNames, options
         badges.append(makeBadge(t('其他引擎 ', 'Other engines ') + item.hiddenOverrides.length, 'warning'));
       }
       card.append(head);
-      if (item.alias && item.title) card.append(node('p', 'conversation-subtitle muted', item.title));
+      if (item.alias && item.title) card.append(node('span', 'conversation-subtitle muted', item.title));
       card.append(badges);
-      const meta = [relativeTime(item.updatedAt), shortWorkspace(item.workspace), item.conversationId.slice(0, 8)]
+      const meta = [relativeTime(item.updatedAt), shortWorkspace(item.workspace), shortId(item.conversationId)]
         .filter(Boolean).join(' · ');
-      card.append(node('p', 'conversation-meta muted', meta));
-      const actions = node('div', 'conversation-card-actions');
-      const openButton = node('button', 'utility', t('读取', 'Load'));
-      openButton.type = 'button';
-      openButton.addEventListener('click', () => {
+      card.append(node('span', 'conversation-meta muted', meta));
+      card.addEventListener('click', () => {
+        if (listLoading) return;
         input.value = item.conversationId;
         return readConversation();
       });
-      actions.append(openButton);
-      if (item.saved) {
-        const resetButton = node('button', 'utility', t('恢复继承', 'Use defaults'));
-        resetButton.type = 'button';
-        resetButton.addEventListener('click', (event) => {
-          event?.stopPropagation?.();
-          return resetFromList(item);
-        });
-        actions.append(resetButton);
-      }
-      card.append(actions);
       return card;
     });
     list.replaceChildren(...cards);
   }
 
-  async function options(current) {
+  async function loadOptions(current) {
     const data = await request('opencode_conversation', { panel, action: 'list' });
     if (current !== revision) return;
     conversations = data.conversations ?? [];
     if (workspaceQuery && !conversations.some((item) => item.workspace === workspaceQuery)) workspaceQuery = '';
+    if (conversationId && !title) renderMeta();
     renderList();
   }
 
   async function open() {
-    const visible = !byId('conversation-settings').hidden;
-    mode(true);
-    if (visible) {
-      if (conversationId) void syncActive();
+    if (!byId('conversation-settings').hidden) {
+      if (conversationId) await syncActive();
       return;
     }
+    if (!conversationId) return openConversation(boundId, boundWorkspace);
+    mode(true);
     void loadPresets();
-    const current = ++revision;
-    listLoading = true;
+    await refreshList();
+    await syncActive();
+  }
+
+  function clearSelection() {
+    ++revision;
+    ++catalogId;
+    reading = listLoading = loading = catalogRequested = false;
+    input.value = '';
+    clearActiveState();
+    renderList();
+    picker.open = true;
     updateControls();
-    feedback(note, '正在读取会话列表…');
-    try {
-      await options(current);
-      if (current === revision && conversationId && !editor.hidden) {
-        await syncActive();
-      }
-    } catch (error) {
-      if (current === revision) feedback(note, error.message || String(error), 'error');
-    } finally {
-      if (current === revision) {
-        listLoading = false;
-        updateControls();
-      }
-    }
+    feedback(note, '');
+  }
+
+  // The panel binding belongs to this app instance. A time-sorted list is
+  // useful for browsing, but cannot identify the chat in a particular window.
+  function bindConversation(id, directory = '', show = false) {
+    const next = typeof id === 'string' && uuid.test(id) ? id.toLowerCase() : '';
+    boundId = next;
+    boundWorkspace = next ? directory : '';
+    if (show || !byId('conversation-settings').hidden) return openConversation(boundId, boundWorkspace);
+    clearSelection();
   }
 
   async function openConversation(id, workspaceValue) {
-    const targetId = typeof id === 'string' ? id.trim().toLowerCase() : '';
-    const targetWorkspace = typeof workspaceValue === 'string' ? workspaceValue.trim() : '';
+    const target = typeof id === 'string' ? id.trim().toLowerCase() : '';
     mode(true);
+    clearSelection();
     void loadPresets();
-    const current = ++revision;
-    listLoading = true;
-    updateControls();
-    feedback(note, '正在读取会话列表…');
-    try {
-      await options(current);
-      if (current !== revision) return;
-      let target = targetId;
-      let readWorkspace = targetWorkspace;
-      if (!target) {
-        const sorted = (Array.isArray(conversations) ? conversations : []).slice()
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        const recent = sorted[0];
-        if (!recent) {
-          feedback(note, '');
-          search.focus?.();
-          return;
-        }
-        target = recent.conversationId;
-        if (!readWorkspace) readWorkspace = recent.workspace || '';
-      }
-      if (target && !uuid.test(target)) {
-        feedback(note, '会话 ID 须为有效 UUID。', 'error');
-        return;
-      }
-      input.value = target;
-      listLoading = false;
-      updateControls();
-      await readConversation(false, readWorkspace);
-    } catch (error) {
-      if (current === revision) feedback(note, error.message || String(error), 'error');
-    } finally {
-      if (current === revision) {
-        listLoading = false;
-        updateControls();
-      }
-    }
+    if (!target) return refreshList();
+    if (!uuid.test(target)) return feedback(note, '会话 ID 须为有效 UUID。', 'error');
+    input.value = target;
+    // Load an explicit target even if the sidebar list is slow or incomplete.
+    const pending = readConversation(false, workspaceValue);
+    const current = revision;
+    await Promise.all([pending, loadOptions(current).catch(error => {
+      if (revision === current && picker.open) feedback(note, error.message || String(error), 'error');
+    })]);
   }
 
   function renderMeta() {
+    const linked = conversationId && conversationId === boundId;
+    const label = source === 'conversation' ? t('会话配置', 'Conversation overrides')
+      : source === 'project' ? t('继承项目配置', 'Project defaults') : t('继承全局默认', 'Global defaults');
+    targetKind.textContent = linked ? t('当前会话', 'Current conversation')
+      : conversationId ? t('已选会话', 'Selected conversation') : t('会话配置', 'Conversation settings');
+    const name = title || conversations?.find(item => item.conversationId === conversationId)?.title;
+    targetTitle.textContent = conversationId ? alias || name || t('未命名会话', 'Untitled conversation')
+      : t('选择要配置的会话', 'Choose a conversation');
+    targetTitle.title = conversationId ? [name, workspace, conversationId].filter(Boolean).join(' · ') : '';
+    targetMeta.title = targetTitle.title;
+    targetMeta.textContent = conversationId ? [shortWorkspace(workspace), shortId(conversationId), label].join(' · ')
+      : t('同名时，在目标聊天输入 /bridge-session 核对编号。', 'For matching titles, use /bridge-session in the chat to check its ID.');
     workspaceHint.textContent = t('关联工作区：', 'Workspace: ') + (workspace || t('未记录工作区', 'No workspace'));
   }
 
   function updateOutputControls() {
     const inherit = outputInherit.checked;
-    output.disabled = inherit || reading || listLoading || resetting;
+    output.disabled = inherit || reading || listLoading;
     output.placeholder = inherit ? (inheritedState.outputDirectory || 'opencode-output') : 'opencode-output';
   }
 
@@ -714,7 +709,10 @@ export function conversationEditor(request, showFeedback, rememberNames, options
 
   function inheritedEngineLabel() {
     claudeChoice.inherit(claudeSelection(inheritedState));
-    byId('conversation-engine-inherit').textContent = t('继承上级 · ', 'Inherit · ') + engineName(inheritedEngine());
+    const selected = engine.value || inheritedEngine();
+    for (const [id, option] of engineOptions) option.checked = id === selected;
+    inheritButton.textContent = (engine.value ? t('改为继承上级 · ', 'Inherit · ') : t('继承上级 · ', 'Inherited · '))
+      + engineName(inheritedEngine());
   }
 
   function showEngine(refreshModels = false) {
@@ -799,6 +797,12 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     modelChoice.render(inheritedModel, { models: [] });
     hiddenBox.hidden = true;
     hiddenText.textContent = '';
+    source = '';
+    renderMeta();
+    byId('conversation-advanced').open = byId('conversation-profiles').open = false;
+    presetManager.open = false;
+    presetStatus = null;
+    renderPresetNote();
   }
 
   function updateListEntry(state) {
@@ -828,8 +832,9 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     renderList();
   }
 
-  function applyState(state, { refreshModels = false, message, fromSync = false } = {}) {
-    conversationId = state.conversationId || conversationId;
+  function applyState(state, { refreshModels = false, message } = {}) {
+    conversationId = state.conversationId;
+    source = state.configSource || (state.saved ? 'conversation' : 'global');
     workspace = state.workspace || workspace || '';
     title = state.title || title || '';
     alias = typeof state.alias === 'string' ? state.alias : '';
@@ -865,8 +870,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     showEngine(refreshModels);
     updateControls();
     if (message !== undefined) feedback(note, message);
-    if (fromSync) renderList();
-    else renderList();
+
   }
 
   function restoreSavedControls() {
@@ -891,24 +895,36 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     return run;
   }
 
+  async function requestSettings(args) {
+    const state = await request('opencode_conversation', args);
+    if (!args.conversationId || state?.conversationId !== args.conversationId) {
+      throw new Error(t('会话编号不匹配，请重新选择。', 'Conversation ID mismatch. Select the conversation again.'));
+    }
+    return state;
+  }
+
   function autoSave(patch, { alias: aliasValue, pruneHidden = false, success } = {}) {
     if (!panel || !conversationId) return Promise.resolve(undefined);
     const targetId = conversationId;
     const targetRevision = revision;
+    const targetPanel = panel;
+    const targetWorkspace = workspace;
     return enqueueSave(async () => {
-      if (!panel || conversationId !== targetId) return undefined;
-      feedback(note, '正在保存…');
+      if (revision === targetRevision) feedback(note, '正在保存…');
       try {
         const args = {
-          panel, action: 'save', conversationId: targetId,
-          ...(workspace && { workspace }),
+          panel: targetPanel, action: 'save', conversationId: targetId,
+          ...(targetWorkspace && { workspace: targetWorkspace }),
           ...(patch !== undefined && { overrides: patch }),
           ...(aliasValue !== undefined && { alias: aliasValue }),
           ...(pruneHidden && { pruneHidden: true }),
         };
-        const state = await request('opencode_conversation', args);
-        updateListEntry(state);
-        if (revision !== targetRevision || conversationId !== targetId) return state;
+        const state = await requestSettings(args);
+        if (panel !== targetPanel) return;
+        if (revision !== targetRevision || conversationId !== targetId) {
+          updateListEntry(state);
+          return;
+        }
         const fallback = state.saved ? '已保存，下次委托生效。' : '已恢复继承设置。';
         applyState(state, { message: success ?? fallback });
         return state;
@@ -953,17 +969,22 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     updateControls();
     feedback(note, '正在读取会话配置…');
     try {
-      const state = await request('opencode_conversation', {
+      await saveChain;
+      if (current !== revision) return;
+      const state = await requestSettings({
         panel, action: 'read', conversationId: raw,
         ...(readWorkspace && { workspace: readWorkspace }),
       });
       if (current !== revision) return;
       reading = false;
+      picker.open = false;
+      byId('conversation-management').open = false;
       applyState(state, { refreshModels, message: '' });
       feedback(note, '');
     } catch (error) {
       if (current !== revision) return;
       editor.hidden = true;
+      picker.open = true;
       feedback(note, error.message || String(error), 'error');
     } finally {
       if (current === revision) {
@@ -977,15 +998,17 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     if (!panel || !conversationId) return Promise.resolve();
     const targetId = conversationId;
     const targetRevision = revision;
+    const targetPanel = panel;
+    const targetWorkspace = workspace;
     return enqueueSave(async () => {
-      if (conversationId !== targetId) return;
-      feedback(note, '正在保存…');
+      if (revision === targetRevision) feedback(note, '正在保存…');
       try {
-        const state = await request('opencode_conversation', {
-          panel, action: 'reset', conversationId: targetId, ...(workspace && { workspace }),
+        const state = await requestSettings({
+          panel: targetPanel, action: 'reset', conversationId: targetId,
+          ...(targetWorkspace && { workspace: targetWorkspace }),
         });
-        updateListEntry(state);
-        if (revision !== targetRevision || conversationId !== targetId) return;
+        if (panel !== targetPanel) return;
+        if (revision !== targetRevision || conversationId !== targetId) return updateListEntry(state);
         applyState(state, { message: '已恢复继承设置。' });
       } catch (error) {
         if (revision === targetRevision && conversationId === targetId) {
@@ -996,42 +1019,17 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     });
   }
 
-  async function resetFromList(item) {
-    if (!panel || resetting) return;
-    resetting = true;
-    updateControls();
-    feedback(note, '正在保存…');
-    try {
-      const state = await request('opencode_conversation', {
-        panel, action: 'reset', conversationId: item.conversationId,
-        ...(item.workspace && { workspace: item.workspace }),
-      });
-      if (conversationId === item.conversationId && !editor.hidden) {
-        applyState(state, { message: '已恢复继承设置。' });
-      } else {
-        updateListEntry(state);
-        renderList();
-        feedback(note, '已恢复继承设置。');
-      }
-    } catch (error) {
-      feedback(note, error.message || String(error), 'error');
-    } finally {
-      resetting = false;
-      updateControls();
-    }
-  }
-
   function syncActive() {
     if (!panel || !conversationId) return Promise.resolve();
     const targetId = conversationId;
+    const current = revision;
     return enqueueSave(async () => {
-      if (!panel || conversationId !== targetId) return;
+      if (current !== revision || conversationId !== targetId) return;
       try {
-        const state = await request('opencode_conversation', {
+        const state = await requestSettings({
           panel, action: 'read', conversationId: targetId, ...(workspace && { workspace }),
         });
-        if (conversationId !== targetId) return;
-        applyState(state, { fromSync: true });
+        if (current === revision && conversationId === targetId) applyState(state);
       } catch { /* Silent refresh must not disturb an open editor. */ }
     });
   }
@@ -1096,14 +1094,14 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     renderList();
   });
 
-  refresh.addEventListener('click', async () => {
+  async function refreshList() {
     if (listLoading) return;
     const current = revision;
     listLoading = true;
     updateControls();
     feedback(note, '正在读取会话列表…');
     try {
-      await options(current);
+      await loadOptions(current);
       if (current === revision) feedback(note, '');
     } catch (error) {
       if (current === revision) feedback(note, error.message || String(error), 'error');
@@ -1113,7 +1111,8 @@ export function conversationEditor(request, showFeedback, rememberNames, options
         updateControls();
       }
     }
-  });
+  }
+  refresh.addEventListener('click', refreshList);
 
   pruneArchived.addEventListener('click', async () => {
     if (pruneArchived.disabled) return;
@@ -1137,16 +1136,21 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     }
   });
 
-  engine.addEventListener('change', () => {
+  function changeEngine(value) {
+    if (!conversationId || editor.hidden || engine.disabled) return;
+    const targetRevision = revision;
+    engine.value = value;
     showEngine();
     void autoSave({ engine: engine.value || null }).then((state) => {
-      if (!state) return;
+      if (!state || revision !== targetRevision) return;
       if ((engine.value || null) === null && (state.overrides?.engine ?? null) === null &&
           Array.isArray(state.hiddenOverrides) && state.hiddenOverrides.length && visibleDefaults(state)) {
         void autoSave({}, { pruneHidden: true, success: '已清理其他引擎残留。' });
       }
     });
-  });
+  }
+  engine.addEventListener('change', event => changeEngine(event?.target?.value ?? engine.value));
+  inheritButton.addEventListener('click', () => changeEngine(''));
 
   tokens.addEventListener('input', () => {
     draftLimits[currentLimitKey] = tokens.validity?.badInput ? NaN : tokens.value === '' ? null : Number(tokens.value);
@@ -1227,12 +1231,14 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     catalogRequested = false;
     reading = false;
     listLoading = false;
-    resetting = false;
     presetBusy = false;
     loadingPresets = false;
     presets = [];
     presetStatus = null;
     panel = id;
+    boundId = boundWorkspace = '';
+    picker.open = true;
+    byId('conversation-management').open = false;
     conversations = undefined;
     inheritedState = {};
     effective = undefined;
@@ -1266,8 +1272,8 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     claudeChoice.relocalize();
     modelChoice.relocalize();
     inheritedEngineLabel();
+    renderMeta();
     if (conversationId && !editor.hidden) {
-      renderMeta();
       renderHiddenOverrides();
       updateOutputControls();
       showEffective();
@@ -1277,5 +1283,5 @@ export function conversationEditor(request, showFeedback, rememberNames, options
     for (const [element, { message, level }] of notes) feedback(element, message, level);
   }
 
-  return { reset: resetEditor, relocalize, syncActive, open, openConversation, locateRecent: () => openConversation() };
+  return { reset: resetEditor, relocalize, syncActive, open, openConversation, bindConversation };
 }

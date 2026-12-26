@@ -99,7 +99,7 @@ for (const version of ['4.4.0', '4.4.0-rc.1', '4.4.0-beta.12']) {
     const metadata = JSON.parse(fs.readFileSync(path.join(output, 'agent-bridge.json'), 'utf8'));
     assert.deepEqual(metadata, { version, sha256, notes: preview ? '预览版\nPreview' : notes.replace(/\r\n/g, '\n') });
     assert.match(metadata.notes, /[\p{Script=Han}][^]*[a-zA-Z]/u);
-    const releases = 'https://github.com/aflet/agent-bridge/releases';
+    const releases = 'https://github.com/aflet/antigravity-agent-bridge/releases';
     const prerelease = version.includes('-');
     const request = async (url) => {
       if (url === releases + '.atom') {

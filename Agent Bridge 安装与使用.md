@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.3.0**。
+当前版本 **5.3.1**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责只读分析、项目规划、设计决策和结果审查。OpenCode、DeepSeek Harness 或 Claude Code 按全局、项目或会话设置执行修改、构建、测试和文件交付。
 
@@ -51,7 +51,9 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 ### 安装插件
 
-首次安装或从 4.3.x 及更早版本升级，请从 [GitHub Releases](https://github.com/aflet/agent-bridge/releases/latest) 下载对应版本的 Agent Bridge ZIP 安装包。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.3.0**。原有配置和任务记录继续使用。
+**从 v5.3.0 或更早版本升级时，请手动安装一次。** GitHub 仓库已改名，旧版更新程序只接受原仓库地址。v5.3.1 起可从新地址联网更新。
+
+首次安装或手动升级时，请从 [GitHub Releases](https://github.com/aflet/antigravity-agent-bridge/releases/latest) 下载 `Agent-Bridge-5.3.1.zip`。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.3.1**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -102,6 +104,14 @@ agy plugin list
 每个任务独占一个 ACP 会话。后台执行器先核对协议版本和会话设置，再把方案一次性发给选定引擎。引擎请求额外授权时，插件会拒绝该请求。只有收到当前会话的正常结束响应 `end_turn`，且最终报告和检查符合要求，才会标为完成。点击停止会先取消会话，必要时清理本任务的进程树。
 
 Harness 从 ACP 配置读取模型与团队设置。如果以前将供应商写在独立的 headless 配置内，请将需要的条目迁移到 ACP 配置，刷新模型列表并重新自检。插件按本地 agent-default-model 确定默认路由，仅在任务临时目录调整 ACP 路由，切换引擎不会把 OpenCode 的供应商、模型 ID 或执行等级传给它。官方后台模式默认不读取桌面版的登录。使用官方 API 时请在本机配置 `DEEPSEEK_API_KEY`，不要把密钥写进交接方案或提交到仓库。桌面会话里的推理等级和团队开关不会自动同步。不同供应商支持的推理等级可能不同。参见 [ACP 官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)。
+
+### 本会话的自动保存与确认
+
+**手动设置本会话**　打开插件的「设置 → 会话配置」，核对顶部的会话标题、工作区、编号和配置来源。点标题可搜索并切换会话，点列表中的会话即可配置。更改执行引擎、模型或暂停委托时自动保存，输入框按回车或离开后保存。点「恢复继承」可重新使用上级配置。更改从下一次委托开始生效。命名预设、高级设置和其他会话管理默认折叠。执行状态卡只显示本次任务的配置来源。
+
+**多个窗口同时使用**　各面板按完整会话编号分别定位。宿主提供明确编号时显示「当前会话」，未提供或编号冲突时需手动选择。「最近活跃」只用于浏览。若宿主切换聊天后没有通知插件，面板会保留原目标，请在修改前核对。遇到同名会话，可在目标聊天输入 `/bridge-session`，复制完整会话编号到插件的会话搜索框，或在「其他会话管理」中按编号读取。
+
+**在聊天中提出改动**　例如“这个会话切到 Claude Opus”或“本会话先暂停委托”。先核对卡片中的变更，点「确认应用到本会话」后才会保存。点「取消」保留原配置。确认后也可以撤销。单独输入 `/bridge-session` 查看当前配置。聊天里的预设也要先预览再确认。只为一次任务指定执行者不会更改会话设置。
 
 ### 最大输出 Token
 
@@ -286,7 +296,7 @@ OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencod
 
 ## 开发和发布
 
-在 [Agent Bridge 源码仓库](https://github.com/aflet/agent-bridge) 的根目录运行以下命令。构建会根据 `src/` 重新生成 `bundle/server.mjs`、`bundle/worker.mjs` 和 `bundle/card.html`。
+在 [Agent Bridge 源码仓库](https://github.com/aflet/antigravity-agent-bridge) 的根目录运行以下命令。构建会根据 `src/` 重新生成 `bundle/server.mjs`、`bundle/worker.mjs` 和 `bundle/card.html`。
 
 ```powershell
 npm ci
@@ -311,6 +321,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.3.1** 「设置 → 会话配置」顶部显示目标会话、工作区、编号和配置来源。多窗口按完整编号分别定位，缺少编号或编号冲突时手动选择。插件内手动修改自动保存，聊天中提出的修改需确认后生效。执行状态卡移除了配置快捷操作。联网更新地址随仓库更名切换，旧版请手动升级一次。
 - **5.3.0** 「设置 → 会话配置」改为更改即自动保存，新增单会话暂停、自定义别名和独立产物目录，并为 OpenCode、DeepSeek Harness 和 Claude Code 明确区分「跟随引擎默认」与继承上级配置。支持 `/bridge-session` 及口头修改配置时弹出只读预填的内联确认卡片，确认后应用并可撤销。会话列表在后台非阻塞同步真实标题与状态，支持搜索、筛选和清理已归档会话；侧栏插件同时提供 `aux_pane` 与 `global` 入口。新增最多 5 套命名预设（Profiles），应用前核对模型可用性，模型缺失时保留原有效配置并允许刷新后重试。任务状态卡、任务历史和环境自检支持跳转会话配置与按会话筛选；修复 Windows 上通过 `.gemini` 跨盘目录联接读取会话记录的问题。
 - **5.2.0** 新增「设置 → 会话配置」，可为每个聊天窗口独立覆盖执行引擎、模型、推理等级、团队协作开关和最大输出 Token。支持在 VS Code 的 Antigravity 扩展和桌面版 App 中使用，按「会话配置 > 项目配置 > 全局默认」三级继承；会话配置与钩子记录分开存储，切换语言或重载不会丢失草稿。
 - **5.1.5** 只读搜索、分析和审查默认留在 Antigravity。实际修改、构建、测试、文件交付和明确指定的后台任务仍由所选引擎执行。

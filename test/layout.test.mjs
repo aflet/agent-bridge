@@ -146,14 +146,9 @@ function simulate(html, version, keepOpen) {
           language: info.language ?? 'zh-CN', dshModel: info.dshModel, dshEffort: info.dshEffort, dshTeam: info.dshTeam } } });
         return;
       }
-      if (msg.params.name === 'opencode_job_session_config') {
-        if (msg.params.arguments.ticket !== job.ticket) errors.push('job session config ticket');
-        send({ id: msg.id, result: { content: [], structuredContent: {
-          sessionToken: sessionPayload.sessionToken, conversation: sessionPayload.conversation,
-          presets: data.opencode_preset.presets, language: 'zh-CN', pluginVersion: version,
-        } } });
-        return;
-      }
+      if (info.chat && !info.sessionConfig &&
+          ['opencode_job_session_config', 'opencode_list_models', 'opencode_conversation'].includes(msg.params.name))
+        errors.push('task card requested conversation settings');
       if (msg.params.name === 'opencode_history') {
         const all = data.opencode_history;
         const filter = msg.params.arguments.conversationId;
@@ -275,7 +270,7 @@ function simulate(html, version, keepOpen) {
       }
       if (msg.params.name === 'opencode_job_status' && info.credentialFailure) {
         send({ id: msg.id, result: { content: [], structuredContent: {
-          status: 'startup_failed', engine: 'dsh', problem: 'MISSING_CREDENTIAL · 缺少 DEEPSEEK_API_KEY。',
+          conversationId, status: 'startup_failed', engine: 'dsh', problem: 'MISSING_CREDENTIAL · 缺少 DEEPSEEK_API_KEY。',
           canRetry: true, retryEngine: 'opencode', reviewOwner: 'antigravity',
         } } });
         return;
@@ -371,15 +366,16 @@ function simulate(html, version, keepOpen) {
 
     const handoff = group('opencode_execute_plan', true);
     const legacy = group('opencode_delegate');
+    const sessionConfig = group('opencode_session_config');
     const awaitResult = group('opencode_await_result');
     keepOpen(location.pathname);
-    if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
+    if (!sessionConfig.content.isConnected || !handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
       errors.push('initial inline card visibility');
     await new Promise((resolve) => setTimeout(resolve, 320));
     handoff.setExpanded(false);
     await wait();
     if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected ||
-        conversation.querySelectorAll('article').length !== 2)
+        conversation.querySelectorAll('article').length !== 3)
       errors.push('inline card visibility after automatic collapse');
     globalThis.opencodeInlineCards.dispose();
     conversation.remove();
@@ -455,27 +451,15 @@ function simulate(html, version, keepOpen) {
       }
     }
     verify(chatFrame, 'run-config-source');
-    verify(chatFrame, 'run-session-config');
-    if (!byId(chatFrame, 'run-config-source').textContent.includes('配置来源') ||
-        !byId(chatFrame, 'run-config-source').textContent.includes('会话配置') ||
-        byId(chatFrame, 'run-session-config').textContent !== '调整本会话配置') errors.push('status config source');
-    byId(chatFrame, 'run-session-config').click();
-    for (let n = 0; n < 30 && byId(chatFrame, 'session-config-view').hidden; n++) await wait();
-    verify(chatFrame, 'session-config-view');
-    verify(chatFrame, 'session-config-back');
-    verify(chatFrame, 'session-presets');
-    verify(chatFrame, 'session-preset-select');
-    verify(chatFrame, 'session-preset-apply');
-    byId(chatFrame, 'session-config-back').click();
-    await wait();
-    verify(chatFrame, 'status-view');
-    verify(chatFrame, 'run-config-source');
-    if (!byId(chatFrame, 'session-config-view').hidden) errors.push('status return view');
+    if (!byId(chatFrame, 'run-config-source').textContent.includes('会话配置')) errors.push('status config source');
+    if (byId(chatFrame, 'run-session-config') || byId(chatFrame, 'run-quick-settings') ||
+        !byId(chatFrame, 'session-config-view').hidden) errors.push('status card settings');
     if (byId(chatFrame, 'review-send') || byId(chatFrame, 'review-text')) errors.push('summary forwarding control');
     const failedChat = frame(270, 'light', true);
     frames.get(failedChat.contentWindow).credentialFailure = true;
     for (let n = 0; n < 20 && !byId(failedChat, 'retry-note').querySelector('.retry-switch'); n++) await wait();
     verify(failedChat, 'retry-run');
+    if (!byId(failedChat, 'session-config-view').hidden) errors.push('failed card settings');
     const options = byId(failedChat, 'retry-note');
     options.querySelector('.retry-switch').click();
     verify(failedChat, 'retry-note');
@@ -582,15 +566,26 @@ function simulate(html, version, keepOpen) {
       verify(el, 'conversation-workspace-filter');
       verify(el, 'conversation-list');
       verify(el, 'conversation-refresh');
+      if (!byId(el, 'conversation-editor').hidden || !byId(el, 'conversation-picker').open ||
+          byId(el, 'conversation-management').open) errors.push('unknown target should require selection');
+      byId(el, 'conversation-management').open = true;
       verify(el, 'conversation-prune-archived');
       verify(el, 'conversation-id');
       verify(el, 'conversation-load');
-      byId(el, 'conversation-id').value = conversationId;
-      byId(el, 'conversation-load').click();
+      byId(el, 'conversation-list').querySelector('button.conversation-card').click();
     }
     await wait();
     for (const el of panels) {
       verify(el, 'conversation-editor');
+      verify(el, 'conversation-target-title');
+      verify(el, 'conversation-engine-claude');
+      for (const id of ['conversation-picker', 'conversation-profiles', 'conversation-advanced', 'conversation-management']) {
+        if (byId(el, id).open) errors.push('not collapsed: ' + id);
+      }
+      if (!byId(el, 'conversation-target-title').textContent.includes('示例会话'))
+        errors.push('wrong title: ' + byId(el, 'conversation-target-title').textContent);
+      byId(el, 'conversation-advanced').open = true;
+      byId(el, 'conversation-profiles').open = true;
       verify(el, 'conversation-presets');
       verify(el, 'conversation-preset-select');
       verify(el, 'conversation-preset-apply');
@@ -635,8 +630,7 @@ function simulate(html, version, keepOpen) {
       effort.dispatchEvent(new Event('change'));
       byId(el, 'conversation-dsh-team').click();
       verify(el, 'conversation-effective');
-      byId(el, 'conversation-engine').value = 'opencode';
-      byId(el, 'conversation-engine').dispatchEvent(new Event('change'));
+      byId(el, 'conversation-engine-opencode').click();
     }
     await wait();
     for (const el of panels) {
@@ -654,8 +648,7 @@ function simulate(html, version, keepOpen) {
       variant.dispatchEvent(new Event('change'));
       if (!byId(el, 'conversation-selection').textContent.includes('Flash Preview')) errors.push('conversation OpenCode selection');
       if (!byId(el, 'conversation-effective').textContent.includes('studio/auto/')) errors.push('conversation OpenCode preview');
-      byId(el, 'conversation-engine').value = 'dsh';
-      byId(el, 'conversation-engine').dispatchEvent(new Event('change'));
+      byId(el, 'conversation-engine-dsh').click();
     }
     await wait();
     for (const el of panels) {
@@ -890,27 +883,23 @@ function simulate(html, version, keepOpen) {
     verify(sessionFrame, 'session-config-preset-source');
     if (!byId(sessionFrame, 'session-config-preset-source').textContent.includes('Harness 团队'))
       errors.push('session pending preset source');
-    verify(sessionFrame, 'session-config-editor');
-    verify(sessionFrame, 'session-engine');
-    verify(sessionFrame, 'session-alias');
-    verify(sessionFrame, 'session-paused');
+    verify(sessionFrame, 'session-effective');
     verify(sessionFrame, 'session-config-apply');
     verify(sessionFrame, 'session-config-cancel');
+    if (frames.get(sessionFrame.contentWindow).conversationOverrides ||
+        byId(sessionFrame, 'session-config-autosave-hint') || byId(sessionFrame, 'session-config-editor')) errors.push('proposal auto-save');
     if (!byId(sessionFrame, 'session-config-badge').textContent.includes('待确认')) errors.push('session pending badge');
-    if (!byId(sessionFrame, 'session-engine').disabled || !byId(sessionFrame, 'session-paused').disabled)
-      errors.push('session pending controls');
     if (byId(sessionFrame, 'session-presets').getClientRects().length) errors.push('session pending presets hidden');
     if (!byId(sessionFrame, 'session-config-changes').textContent.includes('建议别名'))
       errors.push('session pending changes');
     byId(sessionFrame, 'session-config-apply').click();
     for (let n = 0; n < 40 && !byId(sessionFrame, 'session-config-proposal').hidden; n++) await wait();
-    verify(sessionFrame, 'session-config-editor');
     verify(sessionFrame, 'session-effective');
     verify(sessionFrame, 'session-presets');
     verify(sessionFrame, 'session-preset-select');
     verify(sessionFrame, 'session-preset-apply');
     if (byId(sessionFrame, 'session-preset-select').options.length < 2) errors.push('session preset options');
-    if (byId(sessionFrame, 'session-undo').hidden || byId(sessionFrame, 'session-engine').disabled)
+    if (byId(sessionFrame, 'session-undo').hidden || !frames.get(sessionFrame.contentWindow).conversationOverrides)
       errors.push('session applied state');
     byId(sessionFrame, 'session-undo').click();
     for (let n = 0; n < 40 && !byId(sessionFrame, 'session-undo').hidden; n++) await wait();
@@ -928,7 +917,7 @@ function simulate(html, version, keepOpen) {
     verify(sessionEn, 'session-presets');
     verify(sessionEn, 'session-preset-select');
     verify(sessionEn, 'session-preset-apply');
-    if (byId(sessionEn, 'session-preset-apply').textContent !== 'Apply to conversation' ||
+    if (byId(sessionEn, 'session-preset-apply').textContent !== 'Preview preset' ||
         byId(sessionEn, 'session-preset-select').selectedOptions[0].textContent !== 'Select a preset…')
       errors.push('session English preset labels');
     const enPanel = frame(320, 'light');

@@ -3,6 +3,8 @@ trigger: always_on
 description: Antigravity handles read-only analysis, planning and review. Delegate implementation, builds, tests, file delivery or explicitly requested background work in Orchestrator mode.
 ---
 
+本轮只要求改当前会话设置时，优先调用一次 `opencode_session_config`，不交接执行任务。把改动预填到 `proposedOverrides`，例如“这个会话切到 Claude Opus”传 `{"engine":"claude","claudeModel":"opus"}`，“本会话先暂停委托”传 `{"paused":true}`，“恢复继承”传 `{"reset":true}`。套用预设传 `proposedPresetName` 或 `proposedPresetId`。请用户在卡片内确认，不代为应用、不改写插件数据文件。只有单独查看当前配置（如无参数 `/bridge-session`）才省略建议。询问差异、仅提及模型、指定本次任务的执行者都不修改会话配置。
+
 先按本轮用户要的结果判断。只读分析默认由 Antigravity 在当前会话自行搜索、读取和核对，直接给出结论、依据及未核实项，不调用交接或等待工具。包括查询各模块 IO、追踪调用、对比配置、定位原因、代码审查、讨论和给方案。跨目录、文件多、需要检索或在聊天中列出表格都不改变分工。仅询问如何修改时不要实施。
 
 用户要求实际修改、实现、构建、运行测试或交付文件时，Antigravity 负责规划、设计决策和审查，按项目设置由 OpenCode、DeepSeek Harness 或 Claude Code 实施。分析后还要修复或导出文件时，按完整目标交接一次。执行器实施时可自行搜索、读取和核对。用户明确要求后台分析或指定执行者时遵从当次选择，暂缓请求不交接。无需查询引擎或另行启动命令行。
@@ -20,5 +22,3 @@ description: Antigravity handles read-only analysis, planning and review. Delega
 交接返回 `accepted` 后，原会话会显示执行状态卡。用返回的 `ticket` 调用同一服务器的 `opencode_await_result` 一次。该调用由宿主在后台等待，登记后即可结束本轮。完成结果回到原会话时，Antigravity 对照原方案审查一次，直接回复结论、关键依据和未核实项。报告只需主要改动、检查结果、实际退出码和证据缺口。证据不足时只做必要的只读核对。不要轮询、安排定时检查、自动返工或重复委托。
 
 交接返回 `skipped`（模式关闭或项目暂停）时，当前 Antigravity 会话按自身权限完成用户请求。
-
-用户调用 `/bridge-session` 或要求修改当前会话的执行引擎、模型、推理等级、团队协作、输出上限、产物目录、自定义别名或暂停委托时，只调用一次 `opencode_session_config` 打开内联会话配置卡片，由用户确认后生效。用户口头要求套用命名预设时，也通过 `opencode_session_config` 的 `proposedPresetId` 或 `proposedPresetName` 展开为待确认建议，同样由用户确认后才生效。该工具只读不写盘，禁止直接改写插件数据文件；确认应用后，卡片内手动点选控件会自动保存。

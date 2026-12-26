@@ -10,6 +10,7 @@ import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
 import { aiRepairHeader, aiRepairHeaderEn } from './ai-repair.mjs';
 import { reviewHeader, reviewHeaderEn } from './retry-review.mjs';
 import { isReadOnlyRequest } from './read-only-request.mjs';
+import { sessionRequest, sessionInstruction } from './session-request.mjs';
 import { shouldSyncSnapshot, syncSessionSnapshot } from './session-snapshot.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -39,6 +40,7 @@ function localWorkspace(input) {
 }
 
 function transcript(input) {
+  if (typeof input.conversationId !== 'string' || !uuid.test(input.conversationId)) return;
   if (typeof input.transcriptPath !== 'string' || !path.isAbsolute(input.transcriptPath) || /^[\\/]{2}/.test(input.transcriptPath)) return;
   const file = path.normalize(input.transcriptPath);
   const logs = path.dirname(file);
@@ -256,7 +258,8 @@ function toolOverwrite(tool, overwrite) {
 }
 
 function routeFileDelivery(input) {
-  const conversationId = uuid.test(input?.conversationId ?? '') ? input.conversationId.toLowerCase() : '';
+  const conversationId = typeof input?.conversationId === 'string' && uuid.test(input.conversationId)
+    ? input.conversationId.toLowerCase() : '';
   if (conversationId) recordSession(input, conversationId);
   const prompt = userText(input?.lastUserInput);
   const tool = input?.hookEventName === 'PreToolUse' ? delegateArgs(input.toolCall) : null;
@@ -275,11 +278,29 @@ function routeFileDelivery(input) {
       ? 'Handle the repair in this Antigravity chat. Do not delegate or retry the original task.'
       : '环境修复由当前 Antigravity 会话直接处理，不交接、不重试原任务。' };
   }
-  if (!conversationId) return {};
+  // A model-supplied ID cannot identify the host window. With no binding,
+  // open the picker or leave the in-chat confirmation unavailable.
+  if (!conversationId) {
+    if (tool?.openPanel && tool.args.conversationId) return toolOverwrite(tool, { conversationId: null });
+    if (tool?.sessionConfig && tool.args.conversationId) {
+      return { decision: 'deny', reason: '无法确认当前会话，请在插件的「设置 → 会话配置」中选择目标会话。' };
+    }
+    return {};
+  }
+  const intent = sessionRequest(prompt);
+  if (intent && input.hookEventName === 'PreInvocation' && input.invocationNum === 0) {
+    return { injectSteps: [{ systemMessage: { systemMessage: sessionInstruction(intent) } }] };
+  }
+  if (intent && tool && !tool.sessionConfig) {
+    return { decision: 'deny', reason: sessionInstruction(intent) };
+  }
   if (tool?.sessionConfig || tool?.openPanel) {
     // Inline settings and panel entry must stay bound to this conversation even
     // when delegation is off, paused, read-only or in multi-root workspaces.
     const overwrite = { conversationId };
+    if (tool.sessionConfig && intent?.proposal && !tool.args.proposedPresetId && !tool.args.proposedPresetName) {
+      overwrite.proposedOverrides = { ...intent.proposal, ...tool.args.proposedOverrides };
+    }
     const workspace = localWorkspace(input);
     if (workspace) overwrite.workspace = workspace;
     return toolOverwrite(tool, overwrite);

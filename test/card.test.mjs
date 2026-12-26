@@ -101,7 +101,7 @@ function card(responses, host = {}) {
     await entry[1].callback();
     await flush();
   }
-  return { open, input, hide, tick, tickAt, click, refresh, element, timers, teardown: () => app.onteardown(), calls: () => calls };
+  return { open, input, hide, tick, tickAt, click, refresh, element, timers, hostChange: context => app.onhostcontextchanged(context), teardown: () => app.onteardown(), calls: () => calls };
 }
 
 const running = { status: 'running', canStop: true };
@@ -2536,6 +2536,35 @@ function conversationBackend(initial, inheritedInput, options = {}) {
   return { records, calls, handler, stateFor, inherited };
 }
 
+test('快速改动后立即切换会话，排队的配置仍保存到原会话和原工作区', async () => {
+  const idA = '11111111-1111-4111-8111-111111111111';
+  const idB = '22222222-2222-4222-8222-222222222222';
+  const backend = conversationBackend([
+    { conversationId: idA, workspace: 'C:\\A' }, { conversationId: idB, workspace: 'C:\\B' },
+  ]);
+  const ui = card(backend.handler);
+  await ui.open(panelResult);
+  await ui.click('scope-conversation');
+  ui.element('conversation-id').value = idA;
+  await ui.click('conversation-load');
+  ui.element('conversation-engine').value = 'claude';
+  ui.element('conversation-engine').listeners.change();
+  ui.element('conversation-paused').checked = true;
+  ui.element('conversation-paused').listeners.change();
+  ui.element('conversation-id').value = idB;
+  await ui.click('conversation-load');
+  await settleUi();
+  const writes = backend.calls.filter(c => c.name === 'opencode_conversation' && c.args.action === 'save');
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every(({ args }) => args.conversationId === idA && args.workspace === 'C:\\A'));
+  assert.equal(backend.records.get(idA).overrides.engine, 'claude');
+  assert.equal(backend.records.get(idA).overrides.paused, true);
+  assert.equal(ui.element('conversation-id').value, idB);
+  assert.equal(backend.records.get(idB).overrides.paused, null);
+  assert.equal(Boolean(ui.element('conversation-paused').checked), false);
+  await ui.teardown();
+});
+
 test('会话侧栏自动保存、UUID 输入不隐藏、OpenCode 刷新保留选择并清理残留', async () => {
   const idA = '11111111-1111-4111-8111-111111111111';
   const idB = '22222222-2222-4222-8222-222222222222';
@@ -2648,10 +2677,11 @@ test('会话侧栏自动保存、UUID 输入不隐藏、OpenCode 刷新保留选
   ui.element('conversation-workspace-filter').listeners.change();
 
   const cardB = ui.element('conversation-list').items.find((item) => item.dataset.conversationId === idB);
-  const actionsB = cardB.items.at(-1);
-  assert.equal(actionsB.items[1].textContent, '恢复继承');
-  actionsB.items[1].listeners.click();
-  await flush();
+  await cardB.listeners.click();
+  assert.equal(ui.element('conversation-target-title').textContent, '别名B');
+  assert.equal(ui.element('conversation-picker').open, false);
+  await ui.click('conversation-reset');
+  await settleUi();
   assert.equal(backend.records.get(idB).overrides.engine, null);
   assert.equal(backend.records.get(idB).alias, '别名B');
 
@@ -2749,7 +2779,7 @@ test('全局开关与项目配置变更后静默重读当前会话的权威状�
   await ui.teardown();
 });
 
-test('opencode_session_config 内联确认卡片：待确认不写盘、确认应用、撤销、取消与直接打开自动保存', async () => {
+test('opencode_session_config 内联确认卡片：待确认不写盘、确认应用、撤销、取消与直接打开只读', async () => {
   const conversationId = '77777777-7777-4777-8777-777777777777';
   const token = '88888888-8888-4888-8888-888888888888';
   const backend = conversationBackend([
@@ -2771,31 +2801,28 @@ test('opencode_session_config 内联确认卡片：待确认不写盘、确认�
   assert.equal(ui.element('session-config-view').hidden, false);
   assert.match(ui.element('session-config-badge').textContent, /待确认 · 尚未生效/);
   assert.equal(ui.element('session-config-proposal').hidden, false);
-  assert.equal(ui.element('session-config-editor').hidden, false);
+  assert.doesNotMatch(template, /id="session-(?:config-editor|config-autosave-hint|engine|paused|reset)"/);
   assert.match(textOf(ui.element('session-config-changes')), /OpenCode → Claude Code|→ Claude Code/);
   assert.match(textOf(ui.element('session-config-changes')), /建议别名/);
-  assert.equal(ui.element('session-engine').value, 'claude');
-  assert.equal(ui.element('session-paused').checked, true);
-  assert.equal(ui.element('session-alias').value, '建议别名');
-  assert.equal(ui.element('session-engine').disabled, true);
-  assert.equal(ui.element('session-paused').disabled, true);
-  assert.equal(ui.element('session-alias').disabled, true);
+  assert.match(textOf(ui.element('session-config-changes')), /opus/);
+  assert.match(ui.element('session-effective').textContent, /OpenCode/);
+  await flush();
   assert.equal(calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save').length, 0);
   assert.equal(backend.records.get(conversationId).overrides.engine, 'opencode');
 
   await ui.click('session-config-cancel');
   assert.equal(ui.element('session-config-proposal').hidden, true);
-  assert.equal(ui.element('session-config-badge').textContent, '已生效 · 自动保存');
-  assert.equal(ui.element('session-engine').disabled, false);
-  assert.equal(ui.element('session-engine').value, 'opencode');
-  assert.equal(ui.element('session-paused').checked, false);
-  assert.equal(ui.element('session-alias').value, '');
+  assert.equal(ui.element('session-config-badge').textContent, '只读');
+  assert.ok(ui.element('session-config-workspace').textContent.includes(conversationId));
+  assert.match(ui.element('session-effective').textContent, /OpenCode/);
+  assert.match(ui.element('session-note').textContent, /已取消/);
   assert.equal(calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save').length, 0);
 
   await ui.open({
     structuredContent: { ...payload, conversation: backend.stateFor(conversationId) },
     _meta: { opencodeSessionConfig: { sessionToken: token, conversationId }, uiLanguage: 'zh-CN' },
   });
+  backend.records.get(conversationId).overrides.model = 'demo/b';
   await ui.click('session-config-apply');
   await flush();
   const saves = calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save');
@@ -2803,12 +2830,13 @@ test('opencode_session_config 内联确认卡片：待确认不写盘、确认�
   assert.equal(saves[0].args.sessionToken, token);
   assert.equal(saves[0].args.overrides.engine, 'claude');
   assert.equal(saves[0].args.overrides.claudeModel, 'opus');
+  assert.equal(saves[0].args.overrides.model, undefined);
+  assert.equal(backend.records.get(conversationId).overrides.model, 'demo/b');
   assert.equal(saves[0].args.overrides.paused, true);
   assert.equal(saves[0].args.alias, '建议别名');
   assert.equal(ui.element('session-config-proposal').hidden, true);
-  assert.equal(ui.element('session-config-badge').textContent, '已生效 · 自动保存');
-  assert.equal(ui.element('session-engine').disabled, false);
-  assert.equal(ui.element('session-engine').value, 'claude');
+  assert.equal(ui.element('session-config-badge').textContent, '已生效');
+  assert.match(ui.element('session-effective').textContent, /Claude Code/);
   assert.equal(ui.element('session-undo').hidden, false);
   assert.equal(backend.records.get(conversationId).overrides.engine, 'claude');
 
@@ -2817,11 +2845,11 @@ test('opencode_session_config 内联确认卡片：待确认不写盘、确认�
   const afterUndo = calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save');
   assert.equal(afterUndo.length, 2);
   assert.equal(afterUndo[1].args.overrides.engine, 'opencode');
-  assert.equal(afterUndo[1].args.overrides.model, 'demo/a#max');
+  assert.equal(afterUndo[1].args.overrides.model, undefined);
+  assert.equal(backend.records.get(conversationId).overrides.model, 'demo/b');
   assert.equal(afterUndo[1].args.alias, '');
   assert.equal(ui.element('session-undo').hidden, true);
-  assert.equal(ui.element('session-engine').value, 'opencode');
-  assert.equal(ui.element('session-paused').checked, false);
+  assert.match(ui.element('session-effective').textContent, /OpenCode/);
   assert.equal(backend.records.get(conversationId).overrides.engine, 'opencode');
 
   await ui.open({
@@ -2830,20 +2858,10 @@ test('opencode_session_config 内联确认卡片：待确认不写盘、确认�
     _meta: { opencodeSessionConfig: { sessionToken: token, conversationId }, uiLanguage: 'zh-CN' },
   });
   assert.equal(ui.element('session-config-proposal').hidden, true);
-  assert.equal(ui.element('session-config-badge').textContent, '已生效 · 自动保存');
-  assert.equal(ui.element('session-engine').disabled, false);
-  const saveCount = calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save').length;
-  ui.element('session-paused').checked = true;
-  ui.element('session-paused').listeners.change();
-  await flush();
-  const directSaves = calls.filter((call) => call.name === 'opencode_conversation' && call.args.action === 'save');
-  assert.equal(directSaves.length, saveCount + 1);
-  assert.equal(directSaves.at(-1).args.sessionToken, token);
-  assert.equal(directSaves.at(-1).args.overrides.paused, true);
-  ui.element('session-alias').value = '直接别名';
-  ui.element('session-alias').listeners.blur();
-  await flush();
-  assert.equal(backend.records.get(conversationId).alias, '直接别名');
+  assert.equal(ui.element('session-config-badge').textContent, '只读');
+  await ui.click('session-config-apply');
+  await ui.click('session-undo');
+  assert.equal(calls.filter(c => c.name === 'opencode_conversation' && c.args.action === 'save').length, 2);
   await ui.teardown();
 });
 
@@ -2992,7 +3010,7 @@ test('侧栏命名预设一键应用到会话与全局、粘性回落警告和�
   await ui.teardown();
 });
 
-test('内联会话配置卡命名预设一键应用、粘性回落与待确认来源预设', async () => {
+test('内联会话配置卡命名预设先预览再确认、粘性回落与待确认来源预设', async () => {
   const conversationId = 'cccccccc-cccc-4ccc-8ccc-000000000001';
   const token = '88888888-8888-4888-8888-888888888888';
   const pClaude = 'dddddddd-dddd-4ddd-8ddd-000000000001';
@@ -3032,13 +3050,17 @@ test('内联会话配置卡命名预设一键应用、粘性回落与待确认�
   ui.element('session-preset-select').listeners.change();
   await ui.click('session-preset-apply');
   await settleUi();
+  assert.equal(backend.records.get(conversationId).overrides.engine, 'opencode');
+  assert.equal(ui.element('session-config-apply').disabled, false);
+  assert.match(ui.element('session-config-preset-source').textContent, /Claude 高推理/);
+  await ui.click('session-config-apply');
   const overrides = backend.records.get(conversationId).overrides;
   assert.equal(overrides.engine, 'claude');
   assert.equal(overrides.claudeModel, 'opus');
   assert.equal(overrides.claudeEffort, 'high');
   assert.equal(overrides.claudeMaxOutputTokens, 64000);
-  assert.match(ui.element('session-preset-note').textContent, /已应用到本会话/);
-  assert.equal(ui.element('session-engine').value, 'claude');
+  assert.match(ui.element('session-note').textContent, /已应用到本会话/);
+  assert.match(ui.element('session-effective').textContent, /Claude Code/);
 
   await ui.open({
     structuredContent: {
@@ -3060,77 +3082,28 @@ test('内联会话配置卡命名预设一键应用、粘性回落与待确认�
   await ui.teardown();
 });
 
-test('执行状态卡展示配置来源，快捷调整会话配置并可返回任务状态', async () => {
-  const conversationId = 'eeeeeeee-eeee-4eee-8eee-000000000001';
-  const token = '88888888-8888-4888-8888-888888888888';
-  const backend = conversationBackend([
-    { conversationId, workspace: 'C:\\项目A', title: '会话甲', alias: '甲', updatedAt: 100 },
-  ]);
-  const state = backend.stateFor(conversationId);
-  const job = {
-    ticket: 'job', status: 'done', engine: 'opencode', configSource: 'conversation',
-    conversationId, conversationTitle: '会话甲', summary: '[SUCCESS] 完成', exitCode: 0,
-  };
-  let jobConfigCalls = 0;
-  const ui = card((name, args) => {
-    if (name === 'opencode_job_status') return job;
-    if (name === 'opencode_job_session_config') {
-      jobConfigCalls++;
-      assert.equal(args.ticket, 'job');
-      return { sessionToken: token, conversation: state, presets: [], language: 'zh-CN', pluginVersion: '5.2.0' };
-    }
-    return backend.handler(name, args);
-  });
-  await ui.open();
-  await settleUi();
-  assert.equal(ui.element('run-config-source').hidden, false);
-  assert.match(ui.element('run-config-source').textContent, /会话配置/);
-  assert.equal(ui.element('run-session-config').hidden, false);
-  assert.equal(ui.element('run-session-config').textContent, '调整本会话配置');
-
-  await ui.click('run-session-config');
-  await settleUi();
-  assert.equal(jobConfigCalls, 1);
-  assert.equal(ui.element('session-config-view').hidden, false);
-  assert.equal(ui.element('session-config-back').hidden, false);
-  assert.equal(ui.element('status-view').hidden, true);
-  assert.equal(ui.element('session-config-workspace').textContent, '关联工作区：C:\\项目A');
-
-  await ui.click('session-config-back');
-  await settleUi();
-  assert.equal(ui.element('session-config-view').hidden, true);
-  assert.equal(ui.element('status-view').hidden, false);
-  assert.equal(ui.element('session-config-back').hidden, true);
-  assert.equal(ui.element('run-config-source').hidden, false);
-
-  await ui.open(panelResult);
-  await settleUi();
-  assert.equal(ui.element('run-session-config').hidden, true);
-  assert.equal(ui.element('run-config-source').hidden, true);
-  await ui.teardown();
-
-  const ui2 = card((name) => {
-    if (name === 'opencode_job_status') {
-      return { ...job, configSource: 'project', conversationId: null, conversationTitle: '' };
-    }
-    return panelData(name);
-  });
-  await ui2.open();
-  await settleUi();
-  assert.equal(ui2.element('run-config-source').hidden, false);
-  assert.match(ui2.element('run-config-source').textContent, /项目配置/);
-  assert.equal(ui2.element('run-session-config').hidden, true);
-  await ui2.teardown();
-
-  const ui3 = card((name) => {
-    if (name === 'opencode_job_status') return { ...job, language: 'en' };
-    return panelData(name);
-  });
-  await ui3.open();
-  await settleUi();
-  assert.match(ui3.element('run-config-source').textContent, /^Config source: Conversation settings$/);
-  assert.equal(ui3.element('run-session-config').textContent, 'Adjust conversation settings');
-  await ui3.teardown();
+test('执行状态卡只展示配置来源，轮询时不读取会话设置或模型', async () => {
+  assert.doesNotMatch(template, /id="(?:run-session-config|run-quick-settings|session-quick-|session-config-back)/);
+  for (const [configSource, language, label] of [
+    ['conversation', 'zh-CN', '配置来源：会话配置'],
+    ['global', 'zh-CN', '配置来源：全局默认'],
+    ['project', 'en', 'Config source: Project settings'],
+  ]) {
+    const calls = [];
+    const ui = card((name) => {
+      calls.push(name);
+      return { ...running, engine: 'opencode', configSource, language,
+        ticket: 'job', conversationId: 'eeeeeeee-eeee-4eee-8eee-000000000001' };
+    });
+    await ui.open();
+    await ui.tick();
+    assert.deepEqual(calls, ['opencode_job_status', 'opencode_job_status']);
+    assert.equal(ui.element('run-config-source').textContent, label);
+    assert.equal(ui.element('session-config-view').hidden, true);
+    assert.equal(ui.element('status-view').hidden, false);
+    assert.equal(ui.element('stop-run').hidden, false);
+    await ui.teardown();
+  }
 });
 
 test('任务历史按会话筛选、展示会话与配置来源并跳转会话配置', async () => {
@@ -3269,7 +3242,7 @@ test('环境自检按会话运行、联动工作区、清空旧报告并跳转�
   await ui.teardown();
 });
 
-test('opencode_open_panel 支持 focusConversationId 定位与 aux_pane 最近活跃会话渐进增强', async () => {
+test('面板仅按明确的会话编号定位，无编号的侧栏不猜测最近活跃会话', async () => {
   const idA = '9a9a9a9a-9a9a-49a9-89a9-9a9a9a9a9a9a';
   const idB = '8b8b8b8b-8b8b-48b8-88b8-8b8b8b8b8b8b';
   const backend = conversationBackend([
@@ -3291,9 +3264,17 @@ test('opencode_open_panel 支持 focusConversationId 定位与 aux_pane 最近�
   await auxUi.open({ _meta: { opencodePanel: 'demo' } });
   await settleUi();
   assert.equal(auxUi.element('scope-conversation')['aria-pressed'], 'true');
+  assert.equal(auxUi.element('conversation-id').value, '');
+  assert.equal(auxUi.element('conversation-editor').hidden, true);
+  assert.equal(auxUi.element('conversation-picker').open, true);
+  assert.equal(auxUi.element('conversation-engine').disabled, true);
+  assert.ok(!backend.calls.some(c => c.args.action === 'read' && c.args.conversationId === idB));
+  assert.match(auxUi.element('conversation-target-meta').textContent, /\/bridge-session/);
+  await auxUi.element('conversation-list').items[0].listeners.click();
   assert.equal(auxUi.element('conversation-id').value, idB);
-  assert.equal(auxUi.element('conversation-editor').hidden, false);
-  assert.match(auxUi.element('conversation-workspace').textContent, /项目B/);
+  assert.equal(auxUi.element('conversation-target-kind').textContent, '已选会话');
+  assert.equal(auxUi.element('conversation-target-title').textContent, '最近会话');
+  assert.equal(auxUi.element('conversation-picker').open, false);
   await auxUi.teardown();
 
   const globalUi = card(backend.handler);
@@ -3303,4 +3284,77 @@ test('opencode_open_panel 支持 focusConversationId 定位与 aux_pane 最近�
   assert.equal(globalUi.element('global-settings').hidden, false);
   assert.equal(globalUi.element('conversation-settings').hidden, true);
   await globalUi.teardown();
+});
+
+test('同名同工作区的两个面板交叉修改，只写各自的会话，最近活跃顺序不影响目标', async () => {
+  const a = '11111111-1111-4111-8111-111111111111';
+  const b = '11111111-2222-4222-8222-222222222222';
+  const backend = conversationBackend([a, b].map((conversationId, i) => ({
+    conversationId, title: '同名会话', workspace: 'C:/same', updatedAt: i + 10,
+  })));
+  const left = card(backend.handler);
+  const right = card(backend.handler, { hostContext: { entrypoint: 'aux_pane', conversationId: b } });
+  await Promise.all([left.open({ _meta: { opencodePanel: 'left', focusConversationId: a } }),
+    right.open({ _meta: { opencodePanel: 'right' } })]);
+  await settleUi();
+  for (const [ui, id] of [[left, a], [right, b]]) {
+    assert.equal(ui.element('conversation-target-kind').textContent, '当前会话');
+    assert.ok(ui.element('conversation-target-meta').textContent.includes(id.slice(0, 8) + '…' + id.slice(-4)));
+    assert.ok(ui.element('conversation-target-meta').title.includes(id));
+    assert.equal(ui.element('conversation-picker').open, false);
+  }
+  left.element('conversation-engine').listeners.change({ target: { value: 'claude' } });
+  right.element('conversation-engine').listeners.change({ target: { value: 'dsh' } });
+  left.element('conversation-paused').checked = true;
+  left.element('conversation-paused').listeners.change();
+  await settleUi();
+  await right.click('conversation-refresh');
+  assert.equal(right.element('conversation-id').value, b);
+  assert.equal(backend.records.get(a).overrides.engine, 'claude');
+  assert.equal(backend.records.get(a).overrides.paused, true);
+  assert.equal(backend.records.get(b).overrides.engine, 'dsh');
+  assert.equal(backend.records.get(b).overrides.paused, null);
+  const writes = backend.calls.filter(c => c.name === 'opencode_conversation' && c.args.action === 'save');
+  assert.equal(writes.length, 3);
+  for (const { args } of writes) assert.equal(args.conversationId, args.panel === 'left' ? a : b);
+  await left.teardown();
+  await right.teardown();
+});
+
+test('窗口切换丢弃旧读取结果，缺失或冲突的会话编号保持未选择', async () => {
+  const a = '11111111-1111-4111-8111-111111111111';
+  const b = '22222222-2222-4222-8222-222222222222';
+  const backend = conversationBackend([a, b].map(conversationId => ({ conversationId, title: conversationId })));
+  let finish;
+  const ui = card((name, args) => {
+    if (args.action === 'read' && args.conversationId === a)
+      return new Promise(resolve => { finish = () => resolve(backend.stateFor(a)); });
+    return backend.handler(name, args);
+  }, { hostContext: { entrypoint: 'aux_pane', conversationId: a } });
+  await ui.open({ _meta: { opencodePanel: 'side' } });
+  await settleUi();
+  ui.hostChange({ conversationId: b });
+  await settleUi();
+  finish();
+  await settleUi();
+  assert.equal(ui.element('conversation-id').value, b);
+  ui.hostChange({ locale: 'en' });
+  assert.equal(ui.element('conversation-id').value, b);
+  ui.hostChange({ conversationId: null });
+  await settleUi();
+  assert.equal(ui.element('conversation-editor').hidden, true);
+  assert.equal(ui.element('conversation-id').value, '');
+  await ui.teardown();
+  const conflict = card(backend.handler, { hostContext: { conversationId: b } });
+  await conflict.open({ _meta: { opencodePanel: 'other', focusConversationId: a } });
+  await settleUi();
+  assert.equal(conflict.element('conversation-editor').hidden, true);
+  assert.equal(conflict.element('conversation-picker').open, true);
+  await conflict.teardown();
+  const wrong = card((name, args) => args.action === 'read' ? backend.stateFor(b) : backend.handler(name, args));
+  await wrong.open({ _meta: { opencodePanel: 'wrong', focusConversationId: a } });
+  await settleUi();
+  assert.equal(wrong.element('conversation-editor').hidden, true);
+  assert.match(wrong.element('conversation-note').textContent, /编号不匹配/);
+  await wrong.teardown();
 });

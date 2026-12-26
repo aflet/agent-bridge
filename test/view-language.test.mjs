@@ -323,7 +323,7 @@ test('会话配置自动保存后切换语言保留当前状态，且切语言�
     assert.equal(get('conversation-name').textContent, '中文模型');
     assert.equal(get('conversation-engine').value, 'dsh');
     assert.equal(get('conversation-engine-inherit').textContent,
-      (language === 'en' ? 'Inherit · ' : '继承上级 · ') + 'OpenCode');
+      (language === 'en' ? 'Inherit · ' : '改为继承上级 · ') + 'OpenCode');
     assert.equal(get('conversation-engine-tip-title').textContent, language === 'en' ? 'Split up the work' : '分工协作');
     assert.match(get('conversation-engine-tip-body').textContent, language === 'en' ? /Agent teams/ : /智能体团队协作/);
     assert.equal(get('conversation-dsh-model').value, 'demo/route/flash');
