@@ -33,6 +33,50 @@ export function environmentProbe(command) {
   return Boolean(paths && literalList(paths[1], browser));
 }
 
+// Match complete PowerShell statements without evaluating expressions.
+const testFolder = /^Test-Path +-LiteralPath +('[^']+'|"[^"]+")(?: +-PathType +Container)?$/i;
+const listFolder = /^Get-ChildItem +-LiteralPath +('[^']+'|"[^"]+")(?: +-Name(?: +-Force)?| +-Force +-Name|(?: +-Force)? *\| *Select-Object +(?:(?:-ExpandProperty|-Property) +)?Name)$/i;
+const conditional = /^if *\( *(Test-Path [^;{}]+)\) *\{ *(?:(?:'DIR_EXISTS'|"DIR_EXISTS") *; *)?(Get-ChildItem [^;{}]+);? *\} *(?:else *\{ *(?:'DIR_MISSING'|"DIR_MISSING") *;? *\})? *(?=;|$)/i;
+// The worker supplies both temporary paths for this job.
+const taskTemp = /^(?:Write-Output +)?(?:(['"])(OPENCODE_TASK_TEMP|TEMP)=\1 *\+ *\$env:\2|\$env:(?:OPENCODE_TASK_TEMP|TEMP))$/i;
+
+function workspaceLiteral(statement, pattern, workspace) {
+  const quoted = pattern.exec(statement)?.[1];
+  if (!quoted) return false;
+  const value = quoted.slice(1, -1);
+  // Literal absolute paths only, including spaces and non-ASCII names.
+  // Exclude interpolation, smart quotes, escapes and shell metacharacters.
+  return /^[a-z]:[\\/][\p{L}\p{M}\p{Nd} ._()\\/-]+$/iu.test(value) &&
+    !value.split(/[\\/]/).some(part => part === '.' || part === '..') &&
+    samePath(value, workspace);
+}
+
+function workspaceProbe(command, workspace) {
+  if (command.length > 4096 || /[\p{Cc}\p{Cf}]|[^\S ]/u.test(command)) return false;
+  let rest = command.trim();
+  if (!rest) return false;
+  while (rest) {
+    // The only permitted control flow checks and lists the same workspace.
+    // Validate both literals, including a branch that would not run today.
+    const branch = conditional.exec(rest);
+    if (branch) {
+      if (!workspaceLiteral(branch[1].trim(), testFolder, workspace) ||
+          !workspaceLiteral(branch[2].trim(), listFolder, workspace)) return false;
+      rest = rest.slice(branch[0].length);
+    } else {
+      const end = rest.indexOf(';');
+      const statement = (end < 0 ? rest : rest.slice(0, end)).trim();
+      const lookup = /^(?:Get-Command|Test-Path) /i.test(statement) && environmentProbe(statement);
+      if (!lookup && !taskTemp.test(statement) && !workspaceLiteral(statement, testFolder, workspace) &&
+          !workspaceLiteral(statement, listFolder, workspace)) return false;
+      rest = end < 0 ? '' : rest.slice(end);
+    }
+    if (!rest) return true;
+    rest = rest.slice(1).trimStart(); // Consume the matched semicolon.
+  }
+  return true;
+}
+
 // These operations still require explicit consent before reuse. Match the
 // whole single command, in one project, for one executor and shell only.
 const repeatable = /^(?:Get-Location|Get-Date|pwd|git (?:status(?: --short| --porcelain)?|diff(?: --stat| --name-only| --check)?|rev-parse --show-toplevel)|(?:npm|pnpm|yarn) (?:test|run (?:build|test|lint|typecheck|check))|cargo (?:check|test|build)|go test \.\/\.\.\.|dotnet (?:build|test))$/;
@@ -49,5 +93,8 @@ export function commandPolicy(call, job, command) {
   const tool = typeof name === 'string' && name.toLowerCase();
   if (!['powershell', 'pwsh', 'shell', 'bash'].includes(tool)) return;
   if (environmentProbe(command)) return { automatic: true };
+  const powershell = tool === 'powershell' || tool === 'pwsh' ||
+    (process.platform === 'win32' && job.engine === 'opencode' && tool === 'shell');
+  if (powershell && workspaceProbe(command, job.workspace)) return { automatic: true };
   if (repeatable.test(command)) return { kind: 'execute', value: command, engine: job.engine, tool };
 }

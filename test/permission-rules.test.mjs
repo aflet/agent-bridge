@@ -49,14 +49,36 @@ function session(s, engine, permissionMode = 'smart', workspace = s.workspace) {
   return { job, invoke };
 }
 
+function shellFor(engine, workspace) {
+  return command => engine === 'dsh'
+    ? { kind: 'other', title: 'pwsh', rawInput: { command } }
+    : engine === 'claude'
+      ? { kind: 'execute', title: command, _meta: { claudeCode: { toolName: 'PowerShell' } }, rawInput: { command } }
+      : { kind: 'execute', name: 'shell', title: command, locations: [{ path: workspace }], rawInput: { command, cwd: workspace } };
+}
+
+const workspaceProbe = dir => `if (Test-Path -LiteralPath '${dir}') { 'DIR_EXISTS'; Get-ChildItem -LiteralPath '${dir}' -Force | Select-Object -ExpandProperty Name } else { 'DIR_MISSING' }; 'OPENCODE_TASK_TEMP=' + $env:OPENCODE_TASK_TEMP; 'TEMP=' + $env:TEMP`;
+
 for (const engine of ['opencode', 'dsh', 'claude']) {
+  test(engine + ' 仅智能模式自动通过当前目录文件名和临时目录变量的组合查询', windows, async t => {
+    const s = scenario(t);
+    const shell = shellFor(engine, s.workspace);
+    const command = workspaceProbe(s.workspace);
+    const { invoke } = session(s, engine);
+    assert.equal(await invoke(shell(command)), 'allow_once');
+    assert.equal(await session(s, engine, 'ask').invoke(shell(command), 'once'), 'allow_once');
+    assert.equal(await session(s, engine, 'strict').invoke(shell(command)), 'reject_once');
+    assert.equal(await invoke(shell(workspaceProbe(s.newWorkspace())), 'deny'), 'reject_once');
+    assert.equal(await invoke(shell(command + '; Remove-Item file'), 'deny'), 'reject_once');
+    const expanded = shell(command);
+    expanded.rawInput.sandbox_permissions = 'danger-full-access';
+    assert.equal(await invoke(expanded, 'deny'), 'reject_once');
+    assert.deepEqual(listRules(s.data), []);
+  });
+
   test(engine + ' 智能识别环境探测，按命令、项目和执行器复用，可撤销，拒绝优先', windows, async t => {
     const s = scenario(t);
-    const shell = command => engine === 'dsh'
-      ? { kind: 'other', title: 'pwsh', rawInput: { command } }
-      : engine === 'claude'
-        ? { kind: 'execute', title: command, _meta: { claudeCode: { toolName: 'PowerShell' } }, rawInput: { command } }
-        : { kind: 'execute', name: 'shell', title: command, locations: [{ path: s.workspace }], rawInput: { command, cwd: s.workspace } };
+    const shell = shellFor(engine, s.workspace);
     const { invoke } = session(s, engine);
     assert.equal(await invoke(shell('Get-Command python')), 'allow_once');
     const status = shell('git status --short');
@@ -87,6 +109,52 @@ for (const engine of ['opencode', 'dsh', 'claude']) {
     assert.equal(await next.invoke(escalation, 'deny'), 'reject_once');
   });
 }
+
+test('独立目录查询和组合探测仅允许固定命令、当前目录和任务临时变量', windows, t => {
+  const s = scenario(t);
+  const { workspace } = s;
+  const job = { workspace, engine: 'opencode' };
+  const shell = shellFor(job.engine, workspace);
+  const check = `Test-Path -LiteralPath '${workspace}' -PathType Container`;
+  const list = `Get-ChildItem -LiteralPath '${workspace}' -Force -Name`;
+  const queries = [check, list, 'Get-Command python', '$env:TEMP', 'Write-Output $env:OPENCODE_TASK_TEMP'];
+  const combined = queries.join('; ');
+  for (const command of [...queries, combined]) {
+    assert.equal(commandPolicy(shell(command), job, command)?.automatic, true, command);
+  }
+  for (const command of [
+    combined.replace(list, list.replace(workspace, s.newWorkspace())),
+    combined.replace('python', '$(Get-Date)'),
+    combined.replace('Get-Command python', 'which python'),
+    combined.replace(' -Name', ''),
+    combined.replace('$env:TEMP', '$env:TEMP; $env:USERPROFILE'),
+    combined + '; python build_99.py',
+    list + ' | Set-Content listing.txt',
+  ]) assert.equal(commandPolicy(shell(command), job, command), undefined, command);
+});
+
+test('目录探测逐条核对两个路径、变量、管道和工具，越界或混入其他操作不可自动授权', windows, t => {
+  const s = scenario(t);
+  const { workspace } = s;
+  const job = { workspace, engine: 'claude' };
+  const shell = shellFor(job.engine, workspace);
+  const command = workspaceProbe(workspace);
+  const external = s.newWorkspace();
+  const junction = path.join(workspace, 'outside');
+  fs.symlinkSync(external, junction, 'junction');
+  for (const unsafe of [
+    command.replace(workspace, external),
+    command.replace(`Get-ChildItem -LiteralPath '${workspace}'`, `Get-ChildItem -LiteralPath '${external}'`),
+    workspaceProbe(workspace + '\\..'), workspaceProbe(junction),
+    command.replace(`'${workspace}'`, `"${workspace}$(Get-Date)"`),
+    command.replace('-Force', '-Recurse -Force'),
+    command.replace('Select-Object', 'Out-File names; Select-Object'),
+    command.replace("'DIR_MISSING'", "'DIR_MISSING'; npm install"),
+    command.replace('$env:TEMP', '$env:PATH'),
+    command + ' > listing.txt', command + '\nGet-Content file',
+  ]) assert.equal(commandPolicy(shell(unsafe), job, unsafe), undefined, unsafe);
+  assert.equal(commandPolicy({ kind: 'execute', name: 'bash', rawInput: { command } }, job, command), undefined);
+});
 
 test('智能模式仅自动新建任务自己的临时脚本及已确认交付文件，不授权运行、覆盖或跨任务访问', windows, async t => {
   const s = scenario(t);

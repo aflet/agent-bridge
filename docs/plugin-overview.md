@@ -1,4 +1,4 @@
-## Agent Bridge v5.5.0
+## Agent Bridge v5.5.1
 
 Antigravity 规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 执行，结果回到原会话。跨目录交付时，卡片分开显示只读输入和交付位置。核对后点「确认执行」。智能授权可按项目记住选定的读取权限和特定命令，随时在「设置 → 授权管理」撤销。
 
