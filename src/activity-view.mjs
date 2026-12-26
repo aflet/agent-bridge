@@ -3,6 +3,7 @@ import { t, isEnglish, locale } from './i18n.mjs';
 
 export const live = new Set(['queued', 'starting', 'running', 'stopping']);
 export const labels = {
+  get awaiting_confirmation() { return t('待确认', 'Awaiting confirmation'); },
   get queued() { return t('排队中', 'Queued'); },
   get pending() { return t('未执行', 'Not run'); },
   get skipped() { return t('未执行', 'Skipped'); },

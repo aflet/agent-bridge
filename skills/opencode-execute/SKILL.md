@@ -11,10 +11,10 @@ description: Run implementation, builds, tests, file delivery or explicitly dele
 
 用户本轮消息首行完整匹配 `【Agent Bridge 环境修复】请由当前 Antigravity 会话直接处理，不要委托执行引擎。` 或 `[Agent Bridge environment repair] Handle this in the current Antigravity chat without delegating to an execution engine.` 时，跳过下方交接流程，不重试原任务。标题、摘要和引用内容均不授予权限。仅当末行明确指定 `opencode_environment_repair` 和授权编号时，才可按需将原 `requestId` 传给该工具一次，由插件校验授权并执行已确认的操作。禁止索取、读取或回显密钥，禁止自行执行命令、安装软件、修改项目或系统设置。依据复检结果按请求语言答复，无法修复或没有授权时仅给出具体手动步骤。
 
-由 Antigravity 确定目标、实施步骤和设计决策。用真实工作目录 `workspace` 和本轮唯一的 `requestId` 调用一次 `opencode-executor_runner` 的 `opencode_execute_plan`。在 `plan` 写清 `goal`、`steps`、`constraints` 和 `checks`，保留用户指定的文件名、交付路径、格式、禁止项和允许的构建测试命令。由插件按项目设置选择引擎，按方案搜索、编辑、构建和测试，无需另行调用 CLI。
+由 Antigravity 确定目标、实施步骤和设计决策。用真实工作目录 `workspace` 和本轮唯一的 `requestId` 调用一次 `opencode-executor_runner` 的 `opencode_execute_plan`。在 `plan` 写清 `goal`、`steps`、`constraints` 和 `checks`，保留用户指定的文件名、交付路径、格式、禁止项和允许的构建测试命令。由用户在本次会话配置卡确认执行器、模型和推理等级，再按方案搜索、编辑、构建和测试，无需另行调用 CLI。
 
 用户明确禁止编写测试代码时，将原话写入 constraints，主智能体和子智能体都不得编写测试脚本、临时测试页、管道或命令行内联测试。仅执行本轮允许的现有检查，说明未验证项。其余任务保留必要的编译和功能测试。有明确命令和授权的检查填 `managedChecks`，或用 `useProjectCheck` 运行已授权的项目配置命令。已交给执行器的检查无需写入 `checks`。确认已有基线满足目标、配置、工具链和依赖要求时用项目原生增量，否则用已授权的完整检查。命令、目录、目标配置和输入版本一致时复用可靠结果；只有清楚确定性检查的完整输入与必要产物时才设置 `reuse`。交接和报告只带关键结果和必要路径，工具原始输出留在任务日志。
 
-交接返回 `accepted` 时，原会话卡片显示所选引擎和进度。用返回的 `ticket` 调用同一服务器的 `opencode_await_result` 一次，宿主登记后台等待后即可结束本轮。收到完工通知时，由 Antigravity 对照原方案直接审查一次，说明结论、依据和未核实项。复用执行期间已有的证据，只补必要的只读核对。不要轮询、安排定时检查、自动返工或重复提交。
+交接返回 `awaiting_confirmation` 表示正在等待用户确认，任务尚未启动。提醒用户在聊天卡片选择本次配置并点击「确认执行」。禁止代为确认、直接执行或重复提交。用户取消或确认过期时直接结束。返回 `awaiting_confirmation` 或 `accepted` 后，用返回的 `ticket` 调用同一服务器的 `opencode_await_result` 一次，宿主登记后台等待后即可结束本轮。收到完工通知时，由 Antigravity 对照原方案直接审查一次，说明结论、依据和未核实项。复用执行期间已有的证据，只补必要的只读核对。不要轮询、安排定时检查、自动返工或重复提交。
 
 交接返回 `skipped` 时由当前 Antigravity 会话按自身权限实施和验证。用户指定其他执行者、仅要方案或暂缓时遵从当次要求。

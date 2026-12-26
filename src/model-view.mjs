@@ -7,7 +7,7 @@ const levelNames = new Map([
   ['high', '高'], ['xhigh', '超高'], ['max', '最大'], ['thinking', '思考'],
 ]);
 
-function levelLabel(id) {
+export function levelLabel(id) {
   return !isEnglish() && levelNames.has(id) ? levelNames.get(id) + '（' + id + '）' : id;
 }
 

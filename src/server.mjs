@@ -10,6 +10,7 @@ import { listClaudeModels } from './acp.mjs';
 import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
 import { conversationStore } from './conversations.mjs';
+import { executionChoices, executionSelection } from './execution-choice.mjs';
 import { presetStore, presetToConversationOverrides } from './presets.mjs';
 import { cleanupJob, processIsRunning, loadJob as readJob, readJson, writeJson } from './jobs.mjs';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +41,7 @@ const server = new McpServer(serverInfo);
 let cards;
 const dataRoot = process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA) : path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'opencode-executor');
 const jobsRoot = path.join(dataRoot, 'jobs');
+const choices = executionChoices(dataRoot, jobsRoot);
 const preferencesFile = path.join(dataRoot, 'preferences.json');
 const languageFile = path.join(dataRoot, 'language.json');
 function uiLanguage() {
@@ -66,6 +68,7 @@ const ticketSchema = z.uuid();
 const plannedRequest = {
   workspace: z.string().trim().min(1),
   requestId: z.string().trim().min(1).max(128),
+  conversationId: z.uuid().toLowerCase().optional(),
 };
 const workerLease = 30_000;
 const engineSchema = z.enum(engineIds);
@@ -282,14 +285,15 @@ function configuredOutputDirectory() {
 }
 
 // Optional client idempotency keys survive MCP reconnects. A new request has its own stop target.
-function jobTicket({ requestId, workspace, plan, model, dshModel, claudeModel, outputDirectory, reviewOwner, engine }) {
+function jobTicket({ requestId, workspace, plan, model, dshModel, claudeModel, outputDirectory, reviewOwner, engine, conversationId }) {
   if (!requestId) return randomUUID();
-  if (reviewOwner === 'antigravity') return stableTicket([reviewOwner, requestId, workspace.toLowerCase()]);
-  if (isDeliveryRequestId(requestId)) return stableTicket([requestId, workspace.toLowerCase()]);
+  const scope = conversationId ? [conversationId.toLowerCase()] : [];
+  if (reviewOwner === 'antigravity') return stableTicket([reviewOwner, requestId, workspace.toLowerCase(), ...scope]);
+  if (isDeliveryRequestId(requestId)) return stableTicket([requestId, workspace.toLowerCase(), ...scope]);
   const selected = dshModel || claudeModel || model;
   const fields = [requestId, workspace.toLowerCase(), plan, selected, outputDirectory];
   if (engine !== 'opencode') fields.push(engine);
-  return stableTicket(fields);
+  return stableTicket([...fields, ...scope]);
 }
 
 function stableTicket(fields) {
@@ -396,7 +400,7 @@ function createJob(ticket, task) {
   const createdAt = Date.now();
   writeJson(path.join(directory, 'task.json'), {
     workspace, outputDirectory, engine, maxOutputTokens, plan, spec, createdAt, retryOf, conversationId,
-    configSource: ['conversation', 'project', 'global'].includes(configSource) ? configSource : 'global',
+    configSource: ['once', 'conversation', 'project', 'global'].includes(configSource) ? configSource : 'global',
     pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
     ...engineOptions(engine, task),
@@ -508,7 +512,7 @@ function jobStatus(job, { includeResult = false } = {}) {
   if (job.maxOutputTokens != null) update.maxOutputTokens = job.maxOutputTokens;
   Object.assign(update, engineOptions(job.engine, job));
   const display = conversationDisplay(job.conversationId, job.workspace, handoffPlan(job));
-  update.configSource = ['conversation', 'project', 'global'].includes(job.configSource) ? job.configSource : 'global';
+  update.configSource = ['once', 'conversation', 'project', 'global'].includes(job.configSource) ? job.configSource : 'global';
   update.conversationId = display.conversationId;
   update.conversationTitle = display.conversationTitle;
   if (job.handoffSource) update.handoffSource = job.handoffSource;
@@ -537,6 +541,7 @@ function jobStatus(job, { includeResult = false } = {}) {
     if (existsSync(path.join(jobsRoot, next, 'task.json'))) update.retryTicket = next;
     else if (handoffPlan(job).trim()) {
       update.canRetry = true;
+      update.confirmRetry = true;
       // Old hosts silently ignore unknown arguments. Advertise the switch
       // on the live status rather than guessing support from the task version.
       update.retryEngines = engineIds.filter(id => id !== job.engine);
@@ -738,13 +743,16 @@ registerAppTool(server, 'opencode_list_models', {
   description: 'List local model names, providers and IDs for an engine. Defaults to OpenCode and its effort levels.',
   inputSchema: {
     panel: ticketSchema.optional(), sessionToken: ticketSchema.optional(),
+    choice: z.object({ ticket: ticketSchema, token: ticketSchema }).optional(),
     engine: z.enum(Object.keys(catalogs)).optional(), claudeModel: claudeModelSchema,
     workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional(),
   },
   annotations: { readOnlyHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(async ({ panel, sessionToken, engine = 'opencode', claudeModel, workspace, refresh }) => {
-  if (sessionToken) {
+}, handle(async ({ panel, sessionToken, choice, engine = 'opencode', claudeModel, workspace, refresh }) => {
+  if (choice) {
+    workspace = choices.requirePending(choice.ticket, choice.token).task.workspace;
+  } else if (sessionToken) {
     const binding = requireSessionToken(sessionToken);
     if (workspace !== undefined && (!binding.workspace || !sameWorkspace(workspace, binding.workspace))) {
       throw new Error('会话配置授权不能用于其他工作区。');
@@ -1250,60 +1258,135 @@ registerAppTool(server, 'opencode_log_policy', {
   return respond('日志自动清理', { structuredContent: await logs.configure(days) });
 }));
 
+function sameSelection(a, b) {
+  return a && b && a.engine === b.engine && a.model === b.model && a.effort === b.effort;
+}
+
+function choiceOptions(project, conversation, previous, requestedEngine) {
+  const { overrides, global } = project;
+  const defaults = Object.fromEntries(engineIds.map(engine => [engine, executionSelection({
+    engine, model: overrides.model ?? global.model, ...engineOptions(engine, overrides, global),
+  })]));
+  return {
+    engine: requestedEngine ?? project.effective.engine, source: project.configSource, defaults,
+    ...(conversation?.saved && { saved: executionSelection(conversation.effective) }),
+    ...(previous && { previous: executionSelection(previous) }),
+  };
+}
+
+function choiceStatus(record) {
+  const { ticket, token, task, options, engine, expiresAt, status } = record;
+  if (status !== 'awaiting_confirmation') {
+    const cancelled = status === 'cancelled';
+    const problem = uiLanguage() === 'en'
+      ? (cancelled ? 'Cancelled. No task was started.' : 'Confirmation expired. No task was started.')
+      : (cancelled ? '已取消本次执行，任务未启动。' : '确认已过期，任务未启动。');
+    return { ticket, engine, status: 'stopped', cancelledBeforeStart: true, problem, language: uiLanguage() };
+  }
+  return { ticket, status, language: uiLanguage(), engine, plan: planForDisplay(task.plan),
+    choice: { ...options, token, expiresAt, workspace: task.workspace, conversationId: task.conversationId,
+      goal: task.plan.split('\n', 1)[0].slice(0, 240) } };
+}
+
+function pendingReceipt(record) {
+  const { ticket, status } = record;
+  const message = status === 'awaiting_confirmation'
+    ? '请在「本次会话配置」卡片选择执行器、模型和推理等级，点击「确认执行」后才会启动。'
+    : choiceStatus(record).problem;
+  const text = message + ' 委托编号 ' + ticket + '。请调用一次 opencode_await_result 等待结果，不要自行执行、确认或重复委托。';
+  return { ...handoffResult(text, ticket), structuredContent: {
+    ticket, status: status === 'awaiting_confirmation' ? status : 'cancelled', message: text,
+  } };
+}
+
 registerAppTool(server, 'opencode_job_retry', {
-  description: 'Retry a failed task with its original plan and settings, or choose another engine for this attempt using its project or global settings.',
+  description: 'Prepare a one-time execution choice before retrying a failed task. Preserve its original plan and output folder.',
   inputSchema: { ticket: ticketSchema, engine: engineSchema.optional() },
-  annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(async ({ ticket, engine: requestedEngine }) => {
+}, handle(async ({ ticket, engine }) => {
   const previous = loadJob(ticket);
   if (!['failed', 'startup_failed'].includes(readState(previous).status) || !existsSync(previous.result)) {
     throw new Error('只能重试启动失败或执行失败的任务。');
   }
-  const engine = requestedEngine ?? previous.engine;
   const next = retryTicket(ticket);
-  let created = false;
-  if (!existsSync(path.join(jobsRoot, next))) {
+  if (!choices.started(next)) {
     const workspace = localDirectory(previous.workspace);
-    const project = projects.get(workspace, { engine });
+    const project = projects.get(workspace);
     if (!project.global.enabled) throw new Error('Orchestrator模式已关闭。请在执行器设置中开启后重试。');
     if (project.overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
     const conversationId = typeof previous.conversationId === 'string' && uuidPattern.test(previous.conversationId)
-      ? previous.conversationId.toLowerCase() : '';
+      ? previous.conversationId.toLowerCase() : undefined;
     const plan = handoffPlan(previous);
     if (conversationId) syncConversationSession(conversationId, workspace, plan);
     if (!plan.trim()) throw new Error('未找到原始交接方案，请重新委托。');
     const conversation = conversationId ? conversations.get(conversationId, { workspace, engine }) : null;
-    if (conversation?.overrides?.paused === true) {
-      throw new Error('当前会话已暂停委托，请在会话配置中恢复后重试。');
-    }
-    const base = conversation ? conversation.effective : project.effective;
-    const configSource = engine === previous.engine
-      ? (['conversation', 'project', 'global'].includes(previous.configSource) ? previous.configSource
-        : conversation ? conversation.configSource : project.configSource || (project.saved ? 'project' : 'global'))
-      : (conversation ? conversation.configSource : project.configSource || (project.saved ? 'project' : 'global'));
-    // Only the model and engine-specific options follow the explicit switch.
-    // Never pick up a newly configured output path or additional commands.
-    const selection = engine === previous.engine ? previous : base;
-    const model = engine === 'opencode' ? modelSchema.parse(selection.model ?? '') : '';
+    if (conversation?.overrides?.paused === true) throw new Error('当前会话已暂停委托，请在会话配置中恢复后重试。');
     const outputDirectory = path.resolve(workspace, previous.outputDirectory || defaultOutputDirectory);
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
-    const task = { workspace, plan, engine, model, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId: previous.conversationId,
-      configSource,
-      maxOutputTokens: tokenCount.parse(selection.maxOutputTokens ?? base.maxOutputTokens),
-      ...(engine === 'dsh' && harnessOptions(storedHarness.parse(selection))),
-      ...(engine === 'claude' && claudeSchema.parse(selection)),
+    const task = { workspace, plan, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId,
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
-    created = createJob(next, task);
-    if (created) startWorker(loadJob(next));
+    const record = await choices.prepare(next, task, choiceOptions(project, conversation, previous, engine));
+    if (record) return respond('等待确认重试', { structuredContent: choiceStatus(record) });
   }
-  await confirmHandoff(next);
   const item = historyItem(next);
-  if (item.engine !== engine) {
+  if (item.engine !== (engine ?? previous.engine)) {
     throw new Error('此任务已用 ' + engineName(item.engine) + ' 重试，请在任务历史中查看重试记录。');
   }
-  return respond('重试任务', { structuredContent: { ticket: next, created, ...item } });
+  return respond('重试任务', { structuredContent: { ticket: next, created: false, ...item } });
+}));
+
+const selectionSchema = z.object({
+  engine: engineSchema, model: z.string().max(512), effort: z.string().max(128),
+}).strict();
+
+function selectedOptions({ engine, model, effort }) {
+  if (engine === 'dsh') return harnessSchema.parse({ dshModel: model, dshEffort: effort || undefined });
+  if (engine === 'claude') return claudeSchema.parse({ claudeModel: model || undefined, claudeEffort: effort || undefined });
+  if (model.includes('#') || (!model && effort)) throw new Error('请先选择有效的 OpenCode 模型。');
+  return { model: modelSchema.parse(model + (effort ? '#' + effort : '')) };
+}
+
+function launchChoice({ ticket, task, options }, selection) {
+  const { engine } = selection;
+  const { workspace, conversationId, retryOf } = task;
+  if (localDirectory(workspace).toLowerCase() !== workspace.toLowerCase()) throw new Error('工作区路径已变更，请重新委托。');
+  const project = projects.get(workspace, { engine });
+  const conversation = conversationId ? conversations.get(conversationId, { workspace, engine }) : null;
+  const config = conversation?.effective ?? project.effective;
+  if (!config.enabled) throw new Error('当前已关闭或暂停委托，任务没有启动。');
+  // A retry keeps the original output path and commands, even if settings changed in the meantime.
+  const previous = retryOf && loadJob(retryOf);
+  const base = previous?.engine === engine ? previous : config;
+  const configSource = sameSelection(selection, options.defaults[options.engine]) ? options.source
+    : sameSelection(selection, options.saved) ? 'conversation' : 'once';
+  const created = createJob(ticket, { ...task, engine, configSource,
+    maxOutputTokens: tokenCount.parse(base.maxOutputTokens ?? config.maxOutputTokens),
+    ...(engine === 'dsh' && { dshTeam: storedTeam.parse(base.dshTeam) }),
+    ...selectedOptions(selection) });
+  if (created) startWorker(loadJob(ticket));
+  return { ticket, created, retryOf, reviewOwner: task.reviewOwner };
+}
+
+registerAppTool(server, 'opencode_execution_choice', {
+  description: 'Apply a one-time choice from this task card or cancel it without running any task.',
+  inputSchema: { ticket: ticketSchema, token: ticketSchema, action: z.enum(['confirm', 'cancel']), selection: selectionSchema.optional() },
+  annotations: { destructiveHint: false, openWorldHint: true },
+  _meta: appOnly,
+}, handle(async ({ ticket, token, action, selection }) => {
+  if (action === 'confirm' && !selection) throw new Error('请选择本次执行配置。');
+  const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection) : null);
+  if (action === 'cancel') return respond('已取消本次执行', { structuredContent: choiceStatus(result) });
+  if (result.retryOf) {
+    await confirmHandoff(ticket);
+    return respond('重试任务', { structuredContent: { ticket, created: result.created, ...historyItem(ticket) } });
+  }
+  if (!result.reviewOwner) {
+    const reply = await confirmHandoff(ticket);
+    return { ...reply, structuredContent: { ticket, status: 'accepted', engine: selection.engine } };
+  }
+  return acceptedReceipt(ticket);
 }));
 
 function conversationStatus(job) {
@@ -1322,9 +1405,11 @@ registerAppTool(server, 'opencode_job_status', {
 }, handle(({ ticket, execution }) => {
   if (!ticket && !execution) throw new Error('缺少任务编号或委托标识。');
   const id = ticket ?? jobTicket({
-    workspace: localDirectory(execution.workspace), requestId: execution.requestId, reviewOwner: 'antigravity',
+    workspace: localDirectory(execution.workspace), requestId: execution.requestId, conversationId: execution.conversationId, reviewOwner: 'antigravity',
   });
   const directory = path.join(jobsRoot, id);
+  const pending = choices.read(id);
+  if (pending && !choices.started(id)) return respond('本次会话配置', { structuredContent: choiceStatus(pending) });
   if (!ticket && !existsSync(path.join(directory, 'decision'))) {
     return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting', language: uiLanguage() } });
   }
@@ -1361,14 +1446,15 @@ const handoffSchema = z.object({
   plan: z.string().trim().min(1).describe('简述目标、交付和限制。每项写一行「验收：条件」。可直接核对时用 文件=路径、产物数=N、包含=路径 | 原文、不含=路径 | 原文、命令=原命令。只用已授权的命令，路径相对工作目录，@ 指唯一产物。'),
 });
 
-function dispatchHandoff({ workspace, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
+async function dispatchHandoff({ workspace, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
   const conversation = typeof conversationId === 'string' && uuidPattern.test(conversationId)
     ? conversationId.toLowerCase() : '';
   const planned = reviewOwner && localDirectory(workspace);
-  if (conversation) syncConversationSession(conversation, planned || workspace, plan);
   if (planned) {
-    const ticket = jobTicket({ workspace: planned, requestId, reviewOwner });
-    if (existsSync(path.join(jobsRoot, ticket, 'decision'))) return { ticket };
+    const ticket = jobTicket({ workspace: planned, requestId, reviewOwner, conversationId: conversation });
+    if (choices.started(ticket)) return { ticket };
+    const pending = choices.read(ticket);
+    if (pending && pending.status !== 'awaiting_confirmation') return { ticket, pending };
   }
   if (!autoExecute()) return { message: 'Orchestrator模式已关闭。请由当前 Antigravity 会话按自身权限直接完成任务和验证，完成后汇报结果。' };
   const absolute = planned || localDirectory(workspace);
@@ -1377,11 +1463,8 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
   if (conversationState?.overrides?.paused === true) {
     return { message: '当前会话已暂停委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
   }
-  const projectState = conversationState ? null : projects.get(absolute);
-  const config = conversationState ? conversationState.effective : projectState.effective;
-  const configSource = conversationState
-    ? conversationState.configSource
-    : projectState.configSource || (projectState.saved ? 'project' : 'global');
+  const projectState = projects.get(absolute);
+  const config = conversationState?.effective ?? projectState.effective;
   if (!config.enabled) return { message: '该项目已暂停委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
   const fileDelivery = isDeliveryRequestId(requestId);
   let outputDirectory = path.resolve(absolute, config.outputDirectory || defaultOutputDirectory);
@@ -1395,28 +1478,23 @@ function dispatchHandoff({ workspace, plan, requestId, conversationId, managedCh
       ...(managedChecks ?? []), { name: '项目检查', ...config.verifier },
     ]);
   }
-  const task = { workspace: absolute, plan, engine: config.engine, model: config.model, outputDirectory, requestId, verifier: config.verifier,
-    conversationId: conversation || conversationId, configSource,
-    maxOutputTokens: config.maxOutputTokens,
-    ...engineOptions(config.engine, config),
+  const task = { workspace: absolute, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
     fileDelivery, handoffSource, reviewOwner, managedChecks };
-  const ticket = jobTicket(task);
-  const created = createJob(ticket, task);
-  if (created) {
-    startWorker(loadJob(ticket));
-    cards?.handoff(ticket);
-  }
-  return { ticket, created };
+  const ticket = jobTicket({ ...task, requestId, engine: config.engine, model: config.model, ...engineOptions(config.engine, config) });
+  const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState));
+  if (pending?.status === 'awaiting_confirmation') cards?.handoff(ticket);
+  return { ticket, pending };
 }
 
 registerAppTool(server, 'opencode_delegate', {
-  title: 'Run with the selected engine',
-  description: 'Route implementation and file delivery to the selected engine when enabled. When disabled, Antigravity handles the task directly.',
+  title: 'Choose the engine for this task',
+  description: 'Prepare a one-time execution choice for the user before delegating the task.',
   inputSchema: handoffSchema.shape,
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: appOnly,
 }, handle(async (args) => {
-  const { ticket, message } = dispatchHandoff(args, 'delegate');
+  const { ticket, message, pending } = await dispatchHandoff(args, 'delegate');
+  if (pending) return pendingReceipt(pending);
   return ticket ? confirmHandoff(ticket) : handoffResult(message);
 }));
 
@@ -1530,22 +1608,27 @@ function executionResult(job, state) {
 
 registerAppTool(server, 'opencode_execute_plan', {
   title: 'Orchestrator mode · Hand off plan',
-  description: 'Delegate implementation, builds, tests, file delivery or explicitly requested background work. Handle read-only searches, analysis and reviews directly in Antigravity, even across many files. If accepted, call opencode_await_result once with the returned ticket. If skipped, handle the task in this chat.',
+  description: 'Delegate implementation, builds, tests, file delivery or explicitly requested background work. Handle read-only searches, analysis and reviews directly in Antigravity, even across many files. When awaiting_confirmation or accepted, call opencode_await_result once with the ticket. Only the user may confirm on the card. Never implement or resubmit while pending or cancelled. Only if skipped, handle the task in this chat.',
   inputSchema: executionPlanSchema.shape,
-  outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['accepted', 'skipped']), message: z.string() },
+  outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['awaiting_confirmation', 'accepted', 'skipped', 'cancelled']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: { ui: { resourceUri: uri, visibility: ['model'] } },
-}, handle((args) => {
-  const { ticket, message } = dispatchHandoff({
+}, handle(async (args) => {
+  const { ticket, message, pending } = await dispatchHandoff({
     ...args, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
   }, 'delegate', 'antigravity');
+  if (pending) return pendingReceipt(pending);
+  return acceptedReceipt(ticket, message);
+}));
+
+function acceptedReceipt(ticket, message) {
   // A replay can arrive after the project switches engines. Identify the original job.
   const engine = ticket && existsSync(path.join(jobsRoot, ticket, 'decision')) ? loadJob(ticket).engine : undefined;
   const text = message ?? ('已登记' + (engine ? ' ' + engineName(engine) + ' ' : '') + '后台任务，编号 ' + ticket + '。请用该编号调用一次 opencode_await_result。');
   return { ...handoffResult(text, ticket ?? null), structuredContent: {
     ticket: ticket ?? null, engine, status: ticket ? 'accepted' : 'skipped', message: text,
   } };
-}));
+}
 
 server.registerTool('opencode_await_result', {
   title: 'Orchestrator mode · Wait for results',
@@ -1554,6 +1637,18 @@ server.registerTool('opencode_await_result', {
   outputSchema: executionResultShape,
   annotations: { readOnlyHint: true, openWorldHint: false },
 }, handle(async ({ ticket }, context) => {
+  while (!choices.started(ticket)) {
+    const record = choices.read(ticket);
+    if (!record) break;
+    if (record.status !== 'awaiting_confirmation') {
+      const { problem, engine } = choiceStatus(record);
+      return respond(problem + ' 请结束本次任务，不要自行执行或重新委托。', {
+        structuredContent: { ticket, engine, status: 'stopped', exitCode: null, artifacts: [], report: '', problem },
+      });
+    }
+    if (record.task.reviewOwner !== 'antigravity') throw new Error('缺少已登记的 Orchestrator 任务。');
+    await delay(350, undefined, { signal: context?.signal });
+  }
   const job = loadJob(ticket);
   if (job.reviewOwner !== 'antigravity' || !existsSync(job.decision)) throw new Error('缺少已登记的 Orchestrator 任务。');
   const reply = executionResult(job, await waitForExecution(job, context?.signal));

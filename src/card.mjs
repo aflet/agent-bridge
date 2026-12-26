@@ -8,6 +8,7 @@ import { modelPicker } from './model-view.mjs';
 import { reportLevels, reportPrefix } from './report.mjs';
 import { defaultOutputTokens, engineIds, engineName, outputTokenKey } from './engines.mjs';
 import { retryJob, retryOptions, retryReview } from './retry-view.mjs';
+import { showExecutionChoice } from './execution-choice-view.mjs';
 import { claudePicker, claudeSelection, sameClaude } from './claude-view.mjs';
 import { dshPicker, dshSelection } from './dsh-view.mjs';
 import { t, locale, setLanguage } from './i18n.mjs';
@@ -56,6 +57,8 @@ const retryButton = document.getElementById('retry-run');
 const retryNote = document.getElementById('retry-note');
 const stopFeedback = document.getElementById('stop-feedback');
 const runConfigSource = document.getElementById('run-config-source');
+const choiceHost = document.getElementById('execution-choice');
+let choiceToken;
 const reportLabels = () => ({ success: t('成功', 'Success'), warning: t('警告', 'Warning'), error: t('错误', 'Error') });
 let panel;
 let runTicket;
@@ -121,6 +124,7 @@ function isAuxPaneContext(context, depth = 0) {
 }
 
 function configSourceText(source) {
+  if (source === 'once') return t('仅本次执行', 'This run only');
   if (source === 'conversation') return t('会话配置', 'Conversation settings');
   if (source === 'project') return t('项目配置', 'Project settings');
   if (source === 'global') return t('全局默认', 'Global defaults');
@@ -403,11 +407,36 @@ function setStopAvailable(available, queued = false) {
   setText(stopButton, queued ? t('取消排队', 'Cancel queued task') : t('停止执行', 'Stop'));
 }
 
+function closeChoice() {
+  choiceToken = undefined;
+  choiceHost.hidden = true;
+  choiceHost.replaceChildren();
+}
+
+function renderChoice(job) {
+  if (job.status !== 'awaiting_confirmation' || !job.choice) return closeChoice();
+  const { token, conversationId } = job.choice;
+  const contextId = hostContext.conversationId || app.getHostContext?.()?.conversationId;
+  if (conversationId && contextId && conversationId !== String(contextId).toLowerCase()) {
+    closeChoice();
+    showError(t('这项任务属于另一个会话，请回到原会话确认。', 'Return to the original chat to confirm this task.'));
+    return;
+  }
+  if (choiceToken === token) return;
+  choiceToken = token;
+  const ticket = runTicket;
+  showExecutionChoice(choiceHost, request, job, () => choiceToken === token && ticket === runTicket, () => {
+    closeChoice();
+    void refreshRun(ticket);
+  });
+}
+
 function showRun(job) {
   if (job.language) applyLanguage(job.language);
   lastRunJob = job;
   showPlan(job);
   showStatus(job);
+  renderChoice(job);
   renderRunConfigSource(job);
   successor = job.retryTicket;
   retryWithReview = !successor && job.canRetry && job.reviewOwner === 'antigravity' && chat.supported();
@@ -419,7 +448,9 @@ function showRun(job) {
     const ticket = runTicket;
     retryOptions(retryNote, retryButton, job, () => runTicket === ticket && !successor, retryRun, retryWithReview);
   }
-  setText(title, engineName(job.engine) + (job.retryOf ? t(' 重试状态', ' retry status') : t(' 执行状态', ' status')) +
+  setText(title, job.status === 'awaiting_confirmation' || job.cancelledBeforeStart && !job.pluginVersion
+    ? t('本次会话配置', 'Settings for this run')
+    : engineName(job.engine) + (job.retryOf ? t(' 重试状态', ' retry status') : t(' 执行状态', ' status')) +
     (job.pluginVersion ? ' · v' + job.pluginVersion : ''));
   const canStop = job.canStop === true && live.has(job.status) && job.status !== 'stopping';
   setStopAvailable(canStop, job.status === 'queued');
@@ -431,9 +462,9 @@ function showRun(job) {
 }
 
 function scheduleRunRefresh(target, status, failures = 0) {
-  if (!failures && !live.has(status)) return;
+  if (!failures && !live.has(status) && status !== 'awaiting_confirmation') return;
   const current = generation;
-  const delay = failures ? retryDelay(failures) : 1000;
+  const delay = failures ? retryDelay(failures) : status === 'awaiting_confirmation' ? 5000 : 1000;
   poll.schedule(() => {
     if (current === generation) return refreshRun(target, failures);
   }, delay);
@@ -448,6 +479,7 @@ async function refreshRun(target, failures = 0, visited = new Set()) {
     if (current !== generation) return;
     if (job.ticket && typeof target !== 'string') {
       runTicket = job.ticket;
+      last.className = 'agent-bridge-' + runTicket;
       runExecution = undefined;
     }
     // A remounted card receives the original receipt. Follow existing retry
@@ -483,12 +515,14 @@ async function retryRun(engine) {
   poll.cancel();
   retryNote.hidden = true;
   retryButton.disabled = true;
-  retryButton.textContent = successor ? t('正在读取…', 'Loading…') : t('正在重试…', 'Retrying…');
+  retryButton.textContent = successor ? t('正在读取…', 'Loading…')
+    : lastRunJob?.confirmRetry ? t('待确认', 'Awaiting confirmation') : t('正在重试…', 'Retrying…');
   stopFeedback.hidden = true;
   try {
     const previous = runTicket;
-    const retry = successor ? { ticket: successor } : await retryJob(request, previous, engine);
+    const retry = successor ? { ticket: successor } : await retryJob(request, previous, engine, retryNote, () => current === generation);
     if (current !== generation) return;
+    if (!retry) return showRun(lastRunJob);
     const { ticket } = retry;
     runTicket = ticket;
     successor = undefined;
@@ -585,16 +619,18 @@ outputDirectoryInput.addEventListener('keydown', (event) => {
 });
 app.ontoolinput = ({ arguments: input } = {}) => {
   if (toolFinished || panel || runTicket || runExecution || !Array.isArray(input?.plan?.steps)) return;
-  showStatus({ status: 'starting' });
+  showStatus({ status: 'awaiting_confirmation' });
   if (typeof input.workspace !== 'string' || !input.workspace.trim() ||
       typeof input.requestId !== 'string' || !input.requestId.trim()) return;
   const execution = { workspace: input.workspace, requestId: input.requestId };
+  if (input.conversationId) execution.conversationId = input.conversationId;
   runExecution = execution;
   poll.schedule(() => refreshRun(execution));
 };
 app.ontoolcancelled = () => {
   if (toolFinished || panel) return;
   toolFinished = true;
+  closeChoice();
   ++generation;
   poll.cancel();
   refreshRunButton.disabled = false;
@@ -610,6 +646,7 @@ app.ontoolresult = (result) => {
     (result.structuredContent?.sessionToken && result.structuredContent.conversation?.conversationId
       ? result.structuredContent : null);
   if (configMeta) {
+    closeChoice();
     panel = undefined;
     runTicket = undefined;
     runExecution = undefined;
@@ -644,7 +681,7 @@ app.ontoolresult = (result) => {
   lastRunJob = undefined;
   renderRunConfigSource();
   const previousTicket = runTicket;
-  const receipt = result.structuredContent?.status === 'accepted' || result.structuredContent?.status === 'skipped'
+  const receipt = ['accepted', 'skipped', 'awaiting_confirmation', 'cancelled'].includes(result.structuredContent?.status)
     ? result.structuredContent : result._meta?.opencodeRun;
   const sameRun = previousTicket && previousTicket === receipt?.ticket;
   runTicket = undefined;
@@ -656,6 +693,7 @@ app.ontoolresult = (result) => {
   setStopAvailable(false);
   stopFeedback.hidden = true;
   if (!sameRun) {
+    closeChoice();
     planView.open = false;
     showPlan();
   }
@@ -707,7 +745,9 @@ app.ontoolresult = (result) => {
     showError(notice(message), 'startup_failed');
   } else if (receipt) {
     runTicket = receipt.ticket;
-    if (!runTicket || runTicket !== previousTicket) showStatus({ status: runTicket ? 'starting' : 'pending' });
+    if (!runTicket || runTicket !== previousTicket) {
+      showStatus({ status: receipt.status === 'awaiting_confirmation' ? receipt.status : runTicket ? 'starting' : 'pending' });
+    }
     if (runTicket) poll.schedule(() => refreshRun(runTicket));
     else if (receipt.message) {
       feedback.textContent = notice(receipt.message);
@@ -720,6 +760,7 @@ app.ontoolresult = (result) => {
   updates.reset(panel);
 };
 app.onteardown = async () => {
+  closeChoice();
   retryReviewView.show();
   updates.reset();
   harness.reset();
@@ -737,6 +778,10 @@ app.onteardown = async () => {
 };
 app.onhostcontextchanged = context => {
   applyHostStyle(context);
+  if (!panel && lastRunJob?.choice && context && Object.hasOwn(context, 'conversationId')) {
+    showStatus(lastRunJob);
+    renderChoice(lastRunJob);
+  }
   // Context notifications can be partial (for example theme-only).
   if (!panel || !context || !Object.hasOwn(context, 'conversationId')) return;
   const next = context.conversationId || '';

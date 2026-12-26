@@ -107,6 +107,85 @@ function card(responses, host = {}) {
 const running = { status: 'running', canStop: true };
 const done = { status: 'done', summary: '[SUCCESS] 完成', exitCode: 0 };
 
+const awaitingChoice = {
+  ticket: 'one', status: 'awaiting_confirmation', plan: '交接方案',
+  choice: { token: 'one-token', workspace: 'D:/projects/demo', goal: '交付文件', source: 'project',
+    engine: 'opencode', conversationId: 'window-a', defaults: {
+      opencode: { engine: 'opencode', model: 'fake/a', effort: 'max' },
+      claude: { engine: 'claude', model: 'opus', effort: 'low' },
+      dsh: { engine: 'dsh', model: 'provider/model', effort: 'high' },
+    } },
+};
+
+test('本次会话配置保留用户正在编辑的三项，确认后才提交，运行卡不再显示编辑器', async () => {
+  let decision;
+  let loads = 0;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return decision ? { ...running, engine: 'dsh', configSource: 'once' } : awaitingChoice;
+    if (name === 'opencode_list_models') {
+      loads++;
+      assert.equal(args.choice.token, 'one-token');
+      return { models: ['fake/a', 'fake/b'], variants: { 'fake/a': ['max'], 'fake/b': ['high'] } };
+    }
+    assert.equal(name, 'opencode_execution_choice');
+    assert.equal(decision, undefined);
+    decision = args;
+    return { status: 'accepted', ticket: 'one' };
+  });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const host = ui.element('execution-choice');
+  assert.equal(ui.element('status-title').textContent, '本次会话配置');
+  assert.equal(ui.element('last').textContent, '待确认');
+  assert.match(textOf(host), /已带入项目配置/);
+  const fields = host.items[0].items.find(item => item.className === 'choice-fields');
+  const [model, effort] = fields.items.map(field => field.items[1]);
+  assert.equal(model.value, 'fake/a');
+  assert.equal(effort.value, 'max');
+  await control(host, 'Harness')();
+  await flush();
+  assert.equal(model.value, 'provider/model');
+  assert.equal(effort.value, 'high');
+  effort.value = 'max';
+  effort.listeners.change();
+  await ui.tickAt(5000);
+  assert.equal(loads, 2);
+  assert.equal(effort.value, 'max');
+  assert.equal(decision, undefined);
+  const confirm = control(host, '确认执行');
+  await Promise.all([confirm(), confirm()]);
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(decision)), { ticket: 'one', token: 'one-token', action: 'confirm',
+    selection: { engine: 'dsh', model: 'provider/model', effort: 'max' } });
+  assert.equal(host.hidden, true);
+  assert.match(ui.element('run-config-source').textContent, /仅本次执行/);
+  assert.equal(ui.element('last').textContent, '执行中');
+});
+
+test('聊天切换后旧卡不能代为确认，取消不提交选择，模型列表出错也能取消', async () => {
+  let cancelled;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return cancelled ? { status: 'stopped', cancelledBeforeStart: true } : awaitingChoice;
+    if (name === 'opencode_list_models') throw new Error('offline');
+    assert.equal(name, 'opencode_execution_choice');
+    cancelled = args;
+    return { status: 'stopped', cancelledBeforeStart: true };
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const host = ui.element('execution-choice');
+  assert.match(textOf(host), /模型列表暂时不可用/);
+  const stale = control(host, '确认执行');
+  ui.hostChange({ conversationId: 'window-b' });
+  assert.equal(host.hidden, true);
+  await stale();
+  assert.equal(cancelled, undefined);
+  ui.hostChange({ conversationId: 'window-a' });
+  await control(host, '取消')();
+  await flush();
+  assert.equal(cancelled.action, 'cancel');
+  assert.equal(cancelled.selection, undefined);
+  assert.equal(host.hidden, true);
+});
+
 test('辅助功能标记只跟随当前交接，不残留在跳过的任务或设置面板中', async () => {
   const ui = card(() => running);
   const ticket = '11223344-1234-4567-abcd-001122334455';
@@ -2038,7 +2117,43 @@ test('任务管理筛选后仅停止当前选择，取消确认和自动刷新�
   assert.equal(ui.timers.size, 0);
 });
 
-test('失败会话卡一键重试，后续轮询和停止均绑定新任务', async () => {
+test('新版重试先确认三项选择，取消保留原状态，确认后跟踪新任务', async () => {
+  const decisions = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return args.ticket === 'old'
+      ? { status: 'failed', engine: 'dsh', canRetry: true, confirmRetry: true }
+      : { status: 'running', engine: 'claude', retryOf: 'old' };
+    if (name === 'opencode_job_retry') return awaitingChoice;
+    if (name === 'opencode_list_models') return { models: ['opus'], efforts: ['low', 'high'] };
+    assert.equal(name, 'opencode_execution_choice');
+    decisions.push(args);
+    return args.action === 'cancel' ? { cancelledBeforeStart: true } : { ticket: 'one', retryOf: 'old', created: true };
+  });
+  await ui.open({ structuredContent: { status: 'accepted', ticket: 'old' } });
+  const note = ui.element('retry-note');
+  const retry = ui.element('retry-run');
+  const cancelled = retry.listeners.click();
+  await flush();
+  assert.equal(note.hidden, false);
+  assert.equal(decisions.length, 0);
+  await control(note, '取消')();
+  await cancelled;
+  assert.equal(retry.disabled, false);
+  assert.equal(ui.element('last').textContent, '执行失败');
+  const confirmed = retry.listeners.click();
+  await flush();
+  await control(note, 'Claude Code')();
+  await flush();
+  await control(note, '确认执行')();
+  await confirmed;
+  assert.deepEqual(decisions.map(d => d.action), ['cancel', 'confirm']);
+  assert.equal(decisions[1].selection.model, 'opus');
+  assert.equal(decisions[1].selection.effort, 'low');
+  assert.equal(ui.element('last').textContent, '执行中');
+  assert.equal(note.hidden, true);
+});
+
+test('兼容旧服务的失败会话卡一键重试，后续轮询和停止均绑定新任务', async () => {
   const received = [];
   const ui = card((name, args) => {
     received.push([name, args.ticket]);

@@ -1,6 +1,7 @@
 import { engineIds, engineName } from './engines.mjs';
 import { t, isEnglish } from './i18n.mjs';
 import { reviewRequest } from './retry-review.mjs';
+import { showExecutionChoice } from './execution-choice-view.mjs';
 
 function control(text, className) {
   const button = document.createElement('button');
@@ -13,12 +14,14 @@ function control(text, className) {
 // Never offer a switch to an older host that might ignore the engine argument.
 export function retryOptions(host, original, job, valid, submit, withReview = false) {
   const hint = document.createElement('span');
-  hint.textContent = t('重试沿用原方案和配置。请先检查上次留下的改动。',
+  hint.textContent = job.confirmRetry ? t('重试前可重新选择本次配置。请先检查上次留下的改动。',
+    'Choose settings before retrying. Check previous changes first.') : t('重试沿用原方案和配置。请先检查上次留下的改动。',
     'Retry uses the original plan and settings. Check previous changes first.');
   const reviewHint = withReview ? t('将向本会话发送重试编号，请 Antigravity 审查，消耗模型用量。',
     'Sends the retry ID to this chat for Antigravity review. Uses model tokens.') : '';
   if (reviewHint) hint.textContent += ' ' + reviewHint;
   host.replaceChildren(hint);
+  if (job.confirmRetry) return;
   const targets = Array.isArray(job.retryEngines) ? job.retryEngines : [job.retryEngine];
   const choices = [];
   let pending;
@@ -53,8 +56,18 @@ export function retryOptions(host, original, job, valid, submit, withReview = fa
   host.append(...choices);
 }
 
-export async function retryJob(request, ticket, engine) {
+export async function retryJob(request, ticket, engine, host, valid) {
   const retry = await request('opencode_job_retry', { ticket, ...(engine && { engine }) });
+  if (retry.status === 'awaiting_confirmation') {
+    if (!valid()) return;
+    return new Promise(resolve => {
+      showExecutionChoice(host, request, retry, valid, result => {
+        host.hidden = true;
+        host.replaceChildren();
+        resolve(result.cancelledBeforeStart ? undefined : result);
+      });
+    });
+  }
   if (!retry.ticket || retry.ticket === ticket || (engine && retry.engine !== engine)) {
     throw new Error(t('未确认重试任务或所选引擎，请先在任务历史中核对结果。', 'Could not confirm the retry or engine. Check task history first.'));
   }

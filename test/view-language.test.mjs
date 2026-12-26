@@ -463,7 +463,7 @@ test('侧栏与会话配置卡命名预设应用、粘性回落警告与中英�
   assert.match(get('conversation-preset-note').textContent, /已应用到本会话/);
   setLanguage('en');
   editor.relocalize();
-  assert.match(get('conversation-preset-note').textContent, /Applied\. Applies to the next task\./);
+  assert.match(get('conversation-preset-note').textContent, /Applied\. Choose “Use saved chat settings” before a run\./);
   setLanguage('zh-CN');
 });
 

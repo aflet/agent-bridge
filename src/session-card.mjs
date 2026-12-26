@@ -261,7 +261,7 @@ export function sessionConfigView({ request, onViewChange }) {
       undo = patch?.before;
       proposal = sourcePreset = null;
       status = revert ? ['已撤销修改。', 'Changes undone.']
-        : ['已应用到本会话，下次委托生效。', 'Applied. Applies to the next task.'];
+        : ['已应用到本会话。执行前可带入已保存的会话配置。', 'Applied. Choose “Use saved chat settings” before a run.'];
     } catch (failure) {
       if (current === session) error = failure.message || String(failure);
     } finally {

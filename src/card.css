@@ -270,6 +270,31 @@ summary:hover .job-heading { color: var(--accent); }
 .execution { padding: 11px 0; }
 body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #status-title { font-weight: 550; }
+[data-state="awaiting_confirmation"] { --state: var(--warning); }
+.run-choice { display: grid; width: 100%; min-width: 0; gap: 12px; padding-bottom: 10px; color: var(--ink); font-size: 13px; }
+.run-choice .choice-goal { font-weight: 600; overflow-wrap: anywhere; }
+.choice-source { overflow-wrap: anywhere; margin-top: 2px; }
+.choice-engines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.choice-engines button { padding: 5px 2px; font-weight: 550; }
+.choice-engines button[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.choice-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(128px, 1fr); gap: 10px; }
+.run-choice label, .choice-field { display: grid; gap: 4px; min-width: 0; }
+.choice-heading { display: flex; align-items: center; gap: 12px; min-height: 24px; }
+.run-choice select { width: 100%; text-overflow: ellipsis; }
+.choice-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+.choice-footer .choice-hint { margin-right: auto; }
+.choice-footer .primary { padding-inline: 18px; }
+.choice-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.run-choice .choice-link { color: var(--accent); background: none; border: 0; min-height: 24px; padding: 0; font-size: 12px; }
+.retry-options:has(.run-choice) { flex: 1 0 100%; }
+@media (max-width: 420px) {
+  .choice-fields { grid-template-columns: minmax(0, 1fr); }
+  .choice-engines button { font-size: 12px; }
+  .choice-footer .choice-hint { width: 100%; }
+  .choice-footer button { flex: 1; }
+}
 .execution-actions { gap: 6px; }
 .execution-actions button { padding: 3px 8px; font-size: 12px; min-height: 26px; }
 .retry-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }

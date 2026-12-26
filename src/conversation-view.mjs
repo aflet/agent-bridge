@@ -33,13 +33,13 @@ const messages = new Map([
   ['最大输出 Token 须为正整数，或留空继承上级。', 'Enter a positive whole number or leave blank to inherit from project or global.'],
   ['正在保存…', 'Saving…'],
   ['正在读取会话列表…', 'Loading conversations…'],
-  ['已保存，下次委托生效。', 'Saved. Applies to the next task.'],
+  ['已保存。执行前可带入已保存的会话配置。', 'Saved. Choose “Use saved chat settings” before a run.'],
   ['已恢复继承设置。', 'Restored inherited settings.'],
   ['会话别名已更新。', 'Conversation alias updated.'],
   ['已清理其他引擎残留。', 'Removed other-engine leftovers.'],
   ['已清理已归档残留。', 'Archived leftovers removed.'],
   ['正在清理…', 'Cleaning up…'],
-  ['已应用到本会话，下次委托生效。', 'Applied. Applies to the next task.'],
+  ['已应用到本会话。执行前可带入已保存的会话配置。', 'Applied. Choose “Use saved chat settings” before a run.'],
   ['已应用到全局默认，下次委托生效。', 'Applied to global defaults. Applies to the next task.'],
   ['已保存预设。', 'Preset saved.'],
   ['已更新预设。', 'Preset updated.'],
@@ -330,9 +330,9 @@ export function conversationEditor(request, showFeedback, rememberNames, options
           availability.warningEn + ' Existing settings were kept.', 'warning');
         return;
       }
-      const state = await autoSave(presetToConversationOverrides(preset), { success: '已应用到本会话，下次委托生效。' });
+      const state = await autoSave(presetToConversationOverrides(preset), { success: '已应用到本会话。执行前可带入已保存的会话配置。' });
       if (revision !== targetRevision) return;
-      if (state) showPresetNote('已应用到本会话，下次委托生效。', 'Applied. Applies to the next task.', 'ok');
+      if (state) showPresetNote('已应用到本会话。执行前可带入已保存的会话配置。', 'Applied. Choose “Use saved chat settings” before a run.', 'ok');
       else showPresetNote('应用预设失败，原有配置已保留。', 'Could not apply preset. Existing settings were kept.', 'error');
     } finally {
       presetBusy = false;
@@ -925,7 +925,7 @@ export function conversationEditor(request, showFeedback, rememberNames, options
           updateListEntry(state);
           return;
         }
-        const fallback = state.saved ? '已保存，下次委托生效。' : '已恢复继承设置。';
+        const fallback = state.saved ? '已保存。执行前可带入已保存的会话配置。' : '已恢复继承设置。';
         applyState(state, { message: success ?? fallback });
         return state;
       } catch (error) {

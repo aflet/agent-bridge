@@ -16,8 +16,8 @@ Antigravity handles read-only questions directly, including searches across mult
 
 Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, the file names preserved and the existing tests run.
 
-1. **Plan.** Antigravity decides what to change, which constraints to preserve and what to check. It calls `opencode_execute_plan` once. Reusing the same request ID in the same workspace returns the existing ticket.
-2. **Execute.** The selected engine works in the project directory. The card shows progress and a stop button. The host waits in the background via `opencode_await_result`, so Antigravity doesn't spend model turns polling for updates.
+1. **Plan.** Antigravity decides what to change, which constraints to preserve and what to check. It calls `opencode_execute_plan` once. Reusing the same request ID in the same workspace and conversation returns the existing ticket.
+2. **Confirm and execute.** For each new task or retry, choose the executor, model and reasoning effort in the chat card. Project settings take priority over global defaults. Only **Confirm and run** starts the task. Cancel or leave it unanswered for 30 minutes and nothing runs. The selected engine works in the project directory. The card shows progress and a stop button. The host waits in the background via `opencode_await_result`, so Antigravity doesn't spend model turns polling for updates.
 3. **Review.** Antigravity receives the reported changes, checks, exit status and outstanding questions. If the tests only check encoding, preserving the file names still needs evidence. A successful process exit alone can't settle that question.
 
 Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an engine, model, effort level, agent teams and output limit globally, per project or per conversation. Conversation settings inherit from project and global defaults and can be overridden from the sidebar for one chat window. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
@@ -26,7 +26,7 @@ Tasks in the same directory queue up. You can set a concurrency limit across pro
 
 Open **Settings → Conversation settings** and check the title, workspace and ID at the top. Each panel uses its own conversation ID. If Antigravity supplies no ID or passes conflicting IDs, select a conversation manually. Recent activity only affects list order. If the host sends no notification when you switch chats, the panel keeps its previous target. Use `/bridge-session` in the chat to check the full ID when titles match.
 
-Changes made in settings save automatically and apply to the next handoff. In chat, requests to switch engines, change models or pause delegation open a preview. Confirm to apply the change, cancel to keep your settings, or undo after applying.
+Settings save automatically. The one-time card always starts with project or global defaults for the three selectors. Choose **Use saved chat settings** to bring in a saved conversation selection. Confirming a task never writes these choices back to settings. In chat, requests to switch engines, change models or pause delegation open a preview. Confirm to apply the change, cancel to keep your settings, or undo after applying.
 
 ## Download and update
 

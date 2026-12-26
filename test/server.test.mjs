@@ -14,7 +14,8 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   const s = scenario(t);
   const a = await s.start();
   const tools = (await a.client.listTools()).tools;
-  assert.equal(tools.length, 23);
+  assert.equal(tools.length, 24);
+  assert.deepEqual(tools.find((tool) => tool.name === 'opencode_execution_choice')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_update')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_environment_repair')?._meta.ui.visibility, ['model']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_prepare_ai_repair')?._meta.ui.visibility, ['app']);

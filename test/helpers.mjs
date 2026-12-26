@@ -61,7 +61,22 @@ export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = fal
     const client = new Client({ name: 'executor-regression', version: '1.0.0' });
     clients.add(client);
     await client.connect(transport);
-    const call = (name, args = {}) => client.callTool({ name: 'opencode_' + name, arguments: args });
+    const rawCall = (name, args = {}) => client.callTool({ name: 'opencode_' + name, arguments: args });
+    // Existing worker tests simulate a person selecting the saved profile or
+    // repeating the previous attempt. Use rawCall to test the actual prompt.
+    async function call(name, args = {}) {
+      const result = await rawCall(name, args);
+      if (result.structuredContent?.status !== 'awaiting_confirmation' ||
+          !['delegate', 'execute_plan', 'job_retry'].includes(name)) return result;
+      const { ticket } = result.structuredContent;
+      const { choice } = result.structuredContent.choice ? result.structuredContent : await status(ticket);
+      if (!choice) return rawCall(name, args);
+      const selection = choice.previous && (!args.engine || args.engine === choice.previous.engine)
+        ? choice.previous : choice.saved ?? choice.defaults[choice.engine];
+      const confirmation = await rawCall('execution_choice', { ticket, token: choice.token, action: 'confirm', selection });
+      if (confirmation.isError && confirmation.content[0].text.includes('已处理')) return rawCall(name, args);
+      return confirmation;
+    }
     const panel = (await call('open_panel'))._meta.opencodePanel;
     const settings = (changes = {}) => call('switch', { panel, ...changes });
     const delegate = (plan, requestId) => call('delegate', { workspace, plan, requestId });
@@ -80,7 +95,7 @@ export function scenario(t, { omitCLI = false, failCopy = false, busyIndex = fal
       assert.fail('Expected ' + (expected || 'terminal state') + ', got ' + JSON.stringify(state));
     }
     const close = async () => { await client.close(); clients.delete(client); };
-    return { client, call, panel, settings, delegate, status, stop, until, close };
+    return { client, call, rawCall, panel, settings, delegate, status, stop, until, close };
   }
 
   t.after(async () => {

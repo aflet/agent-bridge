@@ -1,8 +1,8 @@
-## Agent Bridge v5.3.1
+## Agent Bridge v5.3.2
 
-Antigravity 负责规划和审查。OpenCode、DeepSeek Harness 或 Claude Code 在后台修改项目并运行测试，进度和结果回到原会话。在侧栏设置全局、项目和会话配置，或切换中英文。
+Antigravity 负责规划和审查。OpenCode、DeepSeek Harness 或 Claude Code 在后台执行，结果回到原会话。每次执行前请在聊天卡片确认执行器、模型和推理等级。卡片预填项目或全局设置，选择仅本次生效。
 
-Antigravity plans and reviews changes and handles read-only questions directly. OpenCode, DeepSeek Harness or Claude Code runs tasks via ACP (Claude Code requires `claude-agent-acp`). Override settings per project or conversation.
+Antigravity plans and reviews changes. Confirm the executor, model and reasoning effort for each run. OpenCode, DeepSeek Harness or Claude Code runs the task via ACP. Claude Code needs `claude-agent-acp`.
 
 ### Quick start
 

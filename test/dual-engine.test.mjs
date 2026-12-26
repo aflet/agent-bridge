@@ -91,6 +91,7 @@ test('失败后重试获得独立回传，原记录保留，重复取结果不�
   fs.writeFileSync(path.join(s.workspace, 'retry-allowed'), '');
   const b = await s.start();
   const attempts = await Promise.all([a, b].map(client => client.call('job_retry', { ticket: id })));
+  for (const attempt of attempts) assert.ok(!attempt.isError, attempt.content[0].text);
   assert.equal(attempts.filter(r => r.structuredContent?.created).length, 1);
   const next = attempts[0].structuredContent.ticket;
   assert.equal(next, attempts[1].structuredContent.ticket);

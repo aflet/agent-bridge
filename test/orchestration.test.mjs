@@ -170,7 +170,7 @@ test('交接立即返回会话卡，后台订阅独立等候且只执行一次',
     plan: { goal: 'wait progress', steps: ['按批准方案修复配置'], constraints: ['不要写测试代码。'],
       checks: ['核对现有配置结构'] },
   };
-  const execution = { workspace: request.workspace, requestId: request.requestId };
+  const execution = { workspace: request.workspace, requestId: request.requestId, conversationId: request.conversationId };
   assert.equal((await a.call('job_status', { execution })).structuredContent.status, 'starting');
   assert.deepEqual(s.jobs(), []);
   const receipt = await a.call('execute_plan', request);

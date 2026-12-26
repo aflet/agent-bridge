@@ -148,6 +148,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
   }
 
   function configSourceLabel(source) {
+    if (source === 'once') return t('仅本次执行', 'This run only');
     if (source === 'conversation') return t('会话配置', 'Conversation settings');
     if (source === 'project') return t('项目配置', 'Project settings');
     if (source === 'global') return t('全局默认', 'Global defaults');
@@ -258,12 +259,19 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
         button.disabled = true;
         if (options) options.hidden = true;
         feedback(message, '');
-        button.textContent = item.canRetry ? t('正在重试…', 'Retrying…') : t('正在停止…', 'Stopping…');
+        button.textContent = item.confirmRetry ? t('待确认', 'Awaiting confirmation')
+          : item.canRetry ? t('正在重试…', 'Retrying…') : t('正在停止…', 'Stopping…');
         try {
-          const ticket = item.canRetry ? (await retryJob(request, item.ticket, engine)).ticket
-            : (await request('opencode_job_stop', { ticket: item.ticket })).ticket;
+          const result = item.canRetry ? await retryJob(request, item.ticket, engine, options, valid)
+            : await request('opencode_job_stop', { ticket: item.ticket });
           if (current !== historyRequest) return;
-          await loadHistory(item.canRetry ? 1 : page, ticket || item.ticket);
+          if (!result) {
+            button.disabled = options.hidden = false;
+            button.textContent = actionLabel;
+            retryOptions(options, button, item, valid, act);
+            return;
+          }
+          await loadHistory(item.canRetry ? 1 : page, result.ticket || item.ticket);
         } catch (error) {
           if (current !== historyRequest) return;
           feedback(message, error.message, 'error');
