@@ -64,6 +64,25 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   host.hidden = false;
 
   let draft, catalog, loading, submitting = false, revision = 0;
+  // The host can destroy the entire iframe on a fold. Restore only this
+  // pending attempt in this tab. Never store the confirmation token.
+  const storageKey = 'agent-bridge:choice:' + ticket;
+  function rememberDraft() {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ expiresAt: choice.expiresAt, ...draft }));
+    } catch { /* Some embedded views disable storage. */ }
+  }
+  function initialSelection() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey));
+      if (saved?.expiresAt === choice.expiresAt && choice.expiresAt > Date.now() && engineIds.includes(saved.engine)
+          && typeof saved.model === 'string' && typeof saved.effort === 'string') {
+        return { engine: saved.engine, model: saved.model, effort: saved.effort };
+      }
+      sessionStorage.removeItem(storageKey);
+    } catch { /* Use project defaults on an unavailable or stale draft. */ }
+    return defaults[choice.engine];
+  }
   const controls = new Map();
   for (const engine of engineIds) {
     const control = button(engine === 'dsh' ? 'Harness' : engineName(engine), 'choice-engine', () => {
@@ -121,7 +140,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
     draw();
     message(t('正在读取模型列表…', 'Loading models…'));
     try {
-      const result = await request('opencode_list_models', { choice: binding, engine: draft.engine,
+      const result = await request('opencode_list_models', { choice: { ...binding, visible: !document.hidden }, engine: draft.engine,
         ...(draft.engine === 'claude' && draft.model && { claudeModel: draft.model }), ...(force && { refresh: true }) });
       if (current !== revision || !valid()) return;
       catalog = result;
@@ -137,17 +156,24 @@ export function showExecutionChoice(host, request, job, valid, finish) {
 
   function select(setting) {
     if (submitting || !valid()) return;
+    const edited = Boolean(draft);
     draft = { ...setting };
+    if (edited) rememberDraft();
     catalog = undefined;
     void load();
   }
   model.addEventListener('change', () => {
     if (submitting) return;
     draft = { engine: draft.engine, model: model.value, effort: '' };
+    rememberDraft();
     if (draft.engine === 'claude') void load();
     else draw();
   });
-  effort.addEventListener('change', () => { if (!submitting) draft.effort = effort.value; });
+  effort.addEventListener('change', () => {
+    if (submitting) return;
+    draft.effort = effort.value;
+    rememberDraft();
+  });
 
   async function decide(action) {
     if (submitting || !valid()) return;
@@ -159,6 +185,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
     try {
       const result = await request('opencode_execution_choice', { ...binding, action,
         ...(action === 'confirm' && { selection: { ...draft } }) });
+      try { sessionStorage.removeItem(storageKey); } catch { /* Optional draft. */ }
       if (valid()) finish(result);
     } catch (error) {
       if (!valid()) return;
@@ -178,5 +205,5 @@ export function showExecutionChoice(host, request, job, valid, finish) {
       message(error.message || String(error), 'error');
     }
   }
-  select(defaults[choice.engine]);
+  select(initialSelection());
 }

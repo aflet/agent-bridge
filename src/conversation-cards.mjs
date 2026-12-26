@@ -1,8 +1,38 @@
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { vscodeProcess, watchVSCodeCard } from './vscode-cards.mjs';
+import { vscodeProcess, watchVSCodeCard, watchDesktopCard } from './vscode-cards.mjs';
 
 const conversationPath = /^\/c\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i;
+
+// Hosts that mount the app on tool input can leave the handoff in the
+// foreground until the person decides. Hosts that only render on tool
+// result must receive the receipt promptly, otherwise they would deadlock.
+export function foregroundChoices(choices, graceMs = 1500) {
+  const waiting = new Map();
+  return {
+    visible(ticket, token) {
+      const entry = waiting.get(ticket);
+      if (entry && entry.token === token) entry.visible = true;
+    },
+    async hold(record, signal) {
+      const { ticket, token } = record;
+      if (record.status !== 'awaiting_confirmation' || waiting.has(ticket)) return record;
+      const entry = { token, visible: false };
+      waiting.set(ticket, entry);
+      const deadline = Date.now() + graceMs;
+      try {
+        while (entry.visible || Date.now() < deadline) {
+          await delay(entry.visible ? 250 : 80, undefined, { signal });
+          if (choices.started(ticket)) return;
+          const current = choices.read(ticket);
+          if (current?.status !== 'awaiting_confirmation' || current.token !== token) return current;
+        }
+        return record;
+      } finally { waiting.delete(ticket); }
+    },
+  };
+}
 
 export function conversationTarget(target, port) {
   // Antigravity desktop serves conversation pages on both HTTP and HTTPS.
@@ -63,7 +93,7 @@ function connect(address) {
 export function keepInlineCardsOpen(pathname) {
   const state = globalThis.opencodeInlineCards;
   if (location.pathname !== pathname) return;
-  if (state?.pathname === pathname) {
+  if (state?.pathname === pathname && state.pinned) {
     state.refresh();
     return;
   }
@@ -73,58 +103,79 @@ export function keepInlineCardsOpen(pathname) {
   const toggle = '[data-testid="worked-for-collapsible"]';
   const selector = view + ' ' + toggle;
   const obsoleteCard = '[data-opencode-conversation-status]';
-  const manual = new Set();
+  const pinned = new Map();
   const attempts = new WeakMap();
-  let timer;
+  let timer, retry;
 
   function isHandoff(call) {
     if (/^mcp_opencode[-_]executor_runner_opencode_(?:execute_plan|delegate|session_config)$/.test(call?.name ?? '')) return true;
     if (call?.name !== 'call_mcp_tool') return false;
     try {
-      const args = JSON.parse(call.argumentsJson);
+      const args = call.args ?? JSON.parse(call.argumentsJson);
       return /^opencode[-_]executor_runner$/.test(args.ServerName ?? '') &&
         ['opencode_execute_plan', 'opencode_delegate', 'opencode_session_config'].includes(args.ToolName);
     } catch { return false; }
   }
 
-  function handoffKeys(button) {
+  function hasHandoff(button) {
     // The collapsed DOM contains only the toggle. The host segment identifies
     // the tools in the group, including the alternate fiber during updates.
     const fiberKey = Object.keys(button).find((key) => key.startsWith('__reactFiber$'));
-    for (let node = button[fiberKey], depth = 0; node && depth < 12; node = node.return, depth++) {
+    for (let node = button[fiberKey], depth = 0; node && depth < 20; node = node.return, depth++) {
       const current = node.memoizedProps?.segment?.steps;
       const alternate = node.alternate?.memoizedProps?.segment?.steps;
       if (!Array.isArray(current) && !Array.isArray(alternate)) continue;
-      const steps = [...(Array.isArray(current) ? current : []),
-        ...(Array.isArray(alternate) && alternate !== current ? alternate : [])];
-      return steps.flatMap((step) => {
+      // A recycled row can still have the previous reply in its alternate.
+      const steps = Array.isArray(current) ? current : alternate;
+      return steps.some((step) => {
         const { modifiedToolCall, toolCall } = step?.metadata ?? {};
-        return isHandoff(modifiedToolCall) || isHandoff(toolCall)
-          ? [toolCall?.id || modifiedToolCall?.id || button] : [];
+        return isHandoff(modifiedToolCall) || isHandoff(toolCall);
       });
     }
-    return [];
+    return false;
   }
 
-  function rememberChoice(event) {
-    if (!event.isTrusted) return;
+  function preventFold(event) {
+    if (location.pathname !== pathname) return dispose();
+    if (event.type === 'keydown' && ![' ', 'Enter'].includes(event.key)) return;
     const button = event.target.closest?.(toggle);
-    if (!button?.closest(view)) return;
-    const closing = button.getAttribute('aria-expanded') === 'true';
-    for (const key of handoffKeys(button)) {
-      if (closing) manual.add(key);
-      else manual.delete(key);
+    if (!button?.closest(view) || button.getAttribute('aria-expanded') !== 'true' || !hasHandoff(button)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  function release(button) {
+    const previous = pinned.get(button);
+    if (!previous) return;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === null) button.removeAttribute(key);
+      else button.setAttribute(key, value);
     }
+    pinned.delete(button);
   }
 
   function refresh() {
     if (location.pathname !== pathname) return dispose();
     for (const el of document.querySelectorAll(obsoleteCard)) el.remove();
+    for (const button of pinned.keys()) {
+      if (!button.isConnected || !button.matches(selector) || !hasHandoff(button)) release(button);
+    }
     for (const button of document.querySelectorAll(selector)) {
+      if (!hasHandoff(button)) continue;
+      if (!pinned.has(button)) {
+        pinned.set(button, { 'aria-disabled': button.getAttribute('aria-disabled'), tabindex: button.getAttribute('tabindex') });
+      }
+      if (button.getAttribute('aria-expanded') === 'true') {
+        button.setAttribute('aria-disabled', 'true');
+        button.setAttribute('tabindex', '-1');
+        continue;
+      }
       if (button.disabled || button.getAttribute('aria-expanded') !== 'false') continue;
-      const keys = handoffKeys(button);
-      if (!keys.length || keys.every((key) => manual.has(key))) continue;
-      if (performance.now() - (attempts.get(button) ?? -Infinity) < 300) continue;
+      if (performance.now() - (attempts.get(button) ?? -Infinity) < 100) {
+        retry ??= setTimeout(() => { retry = undefined; refresh(); }, 105);
+        continue;
+      }
+      release(button);
       attempts.set(button, performance.now());
       button.click();
     }
@@ -132,22 +183,25 @@ export function keepInlineCardsOpen(pathname) {
 
   function schedule() {
     if (timer !== undefined) return;
-    timer = setTimeout(() => { timer = undefined; refresh(); }, 60);
+    timer = setTimeout(() => { timer = undefined; refresh(); }, 16);
   }
 
   function dispose() {
     observer.disconnect();
     clearTimeout(timer);
-    document.removeEventListener('click', rememberChoice, true);
+    clearTimeout(retry);
+    for (const button of pinned.keys()) release(button);
+    for (const type of events) document.removeEventListener(type, preventFold, true);
     globalThis.navigation?.removeEventListener('navigatesuccess', refresh);
     globalThis.opencodeInlineCards = undefined;
   }
 
   const observer = new MutationObserver(schedule);
-  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-expanded'] });
-  document.addEventListener('click', rememberChoice, true);
+  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-expanded', 'disabled'] });
+  const events = ['pointerdown', 'mousedown', 'click', 'keydown'];
+  for (const type of events) document.addEventListener(type, preventFold, true);
   globalThis.navigation?.addEventListener('navigatesuccess', refresh);
-  globalThis.opencodeInlineCards = { pathname, refresh, dispose };
+  globalThis.opencodeInlineCards = { pathname, pinned: true, refresh, dispose };
   refresh();
 }
 
@@ -207,29 +261,50 @@ function startDesktopCards(appData) {
   };
 }
 
-export function startConversationCards({ appData, detect = vscodeProcess, watch = watchVSCodeCard, desktop = startDesktopCards }) {
-  const active = new Set();
+export function startConversationCards({ appData, detect = vscodeProcess, watch = watchVSCodeCard,
+  watchDesktop = watchDesktopCard, desktop = startDesktopCards, isActive = () => true }) {
+  const active = new Map();
   let closed = false;
   let stopDesktop;
   const editor = detect().then((id) => {
     if (!closed && !id) stopDesktop = desktop(appData);
     return id;
   });
+  function release(ticket) {
+    const child = active.get(ticket);
+    active.delete(ticket);
+    child?.kill();
+  }
+  const maintenance = setInterval(() => {
+    for (const ticket of active.keys()) {
+      try { if (!isActive(ticket)) release(ticket); }
+      catch { /* Recheck a temporarily unavailable record next time. */ }
+    }
+  }, 3000).unref();
   return {
-    handoff(ticket) {
+    release,
+    handoff(ticket, conversationId) {
+      if (closed || active.has(ticket)) return;
+      // A cancellation can arrive before Windows finishes host detection.
+      active.set(ticket, undefined);
       void editor.then((id) => {
-        if (!id || closed) return;
-        const child = watch(id, ticket);
-        if (!child) return;
-        active.add(child);
-        child.once('close', () => active.delete(child));
+        if (closed || !active.has(ticket)) return;
+        // Desktop builds without DevToolsActivePort still expose an exact
+        // local conversation URL and ticket in Windows accessibility.
+        const child = id ? watch(id, ticket) : conversationId && watchDesktop(conversationId, ticket);
+        if (!child) return release(ticket);
+        active.set(ticket, child);
+        child.once('close', () => {
+          if (active.get(ticket) === child) active.delete(ticket);
+        });
       });
     },
     stop() {
       if (closed) return;
       closed = true;
       stopDesktop?.();
-      for (const child of active) child.kill();
+      clearInterval(maintenance);
+      for (const child of active.values()) child?.kill();
       active.clear();
     },
   };

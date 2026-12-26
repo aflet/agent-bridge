@@ -239,7 +239,7 @@ function preInvocation(input, options) {
       systemMessage: {
         systemMessage: '本轮是本地文件交付。请先完成规划和设计决策，调用一次 opencode-executor_runner 的 opencode_execute_plan。' +
           '保留原文件名、交付目录、格式、限制和验收条件。让所选执行引擎把实际文件保存到工作区。' +
-          '不要在聊天里生成或粘贴源码。交接返回 awaiting_confirmation 或 accepted 后，用 ticket 调用一次 opencode_await_result。待确认时提示用户在卡片确认执行，禁止代为确认或另行执行。取消或过期就结束。' +
+          '不要在聊天里生成或粘贴源码。交接返回 awaiting_confirmation 或 accepted 后，用 ticket 调用一次 opencode_await_result。待确认时提示用户在卡片点击「确认执行」，提醒中原样保留 AB- 开头的卡片编号。禁止代为确认或另行执行。取消或过期就结束。' +
           '登记后台等待后结束本轮，收到完工结果时由 Antigravity 直接审查。',
       },
     }],

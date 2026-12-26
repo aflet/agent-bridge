@@ -14,6 +14,7 @@ async function prompt(client, args) {
   assert.equal(result.structuredContent?.status, 'awaiting_confirmation', result.content[0].text);
   assert.equal(result.structuredContent.choice, undefined);
   const { ticket } = result.structuredContent;
+  assert.ok(result.structuredContent.message.includes('AB-' + ticket.slice(0, 12)));
   const state = await client.status(ticket);
   assert.equal(state.status, 'awaiting_confirmation');
   assert.ok(!JSON.stringify(result).includes(state.choice.token));

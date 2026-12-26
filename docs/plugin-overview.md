@@ -1,4 +1,4 @@
-## Agent Bridge v5.3.2
+## Agent Bridge v5.3.3
 
 Antigravity 负责规划和审查。OpenCode、DeepSeek Harness 或 Claude Code 在后台执行，结果回到原会话。每次执行前请在聊天卡片确认执行器、模型和推理等级。卡片预填项目或全局设置，选择仅本次生效。
 

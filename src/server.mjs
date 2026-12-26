@@ -26,7 +26,7 @@ import { requirements, acceptanceInstructions } from './requirements.mjs';
 import { inDeliveryWorkspace, isDeliveryRequestId } from './file-delivery.mjs';
 import { forbidsTestCode, noTestCodeInstruction } from './no-test-code.mjs';
 import { writesTestCode } from '../skills/opencode-execute/guard/test-writes.mjs';
-import { startConversationCards } from './conversation-cards.mjs';
+import { foregroundChoices, startConversationCards } from './conversation-cards.mjs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
@@ -42,6 +42,7 @@ let cards;
 const dataRoot = process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA) : path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'opencode-executor');
 const jobsRoot = path.join(dataRoot, 'jobs');
 const choices = executionChoices(dataRoot, jobsRoot);
+const foreground = foregroundChoices(choices);
 const preferencesFile = path.join(dataRoot, 'preferences.json');
 const languageFile = path.join(dataRoot, 'language.json');
 function uiLanguage() {
@@ -743,7 +744,7 @@ registerAppTool(server, 'opencode_list_models', {
   description: 'List local model names, providers and IDs for an engine. Defaults to OpenCode and its effort levels.',
   inputSchema: {
     panel: ticketSchema.optional(), sessionToken: ticketSchema.optional(),
-    choice: z.object({ ticket: ticketSchema, token: ticketSchema }).optional(),
+    choice: z.object({ ticket: ticketSchema, token: ticketSchema, visible: z.boolean().optional() }).optional(),
     engine: z.enum(Object.keys(catalogs)).optional(), claudeModel: claudeModelSchema,
     workspace: z.string().trim().min(1).optional(), refresh: z.boolean().optional(),
   },
@@ -752,6 +753,7 @@ registerAppTool(server, 'opencode_list_models', {
 }, handle(async ({ panel, sessionToken, choice, engine = 'opencode', claudeModel, workspace, refresh }) => {
   if (choice) {
     workspace = choices.requirePending(choice.ticket, choice.token).task.workspace;
+    if (choice.visible) foreground.visible(choice.ticket, choice.token);
   } else if (sessionToken) {
     const binding = requireSessionToken(sessionToken);
     if (workspace !== undefined && (!binding.workspace || !sameWorkspace(workspace, binding.workspace))) {
@@ -1291,7 +1293,7 @@ function choiceStatus(record) {
 function pendingReceipt(record) {
   const { ticket, status } = record;
   const message = status === 'awaiting_confirmation'
-    ? '请在「本次会话配置」卡片选择执行器、模型和推理等级，点击「确认执行」后才会启动。'
+    ? '请在「本次会话配置」卡片选择执行器、模型和推理等级，点击「确认执行」后才会启动。请在提醒中保留本次卡片编号 AB-' + ticket.slice(0, 12) + '。'
     : choiceStatus(record).problem;
   const text = message + ' 委托编号 ' + ticket + '。请调用一次 opencode_await_result 等待结果，不要自行执行、确认或重复委托。';
   return { ...handoffResult(text, ticket), structuredContent: {
@@ -1377,7 +1379,10 @@ registerAppTool(server, 'opencode_execution_choice', {
 }, handle(async ({ ticket, token, action, selection }) => {
   if (action === 'confirm' && !selection) throw new Error('请选择本次执行配置。');
   const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection) : null);
-  if (action === 'cancel') return respond('已取消本次执行', { structuredContent: choiceStatus(result) });
+  if (action === 'cancel') {
+    cards?.release(ticket);
+    return respond('已取消本次执行', { structuredContent: choiceStatus(result) });
+  }
   if (result.retryOf) {
     await confirmHandoff(ticket);
     return respond('重试任务', { structuredContent: { ticket, created: result.created, ...historyItem(ticket) } });
@@ -1409,7 +1414,11 @@ registerAppTool(server, 'opencode_job_status', {
   });
   const directory = path.join(jobsRoot, id);
   const pending = choices.read(id);
-  if (pending && !choices.started(id)) return respond('本次会话配置', { structuredContent: choiceStatus(pending) });
+  if (pending && !choices.started(id)) {
+    // A remounted card can reach a fresh MCP process after a window reload.
+    if (pending.status === 'awaiting_confirmation') cards?.handoff(id, pending.task.conversationId);
+    return respond('本次会话配置', { structuredContent: choiceStatus(pending) });
+  }
   if (!ticket && !existsSync(path.join(directory, 'decision'))) {
     return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting', language: uiLanguage() } });
   }
@@ -1482,7 +1491,7 @@ async function dispatchHandoff({ workspace, plan, requestId, conversationId, man
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket({ ...task, requestId, engine: config.engine, model: config.model, ...engineOptions(config.engine, config) });
   const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState));
-  if (pending?.status === 'awaiting_confirmation') cards?.handoff(ticket);
+  if (pending?.status === 'awaiting_confirmation') cards?.handoff(ticket, conversation);
   return { ticket, pending };
 }
 
@@ -1613,11 +1622,12 @@ registerAppTool(server, 'opencode_execute_plan', {
   outputSchema: { ticket: ticketSchema.nullable(), engine: engineSchema.optional(), status: z.enum(['awaiting_confirmation', 'accepted', 'skipped', 'cancelled']), message: z.string() },
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: { ui: { resourceUri: uri, visibility: ['model'] } },
-}, handle(async (args) => {
+}, handle(async (args, context) => {
   const { ticket, message, pending } = await dispatchHandoff({
     ...args, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
   }, 'delegate', 'antigravity');
-  if (pending) return pendingReceipt(pending);
+  const remaining = pending && cards ? await foreground.hold(pending, context?.signal) : pending;
+  if (remaining) return pendingReceipt(remaining);
   return acceptedReceipt(ticket, message);
 }));
 
@@ -1637,6 +1647,7 @@ server.registerTool('opencode_await_result', {
   outputSchema: executionResultShape,
   annotations: { readOnlyHint: true, openWorldHint: false },
 }, handle(async ({ ticket }, context) => {
+  let watching = false;
   while (!choices.started(ticket)) {
     const record = choices.read(ticket);
     if (!record) break;
@@ -1647,6 +1658,10 @@ server.registerTool('opencode_await_result', {
       });
     }
     if (record.task.reviewOwner !== 'antigravity') throw new Error('缺少已登记的 Orchestrator 任务。');
+    if (!watching) {
+      cards?.handoff(ticket, record.task.conversationId);
+      watching = true;
+    }
     await delay(350, undefined, { signal: context?.signal });
   }
   const job = loadJob(ticket);
@@ -1664,7 +1679,10 @@ logs.schedule();
 void recoverInterruptedJobs().catch((error) => console.error('无法检查旧任务记录。', error.message));
 await server.connect(new StdioServerTransport());
 if (process.platform === 'win32' && process.env.OPENCODE_CONVERSATION_CARDS === '1') {
-  cards = startConversationCards({ appData: process.env.APPDATA });
+  cards = startConversationCards({ appData: process.env.APPDATA, isActive(ticket) {
+    if (choices.started(ticket)) return !existsSync(path.join(jobsRoot, ticket, 'result.json'));
+    return choices.read(ticket)?.status === 'awaiting_confirmation';
+  } });
   process.stdin.once('end', cards.stop);
   server.server.onclose = cards.stop;
 }

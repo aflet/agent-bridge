@@ -74,6 +74,7 @@ function card(responses, host = {}) {
   vm.runInNewContext(source, {
     require: () => bridge,
     navigator: { clipboard: host.clipboard },
+    sessionStorage: host.sessionStorage,
     Option: class { constructor(label, value) { this.label = label; this.value = value; } },
     document,
     setTimeout(callback, ms) { timers.set(++counter, { callback, ms }); return counter; },
@@ -159,6 +160,28 @@ test('本次会话配置保留用户正在编辑的三项，确认后才提交�
   assert.equal(host.hidden, true);
   assert.match(ui.element('run-config-source').textContent, /仅本次执行/);
   assert.equal(ui.element('last').textContent, '执行中');
+});
+
+test('宿主重新挂载卡片只恢复同一待确认任务的选择，新任务仍使用项目默认值', async () => {
+  const cache = new Map();
+  const sessionStorage = { setItem: (key, value) => cache.set(key, value),
+    getItem: key => cache.get(key) ?? null, removeItem: key => cache.delete(key) };
+  const initial = Date.now() + 1800000;
+  async function mount(ticket, expiresAt) {
+    const ui = card(name => name === 'opencode_job_status'
+      ? { ...awaitingChoice, ticket, choice: { ...awaitingChoice.choice, expiresAt } }
+      : { models: ['fake/a', 'provider/model'] }, { sessionStorage });
+    await ui.open({ structuredContent: { ticket, status: 'awaiting_confirmation' } });
+    return ui;
+  }
+  const first = await mount('job', initial);
+  await control(first.element('execution-choice'), 'Harness')();
+  await first.teardown();
+  assert.doesNotMatch([...cache.values()].join(''), /one-token/);
+  const selected = (ui, engine) => findButton(ui.element('execution-choice'), engine)['aria-pressed'];
+  assert.equal(selected(await mount('job', initial), 'Harness'), 'true');
+  assert.equal(selected(await mount('another', initial), 'OpenCode'), 'true');
+  assert.equal(selected(await mount('job', initial + 1000), 'OpenCode'), 'true');
 });
 
 test('聊天切换后旧卡不能代为确认，取消不提交选择，模型列表出错也能取消', async () => {

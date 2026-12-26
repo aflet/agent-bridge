@@ -361,7 +361,7 @@ function simulate(html, version, keepOpen) {
       setExpanded(false);
       wrapper.append(toggle);
       conversation.append(wrapper);
-      return { content, setExpanded };
+      return { content, toggle, fiber, setExpanded };
     }
 
     const handoff = group('opencode_execute_plan', true);
@@ -371,13 +371,36 @@ function simulate(html, version, keepOpen) {
     keepOpen(location.pathname);
     if (!sessionConfig.content.isConnected || !handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
       errors.push('initial inline card visibility');
-    await new Promise((resolve) => setTimeout(resolve, 320));
+    const nested = document.createElement('span');
+    handoff.toggle.append(nested);
+    nested.click();
+    const keyboard = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    handoff.toggle.dispatchEvent(keyboard);
+    if (!keyboard.defaultPrevented || !handoff.content.isConnected) errors.push('manual handoff collapse');
+    awaitResult.toggle.click();
+    if (!awaitResult.content.isConnected) errors.push('unrelated group was blocked');
+    awaitResult.toggle.click();
+    // A second host fold can arrive during the first click's debounce.
+    handoff.setExpanded(false);
+    await new Promise((resolve) => setTimeout(resolve, 330));
+    if (!handoff.content.isConnected || handoff.toggle.getAttribute('aria-disabled') !== 'true')
+      errors.push('early repeated collapse');
     handoff.setExpanded(false);
     await wait();
     if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected ||
         conversation.querySelectorAll('article').length !== 3)
       errors.push('inline card visibility after automatic collapse');
+    const replacement = group('opencode_execute_plan');
+    replacement.fiber.memoizedProps.segment.steps = [{ metadata: { toolCall: { name: 'call_mcp_tool',
+      argumentsJson: JSON.stringify({ ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan' }) } } }];
+    await wait();
+    if (!replacement.content.isConnected) errors.push('remounted handoff hidden');
+    replacement.fiber.memoizedProps.segment.steps = [];
+    replacement.toggle.click();
+    if (replacement.content.isConnected) errors.push('recycled row locked');
     globalThis.opencodeInlineCards.dispose();
+    handoff.toggle.click();
+    if (handoff.content.isConnected || handoff.toggle.hasAttribute('aria-disabled')) errors.push('pin cleanup');
     conversation.remove();
   }
 

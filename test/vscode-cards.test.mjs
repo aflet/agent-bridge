@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { startConversationCards } from '../src/conversation-cards.mjs';
-import { vscodeCardsScript, watchVSCodeCard } from '../src/vscode-cards.mjs';
+import { vscodeCardsScript, watchVSCodeCard, watchDesktopCard } from '../src/vscode-cards.mjs';
 
 const ticket = '11223344-1234-4567-abcd-001122334455';
 
@@ -56,12 +56,35 @@ test('desktop observation stays independent and a late host detection never reop
 
 test('a watcher requires a numeric editor pid and an exact task UUID', () => {
   for (const id of [0, -1, '42', null]) assert.equal(watchVSCodeCard(id, ticket), undefined);
+  assert.equal(watchDesktopCard('invalid', ticket), undefined);
+  assert.equal(watchDesktopCard(ticket, 'invalid'), undefined);
   for (const invalid of [null, [ticket], 'abc', ticket + "'"]) assert.equal(watchVSCodeCard(42, invalid), undefined);
+});
+
+test('独立版没有调试连接也按会话与任务启动监听，重复交接不重复启动，取消时退出', async () => {
+  const calls = [];
+  const child = Object.assign(new EventEmitter(), { kill() { this.killed = true; } });
+  const cards = startConversationCards({
+    detect: async () => undefined,
+    desktop: () => () => {},
+    watchDesktop(id, job) { calls.push([id, job]); return child; },
+  });
+  const conversation = '22334455-1234-4567-abcd-001122334455';
+  cards.handoff('cancelled-early', conversation);
+  cards.release('cancelled-early');
+  cards.handoff(ticket, conversation);
+  cards.handoff(ticket, conversation);
+  cards.handoff('no-conversation');
+  await flush();
+  assert.deepEqual(calls, [[conversation, ticket]]);
+  cards.release(ticket);
+  assert.equal(child.killed, true);
+  cards.stop();
 });
 
 // Exercise the shipped PowerShell logic against an in-memory accessibility tree.
 // No installed editor, user window or mouse/keyboard input is involved.
-test('only the live handoff group is expanded, once, without overriding manual choices', {
+test('verified handoffs reopen on repeated folds in VS Code and standalone desktop, without activating other buttons', {
   skip: process.platform !== 'win32',
 }, () => {
   const fakeHost = String.raw`
@@ -83,40 +106,32 @@ $item.Current.AutomationId = 'last'
 $button = New-BridgeNode $type::Button '已运行 35 秒' 'group flex items-center gap-1 tabular-nums' $group
 $pattern = [pscustomobject]@{ Current=@{ ExpandCollapseState='Collapsed' }; Count=0 }
 $pattern | Add-Member ScriptMethod Expand { $this.Count++ }
-$button | Add-Member ScriptMethod GetCurrentPattern { param($patternId) $pattern }
-$group | Add-Member NoteProperty First $box
-function Start-Sleep { param($Milliseconds) $group.First = $button }
-function Get-BridgeViews($processId) {
-    $view = [pscustomobject]@{}
-    $view | Add-Member ScriptMethod FindFirst {
-        param($requestedScope,$condition)
-        if ($condition.Value -ne $item.Current.ClassName) { throw 'wrong ticket' }
-        $item
-    }
-    $view
+$button | Add-Member ScriptMethod TryGetCurrentPattern {
+    param($patternId, $output)
+    if ($patternId -ne $expand) { throw 'unexpected action pattern' }
+    $output.Value = $script:pattern
+    return $true
 }
-Watch-BridgeCard 42 '${ticket}'
+$group | Add-Member NoteProperty First $box
+$group.First = $button
+$verified = Get-BridgeGroup $item
+if (!$verified.Group) { throw 'expected VS Code anchor' }
+Show-BridgeGroup @verified
 if ($pattern.Count -ne 1) { throw 'did not expand the Chinese group' }
-# Once visible, even a collapsed header is left alone.
-Show-BridgeGroup $group
-if ($pattern.Count -ne 1) { throw 'manual collapse reversed' }
-$group.First = $box
-$frame.Current.Name = 'App view for opencode_delegate'
-$button.Current.Name = 'Worked for 1m 20s'
-Watch-BridgeCard 42 '${ticket}'
-if ($pattern.Count -ne 2) { throw 'did not expand the English group' }
-$group.First = $box
 $pattern.Current.ExpandCollapseState = 'Expanded'
-Show-BridgeGroup $group
+Show-BridgeGroup @verified
+if ($pattern.Count -ne 1) { throw 'already expanded' }
 $pattern.Current.ExpandCollapseState = 'Collapsed'
-$group.First = $box
 $button.Current.HasKeyboardFocus = $true
-Show-BridgeGroup $group
-$group.First = $box
+Show-BridgeGroup @verified
+if ($pattern.Count -ne 2) { throw 'manual collapse must be undone' }
 $button.Current.HasKeyboardFocus = $false
-$button.Current.Name = 'Run command'
-Show-BridgeGroup $group
-if ($pattern.Count -ne 2) { throw 'unexpected toggle' }
+$button.Current.IsEnabled = $false
+Show-BridgeGroup @verified
+$button.Current.IsEnabled = $true
+$button.Current.Name = '确认执行'
+Show-BridgeGroup @verified
+if ($pattern.Count -ne 2) { throw 'disabled or action button' }
 $frame.Current.Name = 'App view for opencode_await_result'
 if (Get-BridgeGroup $item) { throw 'wait-only group' }
 $frame.Current.Name = 'App view for opencode_execute_plan'
@@ -135,38 +150,64 @@ $hook = New-BridgeNode $type::Group '' 'relative' $turn
 $hook | Add-Member NoteProperty Previous $heading
 $box | Add-Member NoteProperty Previous $hook
 $heading | Add-Member NoteProperty Next $hook
-$button.Current.Name = '已运行 11 秒'
-$group.First = $box
-$script:stepCount = 0
-function Start-Sleep {
-    param($Milliseconds)
-    $script:stepCount++
-    switch ($script:stepCount) {
-        1 { $heading.Next = $script:group; $script:group.First = $script:button }
-        2 { $box.Parent = $null; $script:group.First = $hook }
-        3 { $script:group.First = $script:button }
-        default { throw 'continued after the first fold' }
-    }
-}
-Watch-BridgeCard 42 '${ticket}'
-if ($pattern.Count -ne 3 -or $script:stepCount -ne 3) { throw 'lost the flat handoff or toggled too early' }
-Show-BridgeGroup $group
-if ($pattern.Count -ne 3) { throw 'reopened a manually folded card' }
+$button.Current.Name = 'Worked for 1m 20s'
+$flat = Get-BridgeGroup $item
+if (!$flat.Heading) { throw 'missing delayed anchor' }
+Show-BridgeGroup @flat
+if ($pattern.Count -ne 2) { throw 'missing group' }
+$heading.Next = $group
+Show-BridgeGroup @flat
+if ($pattern.Count -ne 2) { throw 'unrelated button while the card is live' }
+$box.Parent = $null
+Show-BridgeGroup @flat
+if ($pattern.Count -ne 3) { throw 'delayed group' }
 $box.Parent = $turn
 $box.Previous = $group
-if (Get-BridgeGroup $item) { throw 'crossed an existing fold' }
+if (Get-BridgeGroup $item) { throw 'crossed a fold in VS Code' }
 $box.Previous = $hook
 $hook.Previous = $null
 if (Get-BridgeGroup $item) { throw 'guessed a missing heading' }
+$desktopView = $true
+$frame.Current.Name = '「opencode_execute_plan」的应用视图'
+$button.Current.Name = '已工作 19s'
+$button.Current.ClassName = ''
+$box.Previous = $button
+$verified = Get-BridgeGroup $item
+if (!$verified.Button) { throw 'missed standalone sibling' }
+Show-BridgeGroup @verified
+Show-BridgeGroup @verified
+if ($pattern.Count -ne 5) { throw 'lost recurring fold' }
+$heading.Current.Name = '智能体说'
+$heading.Current.ClassName = ''
 $box.Previous = $heading
-function Start-Sleep { param($Milliseconds) $box.Parent = $null; $heading.Next = $null }
-Watch-BridgeCard 42 '${ticket}'
-if ($pattern.Count -ne 3) { throw 'expanded a different reply' }
-$box.Parent = $turn
-$button.Current.IsEnabled = $false
-function Start-Sleep { param($Milliseconds) $box.Parent = $null; $heading.Next = $script:group }
-Watch-BridgeCard 42 '${ticket}'
-if ($pattern.Count -ne 3) { throw 'expanded a disabled group' }
+$heading.Next = $button
+$flat = Get-BridgeGroup $item
+if (!$flat.Heading) { throw 'missed standalone heading' }
+Show-BridgeGroup @flat
+if ($pattern.Count -ne 6) { throw 'missed the new localized duration' }
+$view = New-BridgeNode $type::Document 'Project - Antigravity' '' $null
+$view | Add-Member ScriptMethod GetCurrentPropertyValue { param($prop) $this.Current.Url }
+$view | Add-Member ScriptMethod FindAll { param($scope, $condition) ,@($button) }
+$ticketId = '11223344-1234-4567-abcd-001122334455'
+$view.Current.Url = 'http://127.0.0.1:51234/c/' + $ticketId + '?project=demo'
+if (!(Test-BridgePage $view $ticketId)) { throw 'missed exact local URL' }
+if (Test-BridgePage $view '21223344-1234-4567-abcd-001122334455') { throw 'wrong conversation' }
+$view.Current.Url = 'https://example.com/c/' + $ticketId
+if (Test-BridgePage $view $ticketId) { throw 'external URL' }
+$receipt = New-BridgeNode $type::Text '本次会话配置 AB-11223344-123' '' $turn
+$button | Add-Member NoteProperty Next $receipt
+if (!(Find-BridgeReceipt $view $ticketId)) { throw 'missing receipt' }
+$receipt.Current.Name = '本次会话配置 AB-22223344-123'
+if (Find-BridgeReceipt $view $ticketId) { throw 'wrong receipt' }
+$receipt.Current.Name = '本次会话配置'
+if (Find-BridgeReceipt $view $ticketId) { throw 'guessed a reply' }
+$paragraph = New-BridgeNode $type::Group '' '' $turn
+$ref = New-BridgeNode $type::Text 'AB-11223344-123' '' $paragraph
+$paragraph | Add-Member NoteProperty First $ref
+$receipt | Add-Member NoteProperty Next $paragraph
+if (!(Find-BridgeReceipt $view $ticketId)) { throw 'lost formatted receipt' }
+$receipt.Next = $heading
+if (Find-BridgeReceipt $view $ticketId) { throw 'crossed reply boundary' }
 'ok'
 `;
   const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', vscodeCardsScript + fakeHost],
