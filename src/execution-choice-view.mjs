@@ -1,4 +1,5 @@
 import { claudeEfforts, engineIds, engineName } from './engines.mjs';
+import { runAccess } from './access-view.mjs';
 import { levelLabel } from './model-view.mjs';
 import { t } from './i18n.mjs';
 
@@ -17,10 +18,11 @@ function button(text, className, click) {
 }
 
 // This editor has no settings writer. Its only mutation is a decision for
-// the ticket displayed here, with a single snapshot of the three fields.
+// the ticket displayed here, with a single snapshot of the run settings.
 export function showExecutionChoice(host, request, job, valid, finish) {
   const { ticket, choice } = job;
-  const { token, defaults, workspace, goal } = choice;
+  const { token, workspace, goal } = choice;
+  let defaults = choice.defaults;
   const binding = { ticket, token };
   const root = node('section', 'run-choice');
   const intro = node('div', 'choice-intro');
@@ -59,7 +61,14 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   const confirm = button(t('确认执行', 'Confirm and run'), 'primary', () => decide('confirm'));
   const cancel = button(t('取消', 'Cancel'), 'utility', () => decide('cancel'));
   footer.append(hint, cancel, confirm);
-  root.append(intro, engineRow, fields, actions, note, footer);
+  const access = choice.access && runAccess(choice, binding, request, valid, result => {
+    defaults = result.defaults;
+    origin.title = result.workspace;
+    origin.textContent = (result.workspace.split(/[\\/]/).pop() || result.workspace) + ' · ' +
+      t('已带入', 'Prefilled from ') + (result.source === 'project' ? t('项目配置', 'project settings') : t('全局默认', 'global defaults'));
+    select(defaults[result.engine]);
+  }, draw);
+  root.append(intro, ...(access ? [access.root] : []), engineRow, fields, actions, note, footer);
   host.replaceChildren(root);
   host.hidden = false;
 
@@ -69,13 +78,14 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   const storageKey = 'agent-bridge:choice:' + ticket;
   function rememberDraft() {
     try {
-      sessionStorage.setItem(storageKey, JSON.stringify({ expiresAt: choice.expiresAt, ...draft }));
+      sessionStorage.setItem(storageKey, JSON.stringify({ expiresAt: choice.expiresAt, workspace: access?.workspace(), ...draft }));
     } catch { /* Some embedded views disable storage. */ }
   }
   function initialSelection() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
-      if (saved?.expiresAt === choice.expiresAt && choice.expiresAt > Date.now() && engineIds.includes(saved.engine)
+      if (saved?.expiresAt === choice.expiresAt && (!saved.workspace || saved.workspace === workspace)
+          && choice.expiresAt > Date.now() && engineIds.includes(saved.engine)
           && typeof saved.model === 'string' && typeof saved.effort === 'string') {
         return { engine: saved.engine, model: saved.model, effort: saved.effort };
       }
@@ -129,7 +139,9 @@ export function showExecutionChoice(host, request, job, valid, finish) {
       new Option(id === 'off' ? t('关闭', 'Off') : levelLabel(id), id)));
     effort.value = draft.effort;
     effort.disabled = submitting || !levels.size;
-    model.disabled = confirm.disabled = cancel.disabled = submitting;
+    model.disabled = cancel.disabled = submitting;
+    confirm.disabled = submitting || Boolean(access && !access.ready());
+    access?.busy(submitting);
     refresh.disabled = submitting || loading;
   }
 
@@ -141,6 +153,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
     message(t('正在读取模型列表…', 'Loading models…'));
     try {
       const result = await request('opencode_list_models', { choice: { ...binding, visible: !document.hidden }, engine: draft.engine,
+        ...(access && access.workspace() !== workspace && { workspace: access.workspace() }),
         ...(draft.engine === 'claude' && draft.model && { claudeModel: draft.model }), ...(force && { refresh: true }) });
       if (current !== revision || !valid()) return;
       catalog = result;
@@ -176,7 +189,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   });
 
   async function decide(action) {
-    if (submitting || !valid()) return;
+    if (submitting || !valid() || (action === 'confirm' && confirm.disabled)) return;
     submitting = true;
     loading = false;
     ++revision;
@@ -184,7 +197,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
     message(action === 'cancel' ? t('正在取消…', 'Cancelling…') : t('正在提交…', 'Submitting…'));
     try {
       const result = await request('opencode_execution_choice', { ...binding, action,
-        ...(action === 'confirm' && { selection: { ...draft } }) });
+        ...(action === 'confirm' && { selection: { ...draft }, ...(access && { access: access.value() }) }) });
       try { sessionStorage.removeItem(storageKey); } catch { /* Optional draft. */ }
       if (valid()) finish(result);
     } catch (error) {

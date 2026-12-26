@@ -302,6 +302,10 @@ function routeFileDelivery(input) {
       overwrite.proposedOverrides = { ...intent.proposal, ...tool.args.proposedOverrides };
     }
     const workspace = localWorkspace(input);
+    if (workspace && typeof tool.args.workspace === 'string' && path.isAbsolute(tool.args.workspace) &&
+        path.resolve(tool.args.workspace).toLowerCase() !== path.resolve(workspace).toLowerCase()) {
+      overwrite.suggestedWorkspace = tool.args.workspace;
+    }
     if (workspace) overwrite.workspace = workspace;
     return toolOverwrite(tool, overwrite);
   }

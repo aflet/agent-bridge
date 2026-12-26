@@ -87,5 +87,12 @@ export function acpEvents(sessionId, observe) {
       observe({ type: 'tool_use', part });
     }
   }
-  return { update, report: () => ({ text, tooLong }) };
+  // Harness sends the tool_call first, then requests permission using
+  // only its ID. Reuse only a live call from this exact ACP session.
+  function permissionCall(request) {
+    const current = { ...calls.get(request.toolCallId) };
+    for (const [key, value] of Object.entries(request)) if (value != null) current[key] = value;
+    return current;
+  }
+  return { update, permissionCall, report: () => ({ text, tooLong }) };
 }

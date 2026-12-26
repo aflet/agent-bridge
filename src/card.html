@@ -524,6 +524,16 @@
           <p id="token-hint" class="muted">单次请求的上限。推理可能占用额度，实际输出受模型限制。</p>
           <p id="token-feedback" role="status" class="muted" hidden></p>
         </div>
+        <div class="retention">
+          <label for="permission-mode">默认权限模式</label>
+          <select id="permission-mode" aria-describedby="permission-hint" disabled>
+            <option value="smart">智能授权</option>
+            <option value="strict">严格模式</option>
+            <option value="ask">逐次确认</option>
+          </select>
+        </div>
+        <p class="muted" id="permission-hint">控制三个执行器发来的额外权限请求，每次执行前可单独调整。</p>
+        <p class="muted" id="permission-feedback" role="status" hidden></p>
         <details class="output-options" id="output-options">
           <summary>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></svg>

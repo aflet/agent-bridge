@@ -1,0 +1,199 @@
+import { t } from './i18n.mjs';
+
+function node(tag, css = '', text = '') {
+  const element = document.createElement(tag);
+  element.className = css;
+  if (text) element.textContent = text;
+  return element;
+}
+
+function action(label, css, click) {
+  const button = node('button', css, label);
+  button.type = 'button';
+  button.addEventListener('click', click);
+  return button;
+}
+
+export function runAccess(choice, binding, request, valid, change, draw) {
+  const access = choice.access;
+  const root = node('div', 'run-access');
+  const fields = node('div', 'choice-fields');
+  const directory = node('input', 'run-directory');
+  directory.type = 'text';
+  directory.spellcheck = false;
+  directory.value = directory.title = choice.workspace;
+  directory.autocomplete = 'off';
+  const mode = node('select', 'run-mode');
+  mode.append(new Option(t('智能授权', 'Smart'), 'smart'), new Option(t('严格模式', 'Strict'), 'strict'),
+    new Option(t('逐次确认', 'Ask each time'), 'ask'));
+  mode.value = choice.permissionMode ?? 'smart';
+  for (const [control, name] of [[directory, t('工作目录', 'Working directory')], [mode, t('权限模式', 'Permission mode')]]) {
+    const label = node('label', 'muted', name);
+    label.append(control);
+    fields.append(label);
+  }
+  const candidates = node('div', 'choice-paths');
+  const hint = node('div', 'muted access-hint');
+  const output = node('div', 'muted access-output');
+  const warning = node('div', 'access-warning');
+  warning.setAttribute('role', 'status');
+  const extras = node('details', 'access-extras');
+  const summary = node('summary', '', t('附加只读路径', 'Additional read access'));
+  const list = node('div', 'choice-paths');
+  const input = node('textarea', 'extra-input');
+  input.rows = 2;
+  input.spellcheck = false;
+  input.placeholder = t('每行一个本机绝对路径，可填文件或目录', 'One local absolute file or folder path per line');
+  input.setAttribute('aria-label', input.placeholder);
+  extras.append(summary, list, input);
+  const commands = node('div', 'choice-paths');
+  const approval = node('input');
+  approval.type = 'checkbox';
+  approval.addEventListener('change', draw);
+  root.append(fields, candidates, output, warning, hint, extras, commands);
+  let current = { ...access, workspace: choice.workspace };
+  let pending = false, timer, revision = 0;
+  const checks = new Map();
+  const inside = file => {
+    const normalize = path => path.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
+    const base = normalize(current.workspace);
+    return normalize(file) === base || normalize(file).startsWith(base + '\\');
+  };
+  function describe() {
+    const strict = mode.value === 'strict';
+    extras.hidden = strict;
+    hint.textContent = strict ? t('执行器请求额外权限时自动拒绝。', 'Automatically deny extra permissions.')
+      : mode.value === 'ask' ? t('执行器发来的每项权限请求都需确认。', 'Confirm each permission request from the executor.')
+      : t('授权范围内的普通文件可直接读取，其他额外请求需确认。', 'Allow ordinary file reads in scope. Confirm other requests.');
+    const suggestions = access.suggestions.filter(path => path !== current.workspace);
+    const buttons = suggestions.map(path => action(t('切换到 ', 'Switch to ') + path, 'choice-link', () => edit(path)));
+    if (current.workspace !== choice.workspace) {
+      buttons.push(action(t('恢复原目录', 'Restore original folder'), 'choice-link', () => edit(choice.workspace)));
+    }
+    candidates.replaceChildren(...buttons);
+    candidates.hidden = !buttons.length;
+    const files = [...new Set([...access.inputs, ...access.suggestions, ...access.inputPaths.filter(p => /^[a-z]:[\\/]/i.test(p))])].filter(path => !inside(path));
+    list.replaceChildren();
+    checks.clear();
+    for (const path of files) {
+      const box = node('input');
+      box.type = 'checkbox';
+      const row = node('label', 'scope-item');
+      row.append(box, node('span', '', path));
+      checks.set(path, box);
+      list.append(row);
+    }
+    extras.open = files.length > 0;
+    const warnings = [];
+    if (files.length) warnings.push(t('方案涉及工作目录外的路径。请核对工程目录和只读输入。',
+      'The plan refers to paths outside this folder. Check the project and read access.'));
+    if (current.queue?.position) warnings.push(current.queue.conflict
+      ? t('工作目录或产物目录正被占用，确认后将排队。', 'Working or output folder in use. This run will queue.')
+      : t('当前已达并发上限，确认后将排队。', 'At the concurrency limit. This run will queue.'));
+    warning.textContent = warnings.join(' ');
+    warning.hidden = !warnings.length;
+    output.textContent = t('产物目录 · ', 'Output · ') + current.output;
+    commands.replaceChildren();
+    commands.hidden = !current.commands?.length;
+    if (current.commands?.length) {
+      commands.append(node('strong', '', t('本机检查命令', 'Local checks')));
+      for (const check of current.commands) commands.append(node('code', '', check.directory + '\n' + check.command));
+      if (current.checkApproval) {
+        const label = node('label', 'scope-item');
+        approval.checked = false;
+        label.append(approval, node('span', '', t('允许在新目录运行以上检查', 'Approve these checks in the new folder')));
+        commands.append(label);
+      }
+    }
+  }
+  function edit(path, wait = 0) {
+    const stamp = ++revision;
+    clearTimeout(timer);
+    directory.value = path;
+    pending = true;
+    draw();
+    warning.hidden = false;
+    warning.textContent = t('正在核对目录…', 'Checking folder…');
+    timer = setTimeout(async () => {
+      if (!valid()) return;
+      try {
+        const result = await request('opencode_execution_preview', { ...binding, workspace: path.trim() });
+        if (!valid() || revision !== stamp) return;
+        current = result;
+        directory.value = directory.title = result.workspace;
+        pending = false;
+        describe();
+        change(result);
+      } catch (error) {
+        if (!valid() || revision !== stamp) return;
+        warning.textContent = error.message || String(error);
+        warning.hidden = false;
+      }
+      draw();
+    }, wait);
+  }
+  directory.addEventListener('input', () => edit(directory.value, 400));
+  mode.addEventListener('change', describe);
+  describe();
+  return {
+    root,
+    busy(value) {
+      for (const control of root.querySelectorAll('input, select, button, textarea')) control.disabled = value;
+    },
+    ready: () => !pending && (!current.checkApproval || approval.checked),
+    workspace: () => current.workspace,
+    value() {
+      const readPaths = [...checks].filter(([, box]) => box.checked).map(([path]) => path);
+      return { workspace: current.workspace, permissionMode: mode.value,
+        readPaths: mode.value === 'strict' ? [] : [...new Set([...readPaths, ...input.value.split(/\r?\n/).map(p => p.trim()).filter(Boolean)])],
+        ...(approval.checked && current.checkApproval && { checkApproval: current.checkApproval }) };
+    },
+  };
+}
+
+// Reuse the same controls in the chat and the task manager. The server
+// consumes the nonce once, even with two windows open.
+export function showPermission(host, request, job, finish) {
+  const { ticket, permission: info } = job;
+  const { token, conversationId } = info;
+  const root = node('section', 'run-permission');
+  root.setAttribute('role', 'alert');
+  const names = { read: t('读取', 'Read'), search: t('搜索', 'Search'), edit: t('修改', 'Edit'),
+    delete: t('删除', 'Delete'), move: t('移动', 'Move'), execute: t('执行命令', 'Run command'), fetch: t('联网', 'Network') };
+  const kind = Object.hasOwn(names, info.kind) ? names[info.kind] : t('额外权限', 'Additional permission');
+  root.append(node('strong', '', t('等待权限确认 · ', 'Permission required · ') + kind),
+    node('div', 'muted', t('工作目录 · ', 'Working directory · ') + info.workspace));
+  if (info.title && info.title !== info.command && !info.paths.some(path => info.title.endsWith(path))) {
+    root.append(node('div', '', info.title));
+  }
+  for (const path of info.paths) root.append(node('code', '', path));
+  if (info.command) root.append(node('code', '', info.command));
+  if (info.reason) root.append(node('div', 'muted', t('工具说明 · ', 'Tool description · ') + info.reason));
+  const deadline = new Date(info.expiresAt).toLocaleTimeString();
+  root.append(node('div', 'muted', t('仅本次任务有效，' + deadline + ' 前未确认将拒绝此操作。', 'This task only. Automatically denied at ' + deadline + '.')));
+  const buttons = node('div', 'choice-footer');
+  const status = node('div', 'muted');
+  root.append(buttons, status);
+  let busy = false;
+  function add(decision, text, css) {
+    buttons.append(action(text, css, async () => {
+      if (busy) return;
+      busy = true;
+      for (const button of buttons.children) button.disabled = true;
+      try {
+        await request('opencode_permission', { ticket, token, decision, ...(conversationId && { conversationId }) });
+        status.textContent = t('已提交，正在继续…', 'Submitted. Resuming…');
+      } catch (error) {
+        status.textContent = error.message || String(error);
+        busy = false;
+        for (const button of buttons.children) button.disabled = false;
+      }
+      finish();
+    }));
+  }
+  add('deny', t('拒绝', 'Deny'), 'utility danger');
+  if (info.reusable) add('task', t('本次任务允许读取此文件', 'Allow this file for this task'), 'utility');
+  add('once', t('仅允许一次', 'Allow once'), 'primary');
+  host.replaceChildren(root);
+  host.hidden = false;
+}

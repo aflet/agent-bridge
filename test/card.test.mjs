@@ -26,6 +26,8 @@ function card(responses, host = {}) {
   class Element {
     constructor() { this.dataset = {}; this.listeners = {}; }
     get childElementCount() { return this.items?.length ?? 0; }
+    get children() { return this.items ?? []; }
+    querySelectorAll() { return this.children.flatMap(child => child instanceof Element ? [child, ...child.querySelectorAll()] : []); }
     focus() { document.activeElement = this; this.focused = true; }
     select() { this.selected = true; }
     setAttribute(key, value) { this[key] = value; }
@@ -117,6 +119,56 @@ const awaitingChoice = {
       dsh: { engine: 'dsh', model: 'provider/model', effort: 'high' },
     } },
 };
+
+test('换目录带入目标配置，权限确认时展开原卡，答复后释放，不重复确认', async () => {
+  const workspace = 'D:/projects/V104';
+  const manual = 'D:/docs/manual.txt';
+  const access = { suggestions: [workspace], inputPaths: [manual], inputs: [manual], output: 'D:/out', queue: { position: 1, conflict: true } };
+  const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access, permissionMode: 'smart' } };
+  const permission = { token: 'op-token', workspace, kind: 'execute', command: 'Get-Location', conversationId: 'window-a',
+    paths: [], expiresAt: Date.now() + 300000 };
+  let submitted, allowed;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return submitted
+      ? { ...running, engine: 'opencode', permission: allowed ? undefined : permission } : pending;
+    if (name === 'opencode_execution_preview') return { workspace, output: 'D:/build', engine: 'opencode',
+      defaults: pending.choice.defaults, source: 'project' };
+    if (name === 'opencode_list_models') return { models: ['fake/a'] };
+    if (name === 'opencode_execution_choice') {
+      submitted = args;
+      return { status: 'accepted', ticket: 'one' };
+    }
+    assert.equal(name, 'opencode_permission');
+    assert.equal(allowed, undefined);
+    allowed = args;
+    return { handled: true };
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const view = ui.element('execution-choice');
+  assert.match(textOf(view), /排队/);
+  await control(view, '切换到 ' + workspace)();
+  assert.equal(findButton(view, '确认执行').disabled, true);
+  await ui.tickAt(0);
+  assert.match(textOf(view), /D:\/build/);
+  const elements = view.querySelectorAll();
+  elements.find(el => el.className === 'extra-input').value = manual;
+  const mode = elements.find(el => el.className === 'run-mode');
+  mode.value = 'ask';
+  mode.listeners.change();
+  await control(view, '确认执行')();
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted.access)), { workspace, permissionMode: 'ask', readPaths: [manual] });
+  assert.match(textOf(view), /Get-Location/);
+  assert.equal(ui.element('last').textContent, '等待权限确认');
+  assert.equal(ui.element('last').className, 'agent-bridge-one');
+  assert.equal(findButton(view, '本次任务允许读取此文件'), undefined);
+  const allow = control(view, '仅允许一次');
+  await Promise.all([allow(), allow()]);
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(allowed)), { ticket: 'one', token: 'op-token', decision: 'once', conversationId: 'window-a' });
+  assert.equal(view.hidden, true);
+  assert.equal(ui.element('last').className, '');
+});
 
 test('本次会话配置保留用户正在编辑的三项，确认后才提交，运行卡不再显示编辑器', async () => {
   let decision;

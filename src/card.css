@@ -223,7 +223,7 @@ summary:hover .job-heading { color: var(--accent); }
 .task-overview label { margin-left: auto; }
 #task-limit { margin-left: 6px; }
 #task-filter { margin-top: 14px; }
-.task-item { display: flex; gap: 10px; padding-block: 12px; }
+.task-item { display: flex; flex-wrap: wrap; gap: 10px; padding-block: 12px; }
 .task-box { margin-top: 3px; }
 .task-item details { min-width: 0; flex: 1; }
 .task-item .job-content { margin: 10px 0 0; }
@@ -271,6 +271,29 @@ summary:hover .job-heading { color: var(--accent); }
 body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #status-title { font-weight: 550; }
 [data-state="awaiting_confirmation"] { --state: var(--warning); }
+.task-permission { min-width: 0; flex: 1 0 100%; }
+.run-access, .run-permission, .choice-paths, .access-extras[open] {
+  display: grid; gap: 7px; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
+}
+.run-access input:not([type="checkbox"]), .run-access textarea { width: 100%; min-width: 0; }
+.run-access input, .run-access select { color: var(--ink); }
+.run-access .scope-item { display: flex; align-items: baseline; gap: 8px; }
+.scope-item input { flex: none; }
+.run-access .choice-link { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.access-warning { color: var(--warning); }
+.access-extras summary { color: var(--accent); }
+.extra-input, .run-permission code, .choice-paths code {
+  font: inherit; padding: 6px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);
+  border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical;
+}
+.run-permission {
+  margin: 8px 0; padding: 12px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--warning) 42%, transparent);
+  background: color-mix(in srgb, var(--warning) 5%, transparent);
+}
+.run-permission strong { color: var(--warning); }
+.run-permission .choice-footer { justify-content: flex-end; }
+.run-permission .choice-footer button { white-space: normal; }
+.run-permission code, .choice-paths code { font: 12px/1.5 Consolas, monospace; max-height: 180px; overflow: auto; }
 .run-choice { display: grid; width: 100%; min-width: 0; gap: 12px; padding-bottom: 10px; color: var(--ink); font-size: 13px; }
 .run-choice .choice-goal { font-weight: 600; overflow-wrap: anywhere; }
 .choice-source { overflow-wrap: anywhere; margin-top: 2px; }

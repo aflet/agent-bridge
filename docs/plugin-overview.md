@@ -1,16 +1,14 @@
-## Agent Bridge v5.3.4
+## Agent Bridge v5.4.0
 
-Antigravity 负责规划和审查。OpenCode、DeepSeek Harness 或 Claude Code 在后台执行，结果回到原会话。每次执行前请在聊天卡片确认执行器、模型和推理等级。卡片预填项目或全局设置，选择仅本次生效。
+Antigravity 规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 执行，结果回到原会话。每次确认目录、权限模式、执行器、模型和推理等级。额外授权可在聊天或任务管理中处理。
 
-Antigravity plans and reviews changes. Confirm the executor, model and reasoning effort for each run. OpenCode, DeepSeek Harness or Claude Code runs the task via ACP. Claude Code needs `claude-agent-acp`.
+Antigravity plans and reviews changes. Confirm the folder, permissions and model for each run. Handle extra requests in chat or Task Manager. Claude Code needs `claude-agent-acp`.
 
 ### Quick start
 
-1. Open **Agent Bridge** in the sidebar. Choose a language, engine and model in **Settings**.
-2. Open **Check** and click **Run check**. Then turn on **Orchestrator mode**.
-3. In your project chat, describe the change and how to verify it.
-
-> Fix the garbled Chinese text in CSV exports. Keep the file names and run the relevant tests.
+1. In **Agent Bridge → Settings**, choose an engine and model.
+2. Click **Run check**, then enable **Orchestrator mode**.
+3. Describe your change and how to verify it in the project chat.
 
 Click the version to check for updates. Reload after installation.
 

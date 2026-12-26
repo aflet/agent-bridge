@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import pkg from '../package.json' with { type: 'json' };
 import { readyFile } from '../skills/opencode-execute/guard/test-writes.mjs';
+import { permissionController } from './permissions.mjs';
 import { acpEvents } from './acp-events.mjs';
 import { claudeCatalog, claudeChoices, claudeLaunch, claudeIssue } from './claude.mjs';
 import { dshLaunch } from './dsh.mjs';
@@ -73,7 +74,7 @@ export async function configureSession(job, created, request, catalogOnly = fals
       throw new TaskError('Claude Code 当前模型未提供所选推理等级，请刷新模型列表后重新选择。未发送任务。');
     }
     await set('effort', job.claudeEffort);
-    await set('mode', 'acceptEdits');
+    await set('mode', job.permissionMode === 'ask' ? 'default' : 'acceptEdits');
   }
 }
 
@@ -124,9 +125,13 @@ export async function runAcp(job, { env, prompt, signal, onChild, onStage, obser
   app.onNotification(methods.client.session.update, ({ params }) => {
     if (pending && !signal.aborted) events.update(params);
   });
-  // This unattended worker has no interactive approver. Never grant an
-  // additional permission, including an agent's "allow always" option.
-  app.onRequest(methods.client.session.requestPermission, () => ({ outcome: { outcome: 'cancelled' } }));
+  const permissions = permissionController(job);
+  const finished = new AbortController();
+  app.onRequest(methods.client.session.requestPermission, ({ params }) => {
+    if (!pending || params.sessionId !== sessionId || !job.permissionMode) return { outcome: { outcome: 'cancelled' } };
+    const toolCall = events.permissionCall(params.toolCall);
+    return permissions.request({ ...params, toolCall }, AbortSignal.any([signal, finished.signal, connection.signal]));
+  });
   const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
   child.on('error', () => connection.close());
   child.stdin.on('error', () => connection.close());
@@ -177,6 +182,8 @@ export async function runAcp(job, { env, prompt, signal, onChild, onStage, obser
     error = cause;
   } finally {
     pending = false;
+    finished.abort();
+    await permissions.settled();
     signal.removeEventListener('abort', cancel);
     clearTimeout(cancelTimer);
     if (canClose && sessionId && !connection.signal.aborted) {
@@ -187,9 +194,11 @@ export async function runAcp(job, { env, prompt, signal, onChild, onStage, obser
     connection.close();
     status = await shutdown(child, closed);
   }
-  if (signal.aborted) return { stopped: true, exitCode: null };
+  // A permission request can see stop.request and cancel before the
+  // worker's control timer fires. A fast adapter may already have exited.
+  if (signal.aborted || (job.stopRequest && existsSync(job.stopRequest))) return { stopped: true, exitCode: null };
   if (error || status.code !== 0 || status.reason) {
-    return { exitCode: status.code, problem: acpFailure(job.engine, error, stderr, phase) };
+    return { exitCode: status.code, problem: permissions.problem() || acpFailure(job.engine, error, stderr, phase) };
   }
-  return { exitCode: status.code, ...events.report() };
+  return { exitCode: status.code, ...events.report(), permissionProblem: permissions.problem() };
 }

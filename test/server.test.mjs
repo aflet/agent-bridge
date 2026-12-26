@@ -14,7 +14,10 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   const s = scenario(t);
   const a = await s.start();
   const tools = (await a.client.listTools()).tools;
-  assert.equal(tools.length, 24);
+  assert.equal(tools.length, 26);
+  for (const name of ['opencode_permission', 'opencode_execution_preview']) {
+    assert.deepEqual(tools.find(tool => tool.name === name)?._meta.ui.visibility, ['app']);
+  }
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_execution_choice')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_update')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_environment_repair')?._meta.ui.visibility, ['model']);
@@ -132,7 +135,7 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   assert.equal(missing.status, 'unknown');
   assert.equal(missing.retry, undefined);
   assert.deepEqual((await a.settings({ enabled: true })).structuredContent,
-    { enabled: true, language: 'zh-CN', engine: 'opencode', model: '', opencodeMaxOutputTokens: 128000,
+    { enabled: true, permissionMode: 'smart', language: 'zh-CN', engine: 'opencode', model: '', opencodeMaxOutputTokens: 128000,
       dshMaxOutputTokens: 128000, claudeModel: null, claudeMaxOutputTokens: 128000,
       outputDirectory: '', pluginVersion: version, last: null });
   fs.writeFileSync(recent, '{');
@@ -142,7 +145,7 @@ test('最近记录丢失、JSON 损坏、结果损坏均不影响设置读写', 
   fs.writeFileSync(s.file(id, 'task.json'), JSON.stringify({ workspace: s.workspace }));
   fs.writeFileSync(s.file(id, 'result.json'), '{');
   assert.deepEqual((await a.settings({ enabled: false, outputDirectory: '导出' })).structuredContent,
-    { enabled: false, language: 'zh-CN', engine: 'opencode', model: 'fake/b', opencodeMaxOutputTokens: 128000,
+    { enabled: false, permissionMode: 'smart', language: 'zh-CN', engine: 'opencode', model: 'fake/b', opencodeMaxOutputTokens: 128000,
       dshMaxOutputTokens: 128000, claudeModel: null, claudeMaxOutputTokens: 128000,
       outputDirectory: '导出', pluginVersion: version, last: null });
   assert.equal(ticket(await a.delegate('已关闭')), null);

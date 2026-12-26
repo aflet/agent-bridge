@@ -4,6 +4,7 @@ import { evaluateReport } from './outcome.mjs';
 import { commandEvidence } from './acceptance.mjs';
 import { applyProjectVerification, projectCommandEvidence, verifyProject } from './project-verifier.mjs';
 import { plannedCheckEvidence, plannedCheckSummary, runPlannedChecks } from './planned-checks.mjs';
+import { preflight } from './working-paths.mjs';
 import { awaitSlot } from './queue.mjs';
 import { activityTracker, startupTimer } from './progress.mjs';
 import { runAcp } from './acp.mjs';
@@ -136,6 +137,9 @@ async function run(job) {
           outcome.problem = verification.message;
         }
       }
+      if (response.permissionProblem && ['failed', 'unknown'].includes(outcome.status)) {
+        outcome.problem = [response.permissionProblem, outcome.problem].filter(Boolean).join('\n');
+      }
       Object.assign(active, outcome);
     }
   } catch (error) {
@@ -162,6 +166,7 @@ if (process.argv[2] === '--claude-hook') {
   const job = loadJob(process.argv[2]);
   try {
     if (await awaitSlot(job)) {
+      if (job.realOutput) preflight(job);
       await run(job);
     } else {
       writeWorkerJson(job.result, { status: 'stopped', exitCode: null, finishedAt: Date.now(), cancelledBeforeStart: true });

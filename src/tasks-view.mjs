@@ -1,3 +1,4 @@
+import { showPermission } from './access-view.mjs';
 import { phase, metrics, updateEvents, inactivity, setText, statusLabel } from './activity-view.mjs';
 import { retryDelay, visiblePoll } from './poll.mjs';
 import { engineName } from './engines.mjs';
@@ -105,8 +106,10 @@ export function taskCenter(request, labels, feedback, jobModel) {
     single.addEventListener('click', () => stopJobs([item.ticket]));
     body.append(events, single);
     details.append(summary, body);
-    row.append(box, details);
-    return { row, box, status, current, meta, events, single, relocalize };
+    const permission = node('div', 'task-permission');
+    permission.hidden = true;
+    row.append(box, details, permission);
+    return { row, permission, box, status, current, meta, events, single, relocalize };
   }
 
   function render() {
@@ -129,7 +132,15 @@ export function taskCenter(request, labels, feedback, jobModel) {
       const view = rows.get(item.ticket) || makeRow(item);
       rows.set(item.ticket, view);
       setText(view.status, statusLabel(item, labels));
-      view.status.dataset.level = inactivity(item) || ['queued', 'stopping', 'unknown'].includes(item.status) ? 'warning' : 'active';
+      if (view.token !== item.permission?.token) {
+        view.token = item.permission?.token;
+        if (item.permission) showPermission(view.permission, request, item, () => { if (panel && !busy) void refresh(); });
+        else {
+          view.permission.hidden = true;
+          view.permission.replaceChildren();
+        }
+      }
+      view.status.dataset.level = item.permission || inactivity(item) || ['queued', 'stopping', 'unknown'].includes(item.status) ? 'warning' : 'active';
       const problem = item.stopProblem === '未能停止 ' + engineName(item.engine) + '，任务仍在执行。请稍后重试。'
         ? t(item.stopProblem, 'Could not stop ' + engineName(item.engine) + '. The task is still running. Try again later.')
         : item.stopProblem;
@@ -252,7 +263,10 @@ export function taskCenter(request, labels, feedback, jobModel) {
   activate.relocalize = () => {
     if (!panel) return;
     filterKey = undefined;
-    for (const row of rows.values()) row.relocalize();
+    for (const row of rows.values()) {
+      row.relocalize();
+      if (row.token) row.token = undefined;
+    }
     render();
     selection();
     if (notice) feedback(note, t(notice.zh, notice.en), notice.level);

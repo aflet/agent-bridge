@@ -18,7 +18,7 @@ function directoryKey(directory) {
   return path.resolve(resolved, path.relative(ancestor, absolute)).toLowerCase();
 }
 
-function resources(task) {
+export function resources(task) {
   return [...new Set([task.workspace, task.outputDirectory].filter(Boolean).map(directoryKey))];
 }
 

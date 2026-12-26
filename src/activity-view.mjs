@@ -18,6 +18,7 @@ export const labels = {
 };
 
 export function statusLabel(job, labels) {
+  if (job.permission) return t('等待权限确认', 'Permission required');
   if (job.status === 'running' && job.verifying) return job.reviewOwner === 'antigravity'
     ? t('计划检查中', 'Checking plan') : t('项目验收中', 'Verifying project');
   if (job.status === 'done' && job.acceptance?.status === 'passed') return t('验收通过', 'Verified');
@@ -60,7 +61,7 @@ function startupDuration(ms) {
 }
 
 export function inactivity(job, now = Date.now()) {
-  if (job.verifying || !['starting', 'running'].includes(job.status)) return '';
+  if (job.permission || job.verifying || !['starting', 'running'].includes(job.status)) return '';
   const since = job.activity?.startup?.since ?? job.activity?.lastEventAt ?? job.activity?.startedAt;
   if (!since || now - since < 300_000) return '';
   const duration = formatDuration(now - since);
@@ -98,6 +99,7 @@ function activityLabel(label) {
 }
 
 export function phase(job) {
+  if (job.permission) return t('等待权限确认', 'Permission required');
   if (job.status === 'queued') {
     const rank = job.position ? t('队列第 ' + job.position + ' 位', 'Queue position ' + job.position) : t('正在排队', 'Queued');
     return rank + (job.conflict ? t(' · 等待工作目录或产物目录释放', ' · Waiting for the workspace or output directory') : '');

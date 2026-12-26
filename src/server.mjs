@@ -5,7 +5,9 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
+import { decidePermission, pendingPermission } from './permissions.mjs';
+import { localPath, pathHints, preflight, projectDirectory, readScope } from './working-paths.mjs';
+import { admission, resources, liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
 import { listClaudeModels } from './acp.mjs';
 import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
 import { projectStore } from './projects.mjs';
@@ -44,6 +46,11 @@ const jobsRoot = path.join(dataRoot, 'jobs');
 const choices = executionChoices(dataRoot, jobsRoot);
 const foreground = foregroundChoices(choices);
 const preferencesFile = path.join(dataRoot, 'preferences.json');
+const permissionFile = path.join(dataRoot, 'permissions.json');
+const permissionSchema = z.enum(['strict', 'smart', 'ask']);
+function permissionDefault() {
+  return existsSync(permissionFile) ? permissionSchema.parse(readJson(permissionFile).mode) : 'smart';
+}
 const languageFile = path.join(dataRoot, 'language.json');
 function uiLanguage() {
   try {
@@ -360,6 +367,10 @@ function createJob(ticket, task) {
   const handoff = [
     plan,
     '',
+    '本次执行工作目录 · ' + workspace,
+    ...(task.inputPaths ?? []).map(entry => '必要输入 · ' + entry),
+    ...(task.readScope ?? []).map(entry => '本次额外只读路径 · ' + entry.path),
+    '',
     outputDirectoryHeading,
     '',
     '    ' + outputDirectory,
@@ -401,6 +412,9 @@ function createJob(ticket, task) {
   const createdAt = Date.now();
   writeJson(path.join(directory, 'task.json'), {
     workspace, outputDirectory, engine, maxOutputTokens, plan, spec, createdAt, retryOf, conversationId,
+    permissionMode: task.permissionMode, readScope: task.readScope, realOutput: task.realOutput, requestId: task.requestId,
+    chatWorkspace: task.chatWorkspace,
+    suggestedWorkspace: task.suggestedWorkspace, inputPaths: task.inputPaths, useProjectCheck: task.useProjectCheck,
     configSource: ['once', 'conversation', 'project', 'global'].includes(configSource) ? configSource : 'global',
     pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
@@ -530,6 +544,8 @@ function jobStatus(job, { includeResult = false } = {}) {
   if (state.cancelledBeforeStart) update.cancelledBeforeStart = true;
   if (state.workerPid && ['queued', 'starting', 'running'].includes(state.status)) {
     update.canStop = true;
+    const permission = pendingPermission(job.directory);
+    if (permission) update.permission = permission;
     if (state.stopProblem) update.stopProblem = state.stopProblem;
   }
   if (state.retry) update.retry = true;
@@ -578,6 +594,15 @@ function startWorker(job) {
       detached: true, windowsHide: true, stdio: 'ignore',
     });
     proc.once('error', failed);
+    // The host can unmount the chat iframe while the worker is running.
+    // Retries from history may have no await_result subscriber at all.
+    if (cards) {
+      const timer = setInterval(() => syncPermissionCard(job), 800).unref();
+      proc.once('close', () => {
+        clearInterval(timer);
+        cards.release(job.ticket);
+      });
+    }
     proc.once('exit', () => {
       try {
         if (existsSync(job.result)) return;
@@ -692,6 +717,7 @@ registerAppTool(server, 'opencode_switch', {
   inputSchema: {
     panel: ticketSchema,
     language: z.enum(['zh-CN', 'en']).optional(),
+    permissionMode: permissionSchema.optional(),
     enabled: z.boolean().optional(),
     engine: engineSchema.optional(),
     ...harnessSchema.shape,
@@ -702,12 +728,13 @@ registerAppTool(server, 'opencode_switch', {
   },
   annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   _meta: appOnly,
-}, handle(({ panel, language, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
+}, handle(({ panel, language, permissionMode, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...limits }) => {
   requirePanel(panel);
-  if ([language, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
+  if ([language, permissionMode, enabled, engine, model, claudeModel, claudeEffort, dshModel, dshEffort, dshTeam, outputDirectory, ...Object.values(limits)].some((value) => value !== undefined)) mkdirSync(dataRoot, { recursive: true });
   if (outputTokenKeys.some(key => limits[key] !== undefined)) {
     writeJson(tokenFile, tokenSettings.parse({ ...selectedLimits(), ...limits }));
   }
+  if (permissionMode !== undefined) writeJson(permissionFile, { mode: permissionMode });
   if (language !== undefined) writeJson(languageFile, { language });
   if (claudeModel !== undefined || claudeEffort !== undefined) {
     const claude = selectedClaude();
@@ -728,7 +755,7 @@ registerAppTool(server, 'opencode_switch', {
   if (outputDirectory !== undefined) writeJson(outputDirectoryFile, { directory: outputDirectory });
   const last = recentStatus();
   return respond('执行器设置', {
-    structuredContent: { ...globalSettings(), language: uiLanguage(), pluginVersion: serverInfo.version, last },
+    structuredContent: { ...globalSettings(), permissionMode: permissionDefault(), language: uiLanguage(), pluginVersion: serverInfo.version, last },
   });
 }));
 
@@ -752,7 +779,8 @@ registerAppTool(server, 'opencode_list_models', {
   _meta: appOnly,
 }, handle(async ({ panel, sessionToken, choice, engine = 'opencode', claudeModel, workspace, refresh }) => {
   if (choice) {
-    workspace = choices.requirePending(choice.ticket, choice.token).task.workspace;
+    const record = choices.requirePending(choice.ticket, choice.token);
+    workspace = workspace ? scopeFor(record, workspace, engine).task.workspace : record.task.workspace;
     if (choice.visible) foreground.visible(choice.ticket, choice.token);
   } else if (sessionToken) {
     const binding = requireSessionToken(sessionToken);
@@ -1270,7 +1298,7 @@ function choiceOptions(project, conversation, previous, requestedEngine) {
     engine, model: overrides.model ?? global.model, ...engineOptions(engine, overrides, global),
   })]));
   return {
-    engine: requestedEngine ?? project.effective.engine, source: project.configSource, defaults,
+    permissionMode: permissionDefault(), engine: requestedEngine ?? project.effective.engine, source: project.configSource, defaults,
     ...(conversation?.saved && { saved: executionSelection(conversation.effective) }),
     ...(previous && { previous: executionSelection(previous) }),
   };
@@ -1287,6 +1315,8 @@ function choiceStatus(record) {
   }
   return { ticket, status, language: uiLanguage(), engine, plan: planForDisplay(task.plan),
     choice: { ...options, token, expiresAt, workspace: task.workspace, conversationId: task.conversationId,
+      access: { ...pathHints(task), inputPaths: task.inputPaths ?? [], output: task.outputDirectory,
+        queue: queueHint(task), commands: commandPreview(task) },
       goal: task.plan.split('\n', 1)[0].slice(0, 240) } };
 }
 
@@ -1313,14 +1343,19 @@ registerAppTool(server, 'opencode_job_retry', {
   }
   const next = retryTicket(ticket);
   if (!choices.started(next)) {
-    const workspace = localDirectory(previous.workspace);
+    // An old machine or a renamed folder can leave a missing working directory.
+    // Keep the retry editable. Confirmation still requires a readable directory.
+    const workspace = localPath(previous.workspace) && !existsSync(previous.workspace)
+      ? previous.workspace : localDirectory(previous.workspace);
     const project = projects.get(workspace);
     if (!project.global.enabled) throw new Error('Orchestrator模式已关闭。请在执行器设置中开启后重试。');
     if (project.overrides.paused) throw new Error('该项目已暂停执行，请在项目配置中恢复后重试。');
     const conversationId = typeof previous.conversationId === 'string' && uuidPattern.test(previous.conversationId)
       ? previous.conversationId.toLowerCase() : undefined;
     const plan = handoffPlan(previous);
-    if (conversationId) syncConversationSession(conversationId, workspace, plan);
+    if (conversationId && !existsSync(sessionPath(conversationId))) {
+      syncConversationSession(conversationId, previous.chatWorkspace || workspace, plan);
+    }
     if (!plan.trim()) throw new Error('未找到原始交接方案，请重新委托。');
     const conversation = conversationId ? conversations.get(conversationId, { workspace, engine }) : null;
     if (conversation?.overrides?.paused === true) throw new Error('当前会话已暂停委托，请在会话配置中恢复后重试。');
@@ -1328,8 +1363,10 @@ registerAppTool(server, 'opencode_job_retry', {
     const verifier = previous.verifier === undefined ? undefined : verifierSchema.parse(previous.verifier);
     const managedChecks = previous.managedChecks === undefined ? undefined : managedChecksSchema.parse(previous.managedChecks);
     const task = { workspace, plan, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId,
+      chatWorkspace: previous.chatWorkspace || workspace,
+      suggestedWorkspace: previous.suggestedWorkspace, inputPaths: previous.inputPaths, useProjectCheck: previous.useProjectCheck,
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
-    const record = await choices.prepare(next, task, choiceOptions(project, conversation, previous, engine));
+    const record = await choices.prepare(next, task, choiceOptions(project, conversation, previous, engine), previous.requestId);
     if (record) return respond('等待确认重试', { structuredContent: choiceStatus(record) });
   }
   const item = historyItem(next);
@@ -1350,20 +1387,91 @@ function selectedOptions({ engine, model, effort }) {
   return { model: modelSchema.parse(model + (effort ? '#' + effort : '')) };
 }
 
-function launchChoice({ ticket, task, options }, selection) {
-  const { engine } = selection;
-  const { workspace, conversationId, retryOf } = task;
-  if (localDirectory(workspace).toLowerCase() !== workspace.toLowerCase()) throw new Error('工作区路径已变更，请重新委托。');
+const accessSchema = z.object({
+  workspace: checkPath, permissionMode: permissionSchema,
+  readPaths: z.array(checkPath).max(24).default([]),
+  checkApproval: z.string().max(64).optional(),
+}).strict();
+
+function outputFor(workspace, config, fileDelivery) {
+  const output = path.resolve(workspace, config.outputDirectory || defaultOutputDirectory);
+  if (!fileDelivery || inDeliveryWorkspace(workspace, output)) return output;
+  const fallback = path.join(workspace, defaultOutputDirectory);
+  return inDeliveryWorkspace(workspace, fallback) ? fallback : workspace;
+}
+
+function scopeFor(record, directory, engine) {
+  const { task, options } = record;
+  const workspace = projectDirectory(directory);
+  const changed = workspace.toLowerCase() !== task.workspace.toLowerCase();
   const project = projects.get(workspace, { engine });
-  const conversation = conversationId ? conversations.get(conversationId, { workspace, engine }) : null;
-  const config = conversation?.effective ?? project.effective;
-  if (!config.enabled) throw new Error('当前已关闭或暂停委托，任务没有启动。');
-  // A retry keeps the original output path and commands, even if settings changed in the meantime.
-  const previous = retryOf && loadJob(retryOf);
+  const original = changed ? projects.get(task.workspace) : project;
+  const conversation = task.conversationId ? conversations.get(task.conversationId, { workspace: task.workspace, engine }) : null;
+  const config = !changed && conversation ? conversation.effective : project.effective;
+  if (!config.enabled || !original.effective.enabled || conversation?.overrides?.paused) {
+    throw new Error('当前已关闭或暂停委托，任务没有启动。');
+  }
+  if (!changed) return { task, config, options, changed };
+  const managedChecks = [...(task.managedChecks ?? [])];
+  if (task.useProjectCheck) {
+    if (!config.verifier) throw new Error('新目录缺少需要的项目检查命令，请重新委托。');
+    managedChecks.splice(-1, 1, { name: '项目检查', ...config.verifier });
+  }
+  const next = { ...task, workspace, outputDirectory: outputFor(workspace, config, task.fileDelivery),
+    verifier: config.verifier, managedChecks };
+  return { task: next, config, changed, options: choiceOptions(project, null) };
+}
+
+function commandPreview(task) {
+  const checks = task.reviewOwner ? task.managedChecks ?? [] : task.verifier ? [task.verifier] : [];
+  return checks.flatMap(check => [check.command, check.incremental?.command].filter(Boolean).map(command =>
+    ({ command, directory: path.resolve(task.workspace, check.directory || '.') })));
+}
+
+function queueHint(task) {
+  try {
+    const item = { ticket: 'preview', resources: resources(task) };
+    return admission([...liveTasks(dataRoot), item], item.ticket, concurrency(dataRoot));
+  } catch { return null; }
+}
+
+function preview(record, directory) {
+  const { task, options, changed } = scopeFor(record, directory);
+  const commands = commandPreview(task);
+  return { workspace: task.workspace, output: task.outputDirectory, engine: options.engine, defaults: options.defaults,
+    source: options.source, queue: queueHint(task), commands,
+    ...(changed && commands.length && { checkApproval: stableTicket(commands) }) };
+}
+
+registerAppTool(server, 'opencode_execution_preview', {
+  description: 'Preview local task settings for a directory selected on the pending card.',
+  inputSchema: { ticket: ticketSchema, token: ticketSchema, workspace: checkPath },
+  annotations: { readOnlyHint: true, openWorldHint: false }, _meta: appOnly,
+}, handle(({ ticket, token, workspace }) => {
+  const record = choices.requirePending(ticket, token);
+  return respond('本次工作目录', { structuredContent: preview(record, workspace) });
+}));
+
+function launchChoice(record, selection, access) {
+  const { ticket } = record;
+  const { engine } = selection;
+  const { task, options, config, changed } = scopeFor(record, access?.workspace ?? record.task.workspace, engine);
+  const { workspace, retryOf } = task;
+  if (changed && workspace !== access?.workspace) throw new Error('工作目录指向已变更，请重新选择。');
+  const commands = commandPreview(task);
+  if (changed && commands.length && access?.checkApproval !== stableTicket(commands)) {
+    throw new Error('目录已切换，请核对并确认新工作目录的检查命令。');
+  }
+  const permissionMode = access?.permissionMode ?? record.options.permissionMode ?? 'smart';
+  const scope = readScope(permissionMode === 'strict' ? [] : access?.readPaths ?? []);
+  const resolved = { ...task, permissionMode, readScope: scope, requestId: record.requestId };
+  resolved.realOutput = preflight(resolved);
+  const previous = !changed && retryOf && loadJob(retryOf);
   const base = previous?.engine === engine ? previous : config;
-  const configSource = sameSelection(selection, options.defaults[options.engine]) ? options.source
+  const configSource = changed || permissionMode !== record.options.permissionMode || scope.length ? 'once'
+    : sameSelection(selection, options.defaults[options.engine]) ? options.source
     : sameSelection(selection, options.saved) ? 'conversation' : 'once';
-  const created = createJob(ticket, { ...task, engine, configSource,
+  const created = createJob(ticket, { ...resolved, engine, configSource,
     maxOutputTokens: tokenCount.parse(base.maxOutputTokens ?? config.maxOutputTokens),
     ...(engine === 'dsh' && { dshTeam: storedTeam.parse(base.dshTeam) }),
     ...selectedOptions(selection) });
@@ -1373,12 +1481,12 @@ function launchChoice({ ticket, task, options }, selection) {
 
 registerAppTool(server, 'opencode_execution_choice', {
   description: 'Apply a one-time choice from this task card or cancel it without running any task.',
-  inputSchema: { ticket: ticketSchema, token: ticketSchema, action: z.enum(['confirm', 'cancel']), selection: selectionSchema.optional() },
+  inputSchema: { ticket: ticketSchema, token: ticketSchema, action: z.enum(['confirm', 'cancel']), selection: selectionSchema.optional(), access: accessSchema.optional() },
   annotations: { destructiveHint: false, openWorldHint: true },
   _meta: appOnly,
-}, handle(async ({ ticket, token, action, selection }) => {
+}, handle(async ({ ticket, token, action, selection, access }) => {
   if (action === 'confirm' && !selection) throw new Error('请选择本次执行配置。');
-  const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection) : null);
+  const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection, access) : null);
   // A rejected selection is still waiting. Once a decision succeeds the
   // host owns folding again, even if the worker must queue or start slowly.
   cards?.release(ticket);
@@ -1395,6 +1503,25 @@ registerAppTool(server, 'opencode_execution_choice', {
   }
   return acceptedReceipt(ticket);
 }));
+
+registerAppTool(server, 'opencode_permission', {
+  description: 'Decide one pending operation from the bound conversation or task manager.',
+  inputSchema: { ticket: ticketSchema, token: ticketSchema, conversationId: ticketSchema.optional(),
+    decision: z.enum(['deny', 'once', 'task']) },
+  annotations: { destructiveHint: false, openWorldHint: true }, _meta: appOnly,
+}, handle(args => {
+  const job = loadJob(args.ticket);
+  if (!['starting', 'running'].includes(readState(job).status)) throw new Error('任务已停止或已结束。');
+  decidePermission(job, args);
+  cards?.release(args.ticket);
+  return respond('已处理权限请求', { structuredContent: { ticket: args.ticket, handled: true } });
+}));
+
+function syncPermissionCard(job) {
+  if (!cards) return;
+  if (pendingPermission(job.directory)) cards.handoff(job.ticket, job.conversationId, job.requestId);
+  else cards.release(job.ticket);
+}
 
 function conversationStatus(job) {
   const original = handoffPlan(job);
@@ -1422,7 +1549,6 @@ registerAppTool(server, 'opencode_job_status', {
     else cards?.release(id);
     return respond('本次会话配置', { structuredContent: choiceStatus(pending) });
   }
-  cards?.release(id);
   if (!ticket && !existsSync(path.join(directory, 'decision'))) {
     return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting', language: uiLanguage() } });
   }
@@ -1432,7 +1558,9 @@ registerAppTool(server, 'opencode_job_status', {
         ? 'The task record for this card could not be found.' : '这张执行卡片的任务记录找不到。' },
     });
   }
-  const result = conversationStatus(loadJob(id));
+  const job = loadJob(id);
+  syncPermissionCard(job);
+  const result = conversationStatus(job);
   if (!ticket) result.structuredContent.ticket = id;
   return result;
 }));
@@ -1459,7 +1587,7 @@ const handoffSchema = z.object({
   plan: z.string().trim().min(1).describe('简述目标、交付和限制。每项写一行「验收：条件」。可直接核对时用 文件=路径、产物数=N、包含=路径 | 原文、不含=路径 | 原文、命令=原命令。只用已授权的命令，路径相对工作目录，@ 指唯一产物。'),
 });
 
-async function dispatchHandoff({ workspace, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
+async function dispatchHandoff({ workspace, suggestedWorkspace, inputPaths, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
   const conversation = typeof conversationId === 'string' && uuidPattern.test(conversationId)
     ? conversationId.toLowerCase() : '';
   const planned = reviewOwner && localDirectory(workspace);
@@ -1480,18 +1608,14 @@ async function dispatchHandoff({ workspace, plan, requestId, conversationId, man
   const config = conversationState?.effective ?? projectState.effective;
   if (!config.enabled) return { message: '该项目已暂停委托。请由当前 Antigravity 会话按自身权限执行并验证。' };
   const fileDelivery = isDeliveryRequestId(requestId);
-  let outputDirectory = path.resolve(absolute, config.outputDirectory || defaultOutputDirectory);
-  if (fileDelivery && !inDeliveryWorkspace(absolute, outputDirectory)) {
-    const defaultLocation = path.join(absolute, defaultOutputDirectory);
-    outputDirectory = inDeliveryWorkspace(absolute, defaultLocation) ? defaultLocation : absolute;
-  }
+  const outputDirectory = outputFor(absolute, config, fileDelivery);
   if (useProjectCheck) {
     if (!config.verifier) throw new Error('本项目没有配置检查命令。请提供已授权的检查入口。');
     managedChecks = managedChecksSchema.parse([
       ...(managedChecks ?? []), { name: '项目检查', ...config.verifier },
     ]);
   }
-  const task = { workspace: absolute, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
+  const task = { workspace: absolute, chatWorkspace: absolute, suggestedWorkspace, inputPaths, useProjectCheck, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket({ ...task, requestId, engine: config.engine, model: config.model, ...engineOptions(config.engine, config) });
   const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState), requestId);
@@ -1513,11 +1637,13 @@ registerAppTool(server, 'opencode_delegate', {
 
 const planItems = z.array(z.string().trim().min(1));
 const executionPlanSchema = z.object({
+  suggestedWorkspace: checkPath.optional().describe('方案中的目标工程绝对目录，仅在卡片中建议，必须由用户选择。'),
   workspace: plannedRequest.workspace,
   requestId: plannedRequest.requestId.describe('本轮交接的唯一编号。重发本轮交接时复用，新任务使用新编号。'),
   conversationId: z.uuid().transform((id) => id.toLowerCase()).optional().describe('由 Antigravity 钩子填写，不需要模型提供。'),
   plan: z.object({
     goal: z.string().trim().min(1).describe('用户要求的结果与工作范围。'),
+    inputPaths: z.array(checkPath).max(24).optional().describe('执行前必须存在的文件或工程目录。优先绝对路径，不含待生成产物或可选文件。'),
     steps: planItems.min(1).describe('由 Antigravity 决定的实施步骤或设计约束。'),
     constraints: planItems.optional().describe('用户的限制、交付位置和约定格式。'),
     checks: planItems.optional().describe('由所选引擎执行的必要检查或可复用证据。同版本同检查只列一次。'),
@@ -1561,6 +1687,7 @@ function waitForExecution(job, signal) {
     }
     if (signal?.aborted) return abort();
     watcher = watch(job.directory, (_event, filename) => {
+      if (!filename || filename === 'permission.json') syncPermissionCard(job);
       if (!filename || ['result.json', 'progress.json'].includes(filename)) check();
     });
     watcher.on('error', (error) => finish(error));
@@ -1628,7 +1755,7 @@ registerAppTool(server, 'opencode_execute_plan', {
   _meta: { ui: { resourceUri: uri, visibility: ['model'] } },
 }, handle(async (args, context) => {
   const { ticket, message, pending } = await dispatchHandoff({
-    ...args, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
+    ...args, inputPaths: args.plan.inputPaths, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
   }, 'delegate', 'antigravity');
   const remaining = pending && cards ? await foreground.hold(pending, context?.signal) : pending;
   if (remaining) return pendingReceipt(remaining);
@@ -1669,8 +1796,8 @@ server.registerTool('opencode_await_result', {
     }
     await delay(350, undefined, { signal: context?.signal });
   }
-  cards?.release(ticket);
   const job = loadJob(ticket);
+  syncPermissionCard(job);
   if (job.reviewOwner !== 'antigravity' || !existsSync(job.decision)) throw new Error('缺少已登记的 Orchestrator 任务。');
   const reply = executionResult(job, await waitForExecution(job, context?.signal));
   if (job.retryOf) {
@@ -1686,7 +1813,8 @@ void recoverInterruptedJobs().catch((error) => console.error('无法检查旧任
 await server.connect(new StdioServerTransport());
 if (process.platform === 'win32' && process.env.OPENCODE_CONVERSATION_CARDS === '1') {
   cards = startConversationCards({ appData: process.env.APPDATA, isPending(ticket) {
-    return !choices.started(ticket) && choices.read(ticket)?.status === 'awaiting_confirmation';
+    return choices.started(ticket) ? Boolean(pendingPermission(path.join(jobsRoot, ticket)))
+      : choices.read(ticket)?.status === 'awaiting_confirmation';
   } });
   process.stdin.once('end', cards.stop);
   server.server.onclose = cards.stop;

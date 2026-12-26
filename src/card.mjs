@@ -1,6 +1,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import pkg from '../package.json' with { type: 'json' };
 import { updateView } from './update-view.mjs';
+import { showPermission } from './access-view.mjs';
 import { renderActivity, labels, live, setText, statusLabel } from './activity-view.mjs';
 import { retryDelay, visiblePoll } from './poll.mjs';
 import { createPanelTools } from './panel.mjs';
@@ -23,6 +24,9 @@ const app = new App({ name: 'Agent Bridge', version: pkg.version });
 const updates = updateView(request);
 const toggle = document.getElementById('auto-execute');
 const modeHint = document.getElementById('hint');
+const permissionChoice = document.getElementById('permission-mode');
+const permissionFeedback = document.getElementById('permission-feedback');
+let confirmedPermission = 'smart';
 const engineChoice = document.getElementById('execution-engine');
 const engineOptions = engineIds.map(id => [id, document.getElementById('engine-' + id)]);
 const claude = claudePicker('execution', request, refreshPanel);
@@ -191,11 +195,12 @@ function showStatus(job) {
   // activity visible while the status and retry notice indicate the outage.
   if (!job.retry || job.activity) renderActivity(job);
   const text = (panel && status === 'pending' ? t('暂无记录', 'No tasks yet') : statusLabel(job, labels))
-    + (Number.isInteger(exitCode) && (exitCode !== 0 || (!panel && !job.acceptance)) ? t(' · 退出码 ', ' · Exit code ') + exitCode : '');
+    + (Number.isInteger(exitCode) && (exitCode !== 0 || (status === 'done' && !panel && !job.acceptance)) ? t(' · 退出码 ', ' · Exit code ') + exitCode : '');
   const reason = notice(job.acceptance?.message ?? '');
   if (last.title !== reason) last.title = reason;
   if (last.dataset.assurance !== (job.acceptance?.status ?? '')) last.dataset.assurance = job.acceptance?.status ?? '';
-  if (last.dataset.state !== status) last.dataset.state = status;
+  const badgeState = job.permission ? 'awaiting_confirmation' : status;
+  if (last.dataset.state !== badgeState) last.dataset.state = badgeState;
   setText(last, text);
   retryReviewView.show(panel ? undefined : job, runTicket);
   reviewStatus.hidden = Boolean(panel || job.retryOf) || status !== 'done' || job.reviewOwner !== 'antigravity';
@@ -246,7 +251,7 @@ function updatePanelControls() {
   languageChoice.disabled = toggle.disabled = !panelReady || saving;
   modeHint.hidden = !panelReady;
   setText(modeHint, confirmedEnabled ? t('Antigravity 分析和审查，所选引擎负责实施。', 'Antigravity handles analysis and review. The selected engine implements changes.') : t('新任务由 Antigravity 直接处理。', 'Antigravity handles new tasks directly.'));
-  engineChoice.disabled = !panelReady || saving;
+  permissionChoice.disabled = engineChoice.disabled = !panelReady || saving;
   renderEngineTip('engine-tip', panelReady && engineChoice.value);
   const opencode = panelReady && engineChoice.value === 'opencode';
   document.getElementById('execution-opencode').hidden = !opencode;
@@ -310,7 +315,8 @@ async function refreshPanel(changes = {}) {
   try {
     const state = await request('opencode_switch', { panel, ...changes });
     if (current !== generation) return;
-    if ((language !== undefined && state.language !== language)
+    if ((changes.permissionMode && state.permissionMode !== changes.permissionMode)
+      || (language !== undefined && state.language !== language)
       || (engine !== undefined && state.engine !== engine)
       || (dshModel !== undefined && (state.dshModel || null) !== dshModel)
       || (dshEffort !== undefined && (state.dshEffort ?? null) !== dshEffort)
@@ -326,6 +332,8 @@ async function refreshPanel(changes = {}) {
     panelFailures = 0;
     if (live.has(state.last?.status) || (state.last?.status === 'unknown' && !state.last.acceptance)) wait = 2500;
     confirmedEnabled = toggle.checked = state.enabled;
+    confirmedPermission = permissionChoice.value = state.permissionMode || 'smart';
+    if (changes.permissionMode) showSettingsFeedback(permissionFeedback, '');
     showSettingsFeedback(document.getElementById('switch-feedback'), '');
     setText(document.getElementById('plugin-current'), 'v' + (state.pluginVersion || pkg.version));
     const nextEngine = state.engine ?? 'opencode';
@@ -377,7 +385,10 @@ async function refreshPanel(changes = {}) {
     claude.render(confirmedClaude);
     if (modelChoice.value() !== confirmedModel) modelChoice.render(confirmedModel);
     const message = error.message || String(error);
-    if (savingTokens) {
+    if (changes.permissionMode) {
+      permissionChoice.value = confirmedPermission;
+      showSettingsFeedback(permissionFeedback, t('保存失败。', 'Could not save. ') + message, 'error');
+    } else if (savingTokens) {
       tokenInput.value = String(confirmedTokens);
       showSettingsFeedback(tokenFeedback, t('保存失败。', 'Could not save. ') + message, 'error');
     } else if (outputDirectory !== undefined) {
@@ -415,8 +426,9 @@ function closeChoice() {
 }
 
 function renderChoice(job) {
-  if (job.status !== 'awaiting_confirmation' || !job.choice) return closeChoice();
-  const { token, conversationId } = job.choice;
+  const prompt = job.permission ?? (job.status === 'awaiting_confirmation' && job.choice);
+  if (!prompt) return closeChoice();
+  const { token, conversationId } = prompt;
   const contextId = hostContext.conversationId || app.getHostContext?.()?.conversationId;
   if (conversationId && contextId && conversationId !== String(contextId).toLowerCase()) {
     closeChoice();
@@ -429,6 +441,9 @@ function renderChoice(job) {
   // Advertise an accessibility anchor only for a live confirmation.
   // The host can replay the original receipt long after the task started.
   last.className = 'agent-bridge-' + ticket;
+  if (job.permission) return showPermission(choiceHost, request, { ...job, ticket }, () => {
+    if (ticket === runTicket && token === choiceToken) void refreshRun(ticket);
+  });
   showExecutionChoice(choiceHost, request, job, () => choiceToken === token && ticket === runTicket, () => {
     closeChoice();
     void refreshRun(ticket);
@@ -592,6 +607,7 @@ const panelTools = createPanelTools({
 stopButton.addEventListener('click', stopRun);
 retryButton.addEventListener('click', () => retryRun());
 languageChoice.addEventListener('change', () => refreshPanel({ language: languageChoice.value }));
+permissionChoice.addEventListener('change', () => refreshPanel({ permissionMode: permissionChoice.value }));
 toggle.addEventListener('change', () => refreshPanel({ enabled: toggle.checked }));
 engineChoice.addEventListener('change', (event) => {
   const engine = event?.target.value ?? engineChoice.value;
@@ -779,7 +795,7 @@ app.onteardown = async () => {
 };
 app.onhostcontextchanged = context => {
   applyHostStyle(context);
-  if (!panel && lastRunJob?.choice && context && Object.hasOwn(context, 'conversationId')) {
+  if (!panel && (lastRunJob?.choice || lastRunJob?.permission) && context && Object.hasOwn(context, 'conversationId')) {
     showStatus(lastRunJob);
     renderChoice(lastRunJob);
   }
