@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { scenario, read } from './helpers.mjs';
 import { permissionController, pendingPermission, decidePermission } from '../src/permissions.mjs';
-import { preflight, readScope } from '../src/working-paths.mjs';
+import { outputTargets, preflight, readScope, resolveTargets } from '../src/working-paths.mjs';
+import { evaluateReport } from '../src/outcome.mjs';
+import { probeCommand } from '../src/command-probe.mjs';
 
 const windows = { skip: process.platform !== 'win32' && '需要 Windows' };
 const args = (workspace, extra) => ({ workspace, conversationId: randomUUID(), requestId: randomUUID(),
@@ -36,6 +38,24 @@ async function nextPermission(client, ticket, previous) {
 }
 
 for (const engine of ['opencode', 'dsh', 'claude']) {
+  test(engine + ' 同一工作目录的大小写变化不拦截，任务传入实际路径', windows, async t => {
+    const s = scenario(t);
+    install(s, engine);
+    const workspace = path.join(s.workspace, 'ID4410_B5Pro_code', 'Project', 'vscode_eide');
+    fs.mkdirSync(workspace, { recursive: true });
+    const a = await s.start();
+    await a.settings({ enabled: true, engine });
+    const task = args(workspace.toLowerCase());
+    const { ticket } = (await a.rawCall('execute_plan', task)).structuredContent;
+    const { choice } = await a.status(ticket);
+    assert.equal(choice.workspace, workspace);
+    const result = await a.rawCall('execution_choice', { ticket, token: choice.token, action: 'confirm',
+      selection: choice.defaults[engine], access: { workspace: workspace.toLowerCase(), permissionMode: 'smart' } });
+    assert.ok(!result.isError, result.content[0].text);
+    await a.until(ticket, 'done');
+    assert.equal(read(s.file(ticket, 'task.json')).workspace, workspace);
+  });
+
   test(engine + ' 单次授权保留同一 ACP 会话，隔离跨窗口、重复和过期点击', windows, async t => {
     const s = scenario(t);
     install(s, engine);
@@ -71,6 +91,67 @@ for (const engine of ['opencode', 'dsh', 'claude']) {
     assert.ok(!JSON.stringify(await a.rawCall('await_result', { ticket })).includes(first.token));
   });
 }
+
+test('工程切换后预览和交付核对使用同一目录，错误文件名即使退出码为零也不能成功', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  await a.settings({ enabled: true });
+  const project = s.newWorkspace();
+  for (const name of ['要求的文件.pdf', '交付文档.pdf']) {
+    const task = args(s.workspace, { goal: '生成PDF', outputPaths: [name] });
+    const { ticket } = (await a.rawCall('execute_plan', task)).structuredContent;
+    const { choice } = await a.status(ticket);
+    const bind = { ticket, token: choice.token };
+    const { structuredContent: view } = await a.rawCall('execution_preview', { ...bind, workspace: project.toLowerCase() });
+    assert.deepEqual(view.targets, [path.join(project, 'opencode-output', name)]);
+    const result = await a.rawCall('execution_choice', { ...bind, action: 'confirm', selection: choice.defaults.opencode,
+      access: { workspace: project.toLowerCase(), permissionMode: 'smart' } });
+    assert.ok(!result.isError, result.content[0].text);
+    const state = await a.until(ticket, name === '交付文档.pdf' ? 'done' : 'failed');
+    assert.equal(state.exitCode, 0);
+    if (state.status === 'failed') {
+      assert.match(state.problem, /未在指定位置核实/);
+      assert.equal(state.artifacts, undefined);
+      assert.doesNotMatch(state.summary ?? '', /SUCCESS/);
+    }
+    assert.deepEqual(read(s.file(ticket, 'task.json')).realTargets, view.targets);
+  }
+});
+
+test('检查命令只核对当前路径，特殊字符不进入脚本，目录被替换时仍然阻止', windows, async t => {
+  const s = scenario(t);
+  const workspace = path.join(s.workspace, "A [B] & 'C' $test");
+  fs.mkdirSync(workspace);
+  const job = { workspace, outputDirectory: path.join(workspace, 'out') };
+  assert.match(await probeCommand(workspace, { harness: true }), /^(ok|risk|unknown)$/);
+  preflight({ ...job, workspace: workspace.toLowerCase() });
+  fs.rmdirSync(workspace);
+  await assert.rejects(probeCommand(workspace), /PowerShell/);
+  fs.symlinkSync(s.newWorkspace(), workspace, 'junction');
+  assert.throws(() => preflight(job), /工作目录指向已变更/);
+});
+
+test('交付核对拒绝未声明的外部文件、越界联接和排队期间改指的目标', windows, t => {
+  const s = scenario(t);
+  const outside = path.join(s.newWorkspace(), 'result.bin');
+  fs.writeFileSync(outside, 'data');
+  const job = { workspace: s.workspace, directory: s.data, reviewOwner: 'antigravity', plan: '交付',
+    outputDirectory: path.join(s.workspace, 'out') };
+  job.realOutput = preflight(job);
+  const report = '[SUCCESS] 已完成\n[FILE] ' + outside;
+  assert.equal(evaluateReport(job, report, true).status, 'failed');
+  job.outputPaths = [outside];
+  job.realTargets = resolveTargets(job);
+  assert.equal(evaluateReport(job, report, true).status, 'done');
+  assert.throws(() => resolveTargets({ ...job, fileDelivery: true }), /计划交付/);
+  job.outputPaths = ['./build/result.bin'];
+  job.realTargets = resolveTargets(job);
+  assert.deepEqual(outputTargets(job), [path.join(s.workspace, 'build', 'result.bin')]);
+  const link = path.join(s.workspace, 'build');
+  fs.symlinkSync(path.dirname(outside), link, 'junction');
+  assert.throws(() => preflight(job), /超出工作区|指向已变更/);
+  assert.equal(evaluateReport(job, '[SUCCESS] 已完成\n[FILE] ' + path.join(link, 'result.bin'), true).status, 'failed');
+});
 
 test('智能授权只复用同一任务的同一文件，重试允许更换工程，严格模式拒绝额外请求', windows, async t => {
   const s = scenario(t);

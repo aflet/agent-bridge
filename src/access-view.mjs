@@ -37,6 +37,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   const output = node('div', 'muted access-output');
   const warning = node('div', 'access-warning');
   warning.setAttribute('role', 'status');
+  const sandbox = node('div', 'access-warning');
+  sandbox.setAttribute('role', 'status');
+  sandbox.hidden = true;
   const extras = node('details', 'access-extras');
   const summary = node('summary', '', t('附加只读路径', 'Additional read access'));
   const list = node('div', 'choice-paths');
@@ -50,9 +53,30 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   const approval = node('input');
   approval.type = 'checkbox';
   approval.addEventListener('change', draw);
-  root.append(fields, candidates, output, warning, hint, extras, commands);
+  root.append(fields, candidates, output, warning, sandbox, hint, extras, commands);
   let current = { ...access, workspace: choice.workspace };
   let pending = false, timer, revision = 0;
+  let inspecting = false, probeId = 0;
+  async function checkEngine(engine) {
+    const id = ++probeId;
+    inspecting = engine === 'dsh';
+    sandbox.hidden = !inspecting;
+    if (!inspecting) { sandbox.textContent = ''; return; }
+    sandbox.textContent = t('正在检查 Harness 命令权限…', 'Checking Harness command permissions…');
+    let status;
+    try {
+      const result = await request('opencode_execution_preview', { ...binding, workspace: current.workspace, inspectHarness: true });
+      status = result.harnessAcl;
+    } catch { status = 'unknown'; }
+    if (!valid() || id !== probeId) return;
+    inspecting = false;
+    sandbox.hidden = status === 'ok';
+    sandbox.textContent = status === 'risk'
+      ? t('Harness 可能无法在此目录启动沙箱命令。需要编译或运行命令时，建议换用有权限的工程目录或其他执行器。',
+        'Harness may not be able to start sandboxed commands here. For builds or commands, consider another working folder or executor.')
+      : status === 'ok' ? '' : t('无法预判 Harness 沙箱权限，将在执行时核对。', 'Harness sandbox permissions could not be checked in advance.');
+    draw();
+  }
   const checks = new Map();
   const inside = file => {
     const normalize = path => path.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
@@ -67,6 +91,10 @@ export function runAccess(choice, binding, request, valid, change, draw) {
       : t('授权范围内的普通文件可直接读取，其他额外请求需确认。', 'Allow ordinary file reads in scope. Confirm other requests.');
     const suggestions = access.suggestions.filter(path => path !== current.workspace);
     const buttons = suggestions.map(path => action(t('切换到 ', 'Switch to ') + path, 'choice-link', () => edit(path)));
+    if (access.recommended && suggestions.includes(access.recommended)) {
+      buttons.unshift(node('strong', 'access-warning', t('目标工程与当前目录不同，建议切换。相对路径将使用当前工作目录。',
+        'The target project differs. Switch to it to resolve relative paths there.')));
+    }
     if (current.workspace !== choice.workspace) {
       buttons.push(action(t('恢复原目录', 'Restore original folder'), 'choice-link', () => edit(choice.workspace)));
     }
@@ -92,7 +120,8 @@ export function runAccess(choice, binding, request, valid, change, draw) {
       : t('当前已达并发上限，确认后将排队。', 'At the concurrency limit. This run will queue.'));
     warning.textContent = warnings.join(' ');
     warning.hidden = !warnings.length;
-    output.textContent = t('产物目录 · ', 'Output · ') + current.output;
+    output.textContent = [t('产物目录 · ', 'Output · ') + current.output,
+      ...(current.targets ?? []).map(file => t('交付文件 · ', 'Deliverable · ') + file)].join('\n');
     commands.replaceChildren();
     commands.hidden = !current.commands?.length;
     if (current.commands?.length) {
@@ -108,6 +137,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   }
   function edit(path, wait = 0) {
     const stamp = ++revision;
+    ++probeId;
+    inspecting = false;
+    sandbox.hidden = true;
     clearTimeout(timer);
     directory.value = path;
     pending = true;
@@ -137,10 +169,11 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   describe();
   return {
     root,
+    checkEngine,
     busy(value) {
       for (const control of root.querySelectorAll('input, select, button, textarea')) control.disabled = value;
     },
-    ready: () => !pending && (!current.checkApproval || approval.checked),
+    ready: () => !pending && !inspecting && (!current.checkApproval || approval.checked),
     workspace: () => current.workspace,
     value() {
       const readPaths = [...checks].filter(([, box]) => box.checked).map(([path]) => path);

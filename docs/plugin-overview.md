@@ -1,4 +1,4 @@
-## Agent Bridge v5.4.0
+## Agent Bridge v5.4.1
 
 Antigravity 规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 执行，结果回到原会话。每次确认目录、权限模式、执行器、模型和推理等级。额外授权可在聊天或任务管理中处理。
 

@@ -123,7 +123,7 @@ const awaitingChoice = {
 test('换目录带入目标配置，权限确认时展开原卡，答复后释放，不重复确认', async () => {
   const workspace = 'D:/projects/V104';
   const manual = 'D:/docs/manual.txt';
-  const access = { suggestions: [workspace], inputPaths: [manual], inputs: [manual], output: 'D:/out', queue: { position: 1, conflict: true } };
+  const access = { recommended: workspace, suggestions: [workspace], inputPaths: [manual], inputs: [manual], output: 'D:/out', queue: { position: 1, conflict: true } };
   const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access, permissionMode: 'smart' } };
   const permission = { token: 'op-token', workspace, kind: 'execute', command: 'Get-Location', conversationId: 'window-a',
     paths: [], expiresAt: Date.now() + 300000 };
@@ -131,7 +131,7 @@ test('换目录带入目标配置，权限确认时展开原卡，答复后释�
   const ui = card((name, args) => {
     if (name === 'opencode_job_status') return submitted
       ? { ...running, engine: 'opencode', permission: allowed ? undefined : permission } : pending;
-    if (name === 'opencode_execution_preview') return { workspace, output: 'D:/build', engine: 'opencode',
+    if (name === 'opencode_execution_preview') return { workspace, output: 'D:/build', targets: ['D:/build/firmware.bin'], engine: 'opencode',
       defaults: pending.choice.defaults, source: 'project' };
     if (name === 'opencode_list_models') return { models: ['fake/a'] };
     if (name === 'opencode_execution_choice') {
@@ -146,10 +146,13 @@ test('换目录带入目标配置，权限确认时展开原卡，答复后释�
   await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
   const view = ui.element('execution-choice');
   assert.match(textOf(view), /排队/);
+  assert.match(textOf(view), /目标工程与当前目录不同/);
   await control(view, '切换到 ' + workspace)();
   assert.equal(findButton(view, '确认执行').disabled, true);
   await ui.tickAt(0);
   assert.match(textOf(view), /D:\/build/);
+  assert.match(textOf(view), /firmware\.bin/);
+  assert.doesNotMatch(textOf(view), /目标工程与当前目录不同/);
   const elements = view.querySelectorAll();
   elements.find(el => el.className === 'extra-input').value = manual;
   const mode = elements.find(el => el.className === 'run-mode');
@@ -168,6 +171,32 @@ test('换目录带入目标配置，权限确认时展开原卡，答复后释�
   assert.deepEqual(JSON.parse(JSON.stringify(allowed)), { ticket: 'one', token: 'op-token', decision: 'once', conversationId: 'window-a' });
   assert.equal(view.hidden, true);
   assert.equal(ui.element('last').className, '');
+});
+
+test('Harness 命令权限提示只对应当前工作目录和所选执行器', async () => {
+  const access = { suggestions: [], inputs: [], inputPaths: [], output: 'D:/out' };
+  const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access, permissionMode: 'smart' } };
+  let release;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return pending;
+    if (name === 'opencode_list_models') return { models: [] };
+    assert.equal(name, 'opencode_execution_preview');
+    assert.equal(args.inspectHarness, true);
+    assert.equal(args.workspace, pending.choice.workspace);
+    return new Promise(resolve => { release = resolve; });
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const view = ui.element('execution-choice');
+  await control(view, 'Harness')();
+  await flush();
+  assert.equal(findButton(view, '确认执行').disabled, true);
+  release({ harnessAcl: 'risk' });
+  await flush();
+  assert.match(textOf(view), /无法在此目录启动沙箱命令/);
+  assert.equal(findButton(view, '确认执行').disabled, false);
+  await control(view, 'OpenCode')();
+  await flush();
+  assert.doesNotMatch(textOf(view), /无法在此目录启动沙箱命令/);
 });
 
 test('本次会话配置保留用户正在编辑的三项，确认后才提交，运行卡不再显示编辑器', async () => {

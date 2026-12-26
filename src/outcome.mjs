@@ -1,9 +1,10 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { engineName } from './engines.mjs';
 import path from 'node:path';
 import { reportLevels, reportPrefix } from './report.mjs';
 import { requirements } from './requirements.mjs';
 import { inDeliveryWorkspace } from './file-delivery.mjs';
+import { localPath, samePath, within } from './working-paths.mjs';
 import { checkDelivery, failed as reject, unverified } from './acceptance.mjs';
 
 // Only an explicit, whole-field denial of errors is neutral. An empty error
@@ -68,6 +69,12 @@ export function evaluateReport(job, summary, observedExecution, commands) {
   }
   const unknown = (reason) => problem(unverified(reason));
   const failed = (reason) => problem(reject(reason));
+  // Keep the original agent report in the log. A rejected receipt must
+  // not publish links to unintended files or a contradictory success badge.
+  const invalidDelivery = reason => ({
+    status: 'failed', problem: reason, summary: '',
+    ...(!externalReview && { acceptance: reject(reason) }),
+  });
   const engine = engineName(job.engine);
   if (!observedExecution) return { status: 'unknown', problem: engine + ' 已退出，未收到可确认执行的事件。' };
   for (const line of summary.split(/\r?\n/)) {
@@ -129,15 +136,16 @@ export function evaluateReport(job, summary, observedExecution, commands) {
     if (unchecked) return unknown(unchecked);
     return unknown('未收到独立产物的文件路径，无法核对交付。');
   }
+  const received = [];
   for (const file of files) {
-    if (!/^[a-z]:[\\/]/i.test(file) || file.includes('\0')) return unknown('交付清单中缺少有效的本机绝对路径。');
+    if (!localPath(file) || /^[\\/]{2}/.test(file)) return unknown('交付清单中缺少有效的本机绝对路径。');
     const target = path.resolve(file);
     if (job.fileDelivery && !inDeliveryWorkspace(job.workspace, target)) {
-      return failed('交付文件超出工作区，请按任务指定的工作区内路径保存。');
+      return invalidDelivery('交付文件超出工作区，请按任务指定的工作区内路径保存。');
     }
     const relative = path.relative(job.directory, target);
     if (!relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
-      return failed('产物仍在执行器任务目录内，请将文件移至交付位置。');
+      return invalidDelivery('产物仍在执行器任务目录内，请将文件移至交付位置。');
     }
     let info;
     try { info = statSync(target); } catch (error) {
@@ -145,7 +153,22 @@ export function evaluateReport(job, summary, observedExecution, commands) {
       return unknown('无法读取交付文件 ' + file);
     }
     if (!info.isFile() || !info.size) return failed('交付文件为空或路径指向目录 ' + file);
+    if (job.realOutput) {
+      let actual;
+      try { actual = realpathSync.native(target); }
+      catch { return unknown('无法读取交付文件 ' + file); }
+      // A task can explicitly name an external deliverable. Merely mentioning
+      // a file or granting read access never makes it an output location.
+      const expected = job.realTargets?.some(item => samePath(item, actual));
+      if (!localPath(actual) || within(job.directory, actual) ||
+          (!expected && !within(job.workspace, actual) && !within(job.realOutput, actual))) {
+        return invalidDelivery('交付文件不在确认的工程或产物位置 · ' + file);
+      }
+      received.push(actual);
+    }
   }
+  const missing = job.realTargets?.find(item => !received.some(actual => samePath(item, actual)));
+  if (missing) return invalidDelivery('未在指定位置核实交付文件 · ' + missing);
   if (externalReview) {
     if (unchecked && !levels.has('success') && !standaloneSuccess) return unknown(unchecked);
     return {

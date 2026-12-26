@@ -5,6 +5,7 @@ import { commandEvidence } from './acceptance.mjs';
 import { applyProjectVerification, projectCommandEvidence, verifyProject } from './project-verifier.mjs';
 import { plannedCheckEvidence, plannedCheckSummary, runPlannedChecks } from './planned-checks.mjs';
 import { preflight } from './working-paths.mjs';
+import { probeCommand } from './command-probe.mjs';
 import { awaitSlot } from './queue.mjs';
 import { activityTracker, startupTimer } from './progress.mjs';
 import { runAcp } from './acp.mjs';
@@ -23,6 +24,7 @@ async function run(job) {
   const managedEvidence = !legacy && job.managedChecks?.length ? plannedCheckEvidence(job) : null;
   let dirty = false;
   let child;
+  let sandboxFailure = false;
   const controller = new AbortController();
   function persistProgress() {
     writeWorkerJson(job.progress, {
@@ -71,6 +73,11 @@ async function run(job) {
     }
     if (event.type === 'tool_use') {
       const { tool, state } = event.part;
+      if (job.engine === 'dsh' && ['powershell', 'shell', 'bash'].includes(tool)) {
+        if (state.status === 'error' && /windows-acl workspace grant failed|SetNamedSecurityInfoW failed \(Win32 5\)/i.test(state.output ?? '')) {
+          sandboxFailure = true;
+        } else if (state.status === 'completed' && !state.exitCode) sandboxFailure = false;
+      }
       log.write(JSON.stringify({ type: 'tool', tool, status: state.status, exitCode: state.exitCode }) + '\n');
     }
   }
@@ -82,6 +89,10 @@ async function run(job) {
       throw new Error('最大输出 Token 须为正整数。');
     }
     if (existsSync(job.stopRequest)) controller.abort();
+    if (job.realOutput) {
+      await probeCommand(job.workspace, { signal: controller.signal });
+      preflight(job, false);
+    }
     const response = await runAcp(job, { env, signal: controller.signal, observe,
       onStage(stage) {
         advanceStartup(stage);
@@ -99,6 +110,9 @@ async function run(job) {
     monitor.read(true);
     if (response.stopped) {
       active.status = 'stopped';
+    } else if (sandboxFailure) {
+      active.status = 'failed';
+      active.problem = 'Harness 无法为工作目录设置 Windows 沙箱权限，命令未执行。请更换有权限的工程目录或执行器 · ' + job.workspace;
     } else if (response.problem) {
       active.status = active.ready ? 'failed' : 'startup_failed';
       active.problem = response.problem;

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { decidePermission, pendingPermission } from './permissions.mjs';
-import { localPath, pathHints, preflight, projectDirectory, readScope } from './working-paths.mjs';
+import { probeCommand } from './command-probe.mjs';
+import { localPath, outputTargets, pathHints, preflight, projectDirectory, readScope, resolveTargets, samePath } from './working-paths.mjs';
 import { admission, resources, liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
 import { listClaudeModels } from './acp.mjs';
 import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
@@ -256,7 +257,7 @@ function handle(handler) {
 
 function localDirectory(workspace) {
   if (!path.isAbsolute(workspace)) throw new Error('请填写本机项目的绝对路径。');
-  const absolute = realpathSync(workspace);
+  const absolute = realpathSync.native(workspace);
   if (!statSync(absolute).isDirectory()) throw new Error('当前工作路径不是项目目录。');
   return absolute;
 }
@@ -368,7 +369,10 @@ function createJob(ticket, task) {
     plan,
     '',
     '本次执行工作目录 · ' + workspace,
+    '相对路径均以本次确认的工作目录为准。编辑和运行命令前核对工程，发现目录与目标不符时停止并说明，勿在同名目录中继续。',
+    ...(workspace.includes('[') ? ['路径含方括号。PowerShell 运行前请使用 Set-Location -LiteralPath 定位到上述工作目录，再核对 Get-Location。'] : []),
     ...(task.inputPaths ?? []).map(entry => '必要输入 · ' + entry),
+    ...outputTargets(task).map(file => '指定交付文件（完成后逐项报告 [FILE]） · ' + file),
     ...(task.readScope ?? []).map(entry => '本次额外只读路径 · ' + entry.path),
     '',
     outputDirectoryHeading,
@@ -415,6 +419,7 @@ function createJob(ticket, task) {
     permissionMode: task.permissionMode, readScope: task.readScope, realOutput: task.realOutput, requestId: task.requestId,
     chatWorkspace: task.chatWorkspace,
     suggestedWorkspace: task.suggestedWorkspace, inputPaths: task.inputPaths, useProjectCheck: task.useProjectCheck,
+    outputPaths: task.outputPaths, realTargets: task.realTargets,
     configSource: ['once', 'conversation', 'project', 'global'].includes(configSource) ? configSource : 'global',
     pluginVersion: serverInfo.version,
     ...(engine === 'opencode' && model && { model }), ...(verifier && { verifier }),
@@ -1316,7 +1321,7 @@ function choiceStatus(record) {
   return { ticket, status, language: uiLanguage(), engine, plan: planForDisplay(task.plan),
     choice: { ...options, token, expiresAt, workspace: task.workspace, conversationId: task.conversationId,
       access: { ...pathHints(task), inputPaths: task.inputPaths ?? [], output: task.outputDirectory,
-        queue: queueHint(task), commands: commandPreview(task) },
+        targets: outputTargets(task), queue: queueHint(task), commands: commandPreview(task) },
       goal: task.plan.split('\n', 1)[0].slice(0, 240) } };
 }
 
@@ -1365,6 +1370,7 @@ registerAppTool(server, 'opencode_job_retry', {
     const task = { workspace, plan, outputDirectory, retryOf: ticket, verifier, managedChecks, conversationId,
       chatWorkspace: previous.chatWorkspace || workspace,
       suggestedWorkspace: previous.suggestedWorkspace, inputPaths: previous.inputPaths, useProjectCheck: previous.useProjectCheck,
+      outputPaths: previous.outputPaths,
       fileDelivery: previous.fileDelivery, handoffSource: previous.handoffSource, reviewOwner: previous.reviewOwner };
     const record = await choices.prepare(next, task, choiceOptions(project, conversation, previous, engine), previous.requestId);
     if (record) return respond('等待确认重试', { structuredContent: choiceStatus(record) });
@@ -1403,7 +1409,7 @@ function outputFor(workspace, config, fileDelivery) {
 function scopeFor(record, directory, engine) {
   const { task, options } = record;
   const workspace = projectDirectory(directory);
-  const changed = workspace.toLowerCase() !== task.workspace.toLowerCase();
+  const changed = !samePath(workspace, task.workspace);
   const project = projects.get(workspace, { engine });
   const original = changed ? projects.get(task.workspace) : project;
   const conversation = task.conversationId ? conversations.get(task.conversationId, { workspace: task.workspace, engine }) : null;
@@ -1411,7 +1417,9 @@ function scopeFor(record, directory, engine) {
   if (!config.enabled || !original.effective.enabled || conversation?.overrides?.paused) {
     throw new Error('当前已关闭或暂停委托，任务没有启动。');
   }
-  if (!changed) return { task, config, options, changed };
+  // v5.4.0 pending records can retain the casing supplied by the host.
+  // Pass a single native spelling to the worker, ACP and project checks.
+  if (!changed) return { task: { ...task, workspace }, config, options, changed };
   const managedChecks = [...(task.managedChecks ?? [])];
   if (task.useProjectCheck) {
     if (!config.verifier) throw new Error('新目录缺少需要的项目检查命令，请重新委托。');
@@ -1439,17 +1447,19 @@ function preview(record, directory) {
   const { task, options, changed } = scopeFor(record, directory);
   const commands = commandPreview(task);
   return { workspace: task.workspace, output: task.outputDirectory, engine: options.engine, defaults: options.defaults,
-    source: options.source, queue: queueHint(task), commands,
+    source: options.source, queue: queueHint(task), targets: outputTargets(task), commands,
     ...(changed && commands.length && { checkApproval: stableTicket(commands) }) };
 }
 
 registerAppTool(server, 'opencode_execution_preview', {
   description: 'Preview local task settings for a directory selected on the pending card.',
-  inputSchema: { ticket: ticketSchema, token: ticketSchema, workspace: checkPath },
+  inputSchema: { ticket: ticketSchema, token: ticketSchema, workspace: checkPath, inspectHarness: z.boolean().optional() },
   annotations: { readOnlyHint: true, openWorldHint: false }, _meta: appOnly,
-}, handle(({ ticket, token, workspace }) => {
+}, handle(async ({ ticket, token, workspace, inspectHarness }) => {
   const record = choices.requirePending(ticket, token);
-  return respond('本次工作目录', { structuredContent: preview(record, workspace) });
+  const result = preview(record, workspace);
+  if (inspectHarness) result.harnessAcl = await probeCommand(result.workspace, { harness: true });
+  return respond('本次工作目录', { structuredContent: result });
 }));
 
 function launchChoice(record, selection, access) {
@@ -1457,7 +1467,7 @@ function launchChoice(record, selection, access) {
   const { engine } = selection;
   const { task, options, config, changed } = scopeFor(record, access?.workspace ?? record.task.workspace, engine);
   const { workspace, retryOf } = task;
-  if (changed && workspace !== access?.workspace) throw new Error('工作目录指向已变更，请重新选择。');
+  if (!samePath(workspace, access?.workspace ?? record.task.workspace)) throw new Error('工作目录指向已变更，请重新选择。');
   const commands = commandPreview(task);
   if (changed && commands.length && access?.checkApproval !== stableTicket(commands)) {
     throw new Error('目录已切换，请核对并确认新工作目录的检查命令。');
@@ -1466,6 +1476,7 @@ function launchChoice(record, selection, access) {
   const scope = readScope(permissionMode === 'strict' ? [] : access?.readPaths ?? []);
   const resolved = { ...task, permissionMode, readScope: scope, requestId: record.requestId };
   resolved.realOutput = preflight(resolved);
+  if (resolved.outputPaths?.length) resolved.realTargets = resolveTargets(resolved, true);
   const previous = !changed && retryOf && loadJob(retryOf);
   const base = previous?.engine === engine ? previous : config;
   const configSource = changed || permissionMode !== record.options.permissionMode || scope.length ? 'once'
@@ -1581,13 +1592,14 @@ function handoffResult(text, ticket = null) {
 }
 
 const handoffSchema = z.object({
+  suggestedWorkspace: checkPath.optional(),
   workspace: plannedRequest.workspace,
   requestId: plannedRequest.requestId.optional().describe('本轮委托的唯一编号。仅在重试同一次交接时复用，新任务请使用新编号。未提供时每次独立执行。'),
   conversationId: z.uuid().transform((id) => id.toLowerCase()).optional().describe('由 Antigravity 钩子填写，不需要模型提供。'),
   plan: z.string().trim().min(1).describe('简述目标、交付和限制。每项写一行「验收：条件」。可直接核对时用 文件=路径、产物数=N、包含=路径 | 原文、不含=路径 | 原文、命令=原命令。只用已授权的命令，路径相对工作目录，@ 指唯一产物。'),
 });
 
-async function dispatchHandoff({ workspace, suggestedWorkspace, inputPaths, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
+async function dispatchHandoff({ workspace, suggestedWorkspace, inputPaths, outputPaths, plan, requestId, conversationId, managedChecks, useProjectCheck }, handoffSource, reviewOwner) {
   const conversation = typeof conversationId === 'string' && uuidPattern.test(conversationId)
     ? conversationId.toLowerCase() : '';
   const planned = reviewOwner && localDirectory(workspace);
@@ -1615,7 +1627,7 @@ async function dispatchHandoff({ workspace, suggestedWorkspace, inputPaths, plan
       ...(managedChecks ?? []), { name: '项目检查', ...config.verifier },
     ]);
   }
-  const task = { workspace: absolute, chatWorkspace: absolute, suggestedWorkspace, inputPaths, useProjectCheck, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
+  const task = { workspace: absolute, chatWorkspace: absolute, suggestedWorkspace, inputPaths, outputPaths, useProjectCheck, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket({ ...task, requestId, engine: config.engine, model: config.model, ...engineOptions(config.engine, config) });
   const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState), requestId);
@@ -1644,6 +1656,7 @@ const executionPlanSchema = z.object({
   plan: z.object({
     goal: z.string().trim().min(1).describe('用户要求的结果与工作范围。'),
     inputPaths: z.array(checkPath).max(24).optional().describe('执行前必须存在的文件或工程目录。优先绝对路径，不含待生成产物或可选文件。'),
+    outputPaths: z.array(checkPath).max(24).optional().describe('要求交付的独立文件，每个都必须实际交付。仅文件名使用产物目录，带目录的相对路径使用本次工作目录。用户明确指定的绝对路径保持不变。不要列源码或中间文件。'),
     steps: planItems.min(1).describe('由 Antigravity 决定的实施步骤或设计约束。'),
     constraints: planItems.optional().describe('用户的限制、交付位置和约定格式。'),
     checks: planItems.optional().describe('由所选引擎执行的必要检查或可复用证据。同版本同检查只列一次。'),
@@ -1755,7 +1768,7 @@ registerAppTool(server, 'opencode_execute_plan', {
   _meta: { ui: { resourceUri: uri, visibility: ['model'] } },
 }, handle(async (args, context) => {
   const { ticket, message, pending } = await dispatchHandoff({
-    ...args, inputPaths: args.plan.inputPaths, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
+    ...args, inputPaths: args.plan.inputPaths, outputPaths: args.plan.outputPaths, plan: formatExecutionPlan(args.plan), managedChecks: args.plan.managedChecks, useProjectCheck: args.plan.useProjectCheck,
   }, 'delegate', 'antigravity');
   const remaining = pending && cards ? await foreground.hold(pending, context?.signal) : pending;
   if (remaining) return pendingReceipt(remaining);

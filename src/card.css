@@ -281,6 +281,11 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 .scope-item input { flex: none; }
 .run-access .choice-link { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .access-warning { color: var(--warning); }
+.access-output { white-space: pre-wrap; }
+.run-access .choice-paths:has(strong.access-warning) {
+  padding: 8px 10px; border-radius: 8px; border-inline-start: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+}
 .access-extras summary { color: var(--accent); }
 .extra-input, .run-permission code, .choice-paths code {
   font: inherit; padding: 6px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);

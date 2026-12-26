@@ -168,6 +168,7 @@ function launchVerifier(job, files, cancel) {
     '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
     "$ErrorActionPreference = 'Stop'",
     'try {',
+    '  Set-Location -LiteralPath ([Environment]::CurrentDirectory)',
     '  & {', command, '  }',
     '  if (-not $?) { exit 1 }',
     '  if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }',

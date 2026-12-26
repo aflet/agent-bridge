@@ -12,6 +12,12 @@ export function within(root, value) {
   return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
 }
 
+// Compare the saved name with the freshly resolved target. Resolving both
+// sides again would silently accept a directory replaced by a junction.
+export function samePath(a, b) {
+  return path.relative(a, b) === '';
+}
+
 function existing(value) {
   if (!localPath(value)) throw new Error('请使用本机绝对路径。');
   const actual = realpathSync.native(value);
@@ -59,18 +65,19 @@ export function pathHints(task) {
         }
         return;
       }
-      if ((primary || !within(task.workspace, actual)) && actual !== task.workspace && actual !== path.parse(actual).root) {
+      if ((primary || !within(task.workspace, actual)) && !samePath(actual, task.workspace) && actual !== path.parse(actual).root) {
         suggestions.add(actual);
       }
     } catch { /* Missing required inputs are reported at confirmation. */ }
   };
   if (task.suggestedWorkspace) add(task.suggestedWorkspace, true);
+  const [recommended] = suggestions;
   for (const value of task.inputPaths ?? []) if (localPath(value)) add(value, false);
   for (const value of mentioned(task.plan)) add(value, false);
   // A single outside file can also identify the project. Keep this
   // optional and never widen to a shared ancestor of multiple inputs.
   if (!suggestions.size && folders.size === 1) suggestions.add([...folders][0]);
-  return { suggestions: [...suggestions], inputs: [...inputs] };
+  return { suggestions: [...suggestions], inputs: [...inputs], ...(recommended && { recommended }) };
 }
 
 export function readScope(values) {
@@ -100,7 +107,7 @@ function outputAccess(output, probe, expected) {
     }
     const directory = projectDirectory(base);
     const resolved = path.resolve(directory, path.relative(base, output));
-    if (expected && resolved !== expected) throw new Error();
+    if (expected && !samePath(resolved, expected)) throw new Error();
     accessSync(directory, constants.W_OK);
     // W_OK on Windows alone does not check the ACL. Probe only after confirmation.
     if (probe) {
@@ -112,11 +119,52 @@ function outputAccess(output, probe, expected) {
   } catch { throw new Error('产物目录不可写或路径无效，请检查目录权限 · ' + output); }
 }
 
+// Only declared final files are binding. Never turn paths mined from the
+// prompt (examples, inputs, etc.) into write grants or required outputs.
+export function outputTargets(task, validate = false) {
+  return (task.outputPaths ?? []).map(value => {
+    const base = /[\\/]/.test(value) ? task.workspace : task.outputDirectory;
+    const target = path.resolve(base, value);
+    if (validate && (!localPath(target) || /[<>|*?"]/.test(value) || /^[a-z]:(?![\\/])/i.test(value) ||
+        (path.isAbsolute(value) ? !localPath(value) : !within(base, target)) ||
+        (task.fileDelivery && !within(task.workspace, target)))) {
+      throw new Error('请核对计划交付路径 · ' + value);
+    }
+    return target;
+  });
+}
+
+export function resolveTargets(task, probe = false) {
+  const checked = new Set([task.outputDirectory]);
+  return outputTargets(task, true).map(target => {
+    const parent = path.dirname(target);
+    const base = outputAccess(parent, false);
+    const actual = path.join(base, path.basename(target));
+    const inOutput = task.realOutput && within(task.outputDirectory, target) && within(task.realOutput, actual);
+    if (!within(task.workspace, actual) && (task.fileDelivery || (within(task.workspace, target) && !inOutput))) {
+      throw new Error('交付路径超出工作区 · ' + target);
+    }
+    if (!samePath(actual, target) && !inOutput && !within(task.workspace, actual)) {
+      throw new Error('交付文件指向已变更，请重新确认。');
+    }
+    if (probe && !checked.has(parent)) {
+      outputAccess(parent, true, base);
+      checked.add(parent);
+    }
+    if (lstatSync(target, { throwIfNoEntry: false })) {
+      if (!statSync(target).isFile() || !samePath(existing(target), actual)) throw new Error('交付目标不是普通文件 · ' + target);
+      try { accessSync(target, constants.W_OK); }
+      catch { throw new Error('无法写入交付文件 · ' + target); }
+    }
+    return actual;
+  });
+}
+
 export function preflight(task, probe = true) {
-  if (projectDirectory(task.workspace) !== task.workspace) throw new Error('工作目录指向已变更，请重新选择。');
+  if (!samePath(projectDirectory(task.workspace), task.workspace)) throw new Error('工作目录指向已变更，请重新选择。');
   for (const entry of task.readScope ?? []) {
     const [now] = readScope([entry.path]);
-    if (now.path !== entry.path || now.directory !== entry.directory) throw new Error('附加路径指向已变更，请重新确认。');
+    if (!samePath(now.path, entry.path) || now.directory !== entry.directory) throw new Error('附加路径指向已变更，请重新确认。');
   }
   for (const input of task.inputPaths ?? []) {
     let actual;
@@ -132,5 +180,12 @@ export function preflight(task, probe = true) {
       catch { throw new Error('必要输入无法打开，请核对文件访问权限 · ' + actual); }
     }
   }
-  return outputAccess(task.outputDirectory, probe, task.realOutput);
+  const output = outputAccess(task.outputDirectory, probe, task.realOutput);
+  if (task.realTargets) {
+    const targets = resolveTargets(task, probe);
+    if (targets.length !== task.realTargets.length || targets.some((file, i) => !samePath(file, task.realTargets[i]))) {
+      throw new Error('交付文件指向已变更，请重新确认。');
+    }
+  }
+  return output;
 }

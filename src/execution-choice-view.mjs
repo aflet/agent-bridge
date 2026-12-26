@@ -171,6 +171,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
     if (submitting || !valid()) return;
     const edited = Boolean(draft);
     draft = { ...setting };
+    void access?.checkEngine(draft.engine);
     if (edited) rememberDraft();
     catalog = undefined;
     void load();

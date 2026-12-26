@@ -28,7 +28,7 @@ function localWorkspace(input) {
   const directory = (value) => {
     if (typeof value !== 'string' || !path.isAbsolute(value) || /^[\\/]{2}/.test(value)) return '';
     try {
-      const resolved = realpathSync(value);
+      const resolved = realpathSync.native(value);
       return !/^[\\/]{2}/.test(resolved) && statSync(resolved).isDirectory() ? resolved : '';
     } catch { return ''; }
   };
@@ -302,10 +302,6 @@ function routeFileDelivery(input) {
       overwrite.proposedOverrides = { ...intent.proposal, ...tool.args.proposedOverrides };
     }
     const workspace = localWorkspace(input);
-    if (workspace && typeof tool.args.workspace === 'string' && path.isAbsolute(tool.args.workspace) &&
-        path.resolve(tool.args.workspace).toLowerCase() !== path.resolve(workspace).toLowerCase()) {
-      overwrite.suggestedWorkspace = tool.args.workspace;
-    }
     if (workspace) overwrite.workspace = workspace;
     return toolOverwrite(tool, overwrite);
   }
@@ -358,6 +354,14 @@ function routeFileDelivery(input) {
     }
   }
   if (!tool) return {};
+  // Bind the request to the chat. Keep the proposed project as a hint,
+  // never as permission to switch folders or to access another project.
+  const proposed = tool.args.workspace;
+  if ((tool.planned || overwrite.workspace) && workspace && !tool.args.suggestedWorkspace &&
+      typeof proposed === 'string' && /^[a-z]:[\\/]/i.test(proposed) && proposed.length <= 1024 &&
+      path.relative(workspace, proposed) !== '') {
+    overwrite.suggestedWorkspace = proposed;
+  }
   if (tool.planned) {
     if (workspace) overwrite.workspace = workspace;
     overwrite.conversationId = conversationId;

@@ -54,6 +54,37 @@ function calls(workspace) {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse) : [];
 }
 
+test('目标工程不同于聊天目录时，直接调用和包装调用都保留目标建议，不改写显式建议', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  await a.settings({ enabled: true });
+  const chat = session(s, '按方案执行', s.workspace.toLowerCase());
+  const project = s.newWorkspace();
+  const doc = path.join(s.newWorkspace(), '说明.txt');
+  const source = path.join(project, 'source.txt');
+  for (const file of [doc, source]) fs.writeFileSync(file, 'input');
+  const args = { workspace: project, requestId: randomUUID(), plan: { goal: '验证交接', steps: [doc, source] } };
+  const routed = await chat.event('PreToolUse', { toolCall: { name: planned, args } });
+  assert.equal(routed.overwrite.workspace, s.workspace);
+  assert.equal(routed.overwrite.suggestedWorkspace, project);
+  const result = await a.rawCall('execute_plan', { ...args, ...routed.overwrite });
+  const { choice } = await a.status(result.structuredContent.ticket);
+  assert.equal(choice.workspace, s.workspace);
+  assert.equal(choice.access.recommended, project);
+  assert.deepEqual(choice.access.suggestions, [project]);
+  assert.equal(choice.access.inputs.length, 2);
+  const wrapped = async extra => {
+    const res = await chat.event('PreToolUse', { toolCall: { name: 'call_mcp_tool', args: {
+      ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan', Arguments: JSON.stringify({ ...args, ...extra }),
+    } } });
+    return JSON.parse(res.overwrite.Arguments);
+  };
+  assert.equal((await wrapped({})).suggestedWorkspace, project);
+  assert.equal((await wrapped({ suggestedWorkspace: s.data })).suggestedWorkspace, s.data);
+  assert.equal((await wrapped({ workspace: s.workspace.toLowerCase() })).suggestedWorkspace, undefined);
+  assert.deepEqual(s.jobs(), []);
+});
+
 test('以交付意图识别跨类型文件任务，保留问答、聊天代码、禁止写盘和明确指定执行者', () => {
   for (const prompt of [
     htmlPrompt, pdfPrompt, '导出为 CSV', '生成一份 docx', '交付报表.xlsx 和说明文件', '制作一张 SVG 图',
