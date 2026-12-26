@@ -8,7 +8,12 @@ const changed = '自检范围或执行引擎已改变，请重新运行自检。
 
 export function repairController({ tools, context, inspect, invalidate, now = Date.now }) {
   const sessions = new Map();
-  let busy = false;
+  let active;
+
+  // Observing a consumed local token must never grant or refresh authorization.
+  function status({ panel, token }) {
+    return { stage: active?.token && active.panel === panel && active.token === token ? active.stage : 'idle' };
+  }
 
   function current(panel, session) {
     return sessions.get(panel) === session && session.expires > now();
@@ -61,7 +66,7 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
 
   function consume(panel, session, action, workspace, conversationId = '') {
     if (!action || !current(panel, session)) throw new Error(expired);
-    if (busy) throw new Error('正在修复环境，请等待完成后再检查。');
+    if (active) throw new Error('正在修复环境，请等待完成后再检查。');
     // Consume before any await. A retry requires a fresh report and a new confirmation.
     sessions.delete(panel);
     if (workspace !== session.workspace) throw new Error(changed);
@@ -99,20 +104,24 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
 
   async function repair({ panel, token, workspace, conversationId, confirm }) {
     const session = sessions.get(panel);
-    return apply(panel, session, confirm === true && session?.actions.get(token), workspace, conversationId);
+    return apply(panel, session, confirm === true && session?.actions.get(token), workspace, conversationId, token);
   }
 
-  async function apply(panel, session, action, workspace, conversationId = session?.conversationId || '') {
+  async function apply(panel, session, action, workspace, conversationId = session?.conversationId || '', token) {
     consume(panel, session, action, workspace, conversationId);
-    busy = true;
+    const operation = { panel, token, stage: 'preparing' };
+    active = operation;
     sessions.clear();
     try {
       let result;
       try {
-        result = await tools.apply(action.plan);
+        result = await tools.apply(action.plan, (stage) => {
+          if (['installing', 'restoring', 'verifying'].includes(stage)) operation.stage = stage;
+        });
       } catch {
         result = { ok: false, message: '修复过程中出现异常，请检查权限和磁盘空间。' };
       }
+      operation.stage = 'rechecking';
       invalidate();
       let report;
       try {
@@ -127,8 +136,8 @@ export function repairController({ tools, context, inspect, invalidate, now = Da
         : matches ? ' 该项复检未通过，请查看解决步骤。' : ' 当前范围已改变，请重新检查。');
       return { ok: result.ok && passed, message, report };
     } finally {
-      busy = false;
+      active = undefined;
     }
   }
-  return { check, repair, prepare, modelRepair };
+  return { check, repair, prepare, modelRepair, status };
 }

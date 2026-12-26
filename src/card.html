@@ -639,6 +639,14 @@
         <option value="">全局或项目目录</option>
       </select>
       <p class="muted">自检、本地修复和复制请求不调用模型。将修复请求发送到 Antigravity 会话时会消耗模型用量。</p>
+      <div id="repair-progress" hidden>
+        <div class="repair-heading">
+          <strong id="repair-action"></strong>
+          <span id="repair-elapsed" role="timer"></span>
+        </div>
+        <p id="repair-stage" role="status"></p>
+        <p id="repair-hint" class="muted"></p>
+      </div>
       <p id="check-feedback" role="status" class="muted" hidden></p>
       <p id="repair-feedback" role="status" class="muted" hidden></p>
       <div id="check-list"></div>

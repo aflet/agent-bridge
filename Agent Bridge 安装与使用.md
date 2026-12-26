@@ -1,6 +1,6 @@
 # Agent Bridge 安装与使用
 
-当前版本 **5.5.1**。
+当前版本 **5.5.2**。
 
 Agent Bridge 是 Google Antigravity 的第三方插件。Antigravity 负责只读分析、项目规划、设计决策和结果审查。OpenCode、DeepSeek Harness 或 Claude Code 按全局、项目或会话设置执行修改、构建、测试和文件交付。
 
@@ -53,7 +53,7 @@ Antigravity 在方案中明确必要的编译、测试、目标配置和工作�
 
 **从 v5.3.0 或更早版本升级时，请手动安装一次。** GitHub 仓库已改名，旧版更新程序只接受原仓库地址。v5.3.1 起可从新地址联网更新。
 
-首次安装或手动升级时，请从 [GitHub Releases](https://github.com/aflet/antigravity-agent-bridge/releases/latest) 下载 `Agent-Bridge-5.5.1.zip`。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.5.1**。原有配置和任务记录继续使用。
+首次安装或手动升级时，请从 [GitHub Releases](https://github.com/aflet/antigravity-agent-bridge/releases/latest) 下载 `Agent-Bridge-5.5.2.zip`。GitHub 自动生成的 Source code 压缩包只含源码，需自行构建。等任务结束后解压安装包，打开其中的 `opencode-executor` 文件夹，确认 `plugin.json`、`mcp_config.json` 和 `bundle/` 位于该目录。安装并重载后，设置页标题旁应显示 **v5.5.2**。原有配置和任务记录继续使用。
 
 ### 联网更新
 
@@ -262,6 +262,8 @@ OpenCode 自检通过 `opencode --version` 、`opencode acp --help` 和 `opencod
 
 先看异常项下的「解决步骤」。自检只生成建议，实际安装或恢复路径需要点击对应按钮，核对变更范围后再点「确认修复」。选择「取消」会返回原结果。修复方案在当前面板保留五分钟，改换项目或引擎后要重新检查。
 
+确认本地修复后，面板会显示修复项目、已用时间和当前步骤。首次下载安装可能需要几分钟。期间可以切换到插件的其他标签页，回到「环境自检」即可查看进度或复检结果。若提示暂时无法获取进度，面板仍会等待本次修复的结果，无需重复点击。
+
 | 现象 | 处理方法 |
 | --- | --- |
 | 找不到 PowerShell 或 CLI | 优先使用「恢复路径」找回已安装的可用程序。只调整 Agent Bridge 和它启动的子进程，系统 PATH 保持原样。 |
@@ -362,6 +364,7 @@ agy plugin validate . --strict
 
 ## 版本记录
 
+- **5.5.2** 「环境自检」显示本地修复的当前步骤和已用时间。修复期间切换标签页，返回后仍能查看进度或复检结果。
 - **5.5.1** 智能授权可识别当前工作目录和任务临时目录的常见 PowerShell 组合查询，减少任务准备期间的重复确认。
 - **5.5.0** 跨目录交付时分开列出只读输入和交付位置，可一次确认。智能授权可按项目记住勾选的读取范围和指定命令，支持在「授权管理」中查看并撤销允许或阻止规则。
 - **5.4.2** 三个执行器在确认卡上自动带入明确的目标工程或可核实的唯一交付目录。核对工作目录、权限模式和交付位置后即可确认，需要修改时点「调整」。重试沿用上次实际工作目录。

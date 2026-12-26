@@ -258,14 +258,16 @@ export function createRepairTools({ dataRoot, env = process.env, run = execute, 
       : '需要 Node.js 22 或更高版本，请安装后复检。');
   }
 
-  async function install({ tool, npm, node }, folder) {
+  async function install({ tool, npm, node }, folder, onStage) {
     if (!file(node) || !file(npm) || !acceptsNode((await invoke(node, ['--version'])).stdout, tool)) {
       throw Object.assign(new Error(), { code: 'EBADENGINE' });
     }
+    onStage?.('installing');
     await invoke(node, [npm, 'install', '--global=false', '--prefix', folder, '--ignore-scripts', '--no-bin-links',
       '--no-package-lock', '--no-save', '--no-audit', '--no-fund', '--workspaces=false', '--include=optional',
       '--registry=https://registry.npmjs.org/', '--fetch-retries=1', packages[tool]],
     { cwd: folder, timeout: 8 * 60_000 });
+    onStage?.('verifying');
     const modules = path.join(folder, 'node_modules');
     const bin = path.join(folder, 'bin');
     mkdirSync(bin);
@@ -296,7 +298,7 @@ export function createRepairTools({ dataRoot, env = process.env, run = execute, 
     throw Object.assign(new Error(), { code: 'EBADPLATFORM' });
   }
 
-  async function apply(plan) {
+  async function apply(plan, onStage) {
     const action = actions.get(plan);
     if (!action) return failed('修复方案无效，请重新自检。');
     actions.delete(plan);
@@ -318,13 +320,14 @@ export function createRepairTools({ dataRoot, env = process.env, run = execute, 
             const folder = path.join(root, installation);
             mkdirSync(folder);
             pending = { folder, identity: privateFolder(root, folder) };
-            record = { installation, binary: await install(action, folder) };
-          }
+            record = { installation, binary: await install(action, folder, onStage) };
+          } else onStage?.('verifying');
           const dir = resolved(tool, record);
           const version = dir && await inspect(tool, path.join(dir, record.binary));
           if (!version || (action.install && !packages[tool].endsWith('@' + version))) {
             return failed('程序版本或命令不兼容，未启用新路径。请重新自检。');
           }
+          if (!action.install) onStage?.('restoring');
           await writeSharedJson(saved(tool), record);
           pending = undefined;
           restore();

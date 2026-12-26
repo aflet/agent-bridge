@@ -14,7 +14,7 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   const s = scenario(t);
   const a = await s.start();
   const tools = (await a.client.listTools()).tools;
-  assert.equal(tools.length, 27);
+  assert.equal(tools.length, 28);
   for (const name of ['opencode_permission', 'opencode_permission_rules', 'opencode_execution_preview']) {
     assert.deepEqual(tools.find(tool => tool.name === name)?._meta.ui.visibility, ['app']);
   }
@@ -22,6 +22,13 @@ test('开关、模型、中文工作区、结果摘要和附件清理', windows,
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_update')?._meta.ui.visibility, ['app']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_environment_repair')?._meta.ui.visibility, ['model']);
   assert.deepEqual(tools.find((tool) => tool.name === 'opencode_prepare_ai_repair')?._meta.ui.visibility, ['app']);
+  const repairStatus = tools.find((tool) => tool.name === 'opencode_repair_status');
+  assert.deepEqual(repairStatus?._meta.ui.visibility, ['app']);
+  assert.equal(repairStatus.annotations.readOnlyHint, true);
+  assert.deepEqual(repairStatus.inputSchema.required.sort(), ['panel', 'token']);
+  const token = randomUUID();
+  assert.equal((await a.call('repair_status', { panel: randomUUID(), token })).isError, true);
+  assert.deepEqual(await a.call('repair_status', { panel: a.panel, token }), { content: [], structuredContent: { stage: 'idle' } });
   const openPanel = tools.find((tool) => tool.name === 'opencode_open_panel');
   assert.deepEqual(openPanel?._meta['com.google.antigravity/ui'].entrypoints.map((entry) => entry.type), ['aux_pane', 'global']);
   assert.deepEqual(openPanel?.inputSchema.required ?? [], []);

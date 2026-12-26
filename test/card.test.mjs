@@ -75,6 +75,7 @@ function card(responses, host = {}) {
   }
   vm.runInNewContext(source, {
     require: () => bridge,
+    Date: host.Date ?? Date,
     navigator: { clipboard: host.clipboard },
     sessionStorage: host.sessionStorage,
     Option: class { constructor(label, value) { this.label = label; this.value = value; } },
@@ -1528,9 +1529,130 @@ test('更改范围、离开自检、复查时作废待确认操作，过期和�
   finish({ ok: true, message: '上次成功', report: { checkedAt: Date.now(), checks: [fault] } });
   await pending;
   assert.equal(ui.element('run-check').disabled, false);
-  assert.equal(ui.element('repair-feedback').textContent, '');
-  assert.equal(list.items.length, 0);
+  assert.equal(ui.element('repair-feedback').textContent, '上次成功');
+  assert.match(textOf(list), /目录不存在/);
+  assert.equal(ui.element('repair-progress').hidden, true);
+  assert.equal(ui.timers.size, 0);
   await ui.teardown();
+});
+
+test('本地修复显示真实阶段和已用时间，切换标签保留范围，隐藏期间完成仍显示复检结果', async () => {
+  let now = 0, finish, stage = 'installing', repairs = 0;
+  const reads = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_switch') return { ...panelData(name), language: args.language || 'zh-CN' };
+    if (name === 'opencode_self_check') return { checkedAt: now, checks: [{ ...fault,
+      repair: { ...fault.repair, label: '安装 DeepSeek Harness CLI' },
+    }] };
+    if (name === 'opencode_repair') {
+      repairs++;
+      return new Promise(resolve => { finish = resolve; });
+    }
+    if (name === 'opencode_repair_status') {
+      reads.push({ ...args });
+      if (stage === 'error') throw new Error('private error');
+      return { stage };
+    }
+    return panelData(name);
+  }, { Date: class extends Date { static now() { return now; } } });
+  await ui.open(panelResult);
+  await ui.click('nav-diagnostics');
+  ui.element('check-workspace').value = 'D:/project';
+  await ui.click('run-check');
+  const list = ui.element('check-list');
+  control(list, '安装 DeepSeek Harness CLI')();
+  const pending = control(list, '确认修复')();
+  assert.equal(ui.element('repair-progress').hidden, false);
+  assert.equal(ui.element('repair-action').textContent, '安装 DeepSeek Harness CLI');
+  assert.equal(ui.element('run-check').textContent, '修复中…');
+  assert.match(ui.element('repair-stage').textContent, /准备/);
+  assert.match(ui.element('repair-elapsed').textContent, /已用 0 秒/);
+  await ui.tickAt(500);
+  assert.deepEqual(reads, [{ panel: 'demo', token: 'ticket' }]);
+  assert.match(ui.element('repair-stage').textContent, /npm.*下载/);
+  assert.match(ui.element('repair-hint').textContent, /几分钟/);
+  now += 65_000;
+  await ui.tickAt(1000);
+  assert.match(ui.element('repair-elapsed').textContent, /已用 1 分 5 秒/);
+  stage = 'error';
+  await ui.tickAt(2500);
+  assert.match(ui.element('repair-stage').textContent, /暂时无法获取进度/);
+  assert.doesNotMatch(ui.element('repair-stage').textContent, /private/);
+  assert.equal(ui.element('run-check').disabled, true);
+  await ui.click('nav-settings');
+  assert.ok([...ui.timers.values()].every(timer => ![1000, 10_000].includes(timer.ms)));
+  now += 60_000;
+  stage = 'verifying';
+  await ui.click('nav-diagnostics');
+  assert.equal(ui.element('check-workspace').value, 'D:/project');
+  assert.match(ui.element('repair-stage').textContent, /验证/);
+  assert.match(ui.element('repair-elapsed').textContent, /2 分 5 秒/);
+  assert.doesNotMatch(ui.element('check-feedback').textContent, /上次操作/);
+  stage = 'rechecking';
+  await ui.tickAt(2500);
+  assert.match(ui.element('repair-stage').textContent, /自动复检/);
+  await ui.click('nav-settings');
+  const language = ui.element('ui-language');
+  language.value = 'en';
+  await language.listeners.change();
+  assert.equal(ui.element('run-check').textContent, 'Repairing…');
+  assert.match(ui.element('repair-stage').textContent, /Rechecking/);
+  finish({ ok: true, message: '修复完成', report: {
+    checkedAt: now, checks: [{ ...fault, status: 'ok', message: '验证通过' }],
+  } });
+  await pending;
+  language.value = 'zh-CN';
+  await language.listeners.change();
+  await ui.click('nav-diagnostics');
+  assert.equal(repairs, 1);
+  assert.equal(ui.element('run-check').textContent, '重新检查');
+  assert.equal(ui.element('repair-feedback').textContent, '修复完成');
+  assert.match(textOf(list), /验证通过/);
+  assert.equal(ui.element('repair-progress').hidden, true);
+  assert.equal(ui.element('run-check').disabled, false);
+  assert.equal(ui.timers.size, 0);
+  await ui.teardown();
+});
+
+test('修复状态读取不重叠，连接迟到或面板销毁后不再刷新', async () => {
+  for (const reset of [false, true]) {
+    let finish, respond, reads = 0;
+    const ui = card((name) => {
+      if (name === 'opencode_switch') return { ...panelData(name), language: 'en' };
+      if (name === 'opencode_self_check') return { checkedAt: Date.now(), checks: [{ ...fault,
+        repair: { ...fault.repair, label: 'Restore OpenCode path' },
+      }] };
+      if (name === 'opencode_repair') return new Promise(resolve => { finish = resolve; });
+      if (name === 'opencode_repair_status') {
+        reads++;
+        return new Promise(resolve => { respond = resolve; });
+      }
+      return panelData(name);
+    });
+    await ui.open(panelResult);
+    await ui.click('nav-diagnostics');
+    await ui.click('run-check');
+    const list = ui.element('check-list');
+    control(list, 'Restore OpenCode path')();
+    const pending = control(list, 'Confirm repair')();
+    assert.match(ui.element('repair-stage').textContent, /Preparing/);
+    const reading = ui.tickAt(500);
+    await ui.hide(true);
+    assert.equal(ui.timers.size, 0);
+    await ui.hide(false);
+    await ui.click('nav-settings');
+    await ui.click('nav-diagnostics');
+    assert.equal(reads, 1);
+    if (reset) await ui.teardown();
+    finish({ ok: false, message: 'Restore failed' });
+    await pending;
+    respond({ stage: 'restoring' });
+    await reading;
+    assert.equal(ui.element('repair-progress').hidden, true);
+    assert.equal(ui.element('repair-feedback').textContent, reset ? '' : 'Restore failed');
+    assert.equal(ui.timers.size, 0);
+    await ui.teardown();
+  }
 });
 
 test('解决步骤和配置帮助只在点击后打开固定官方链接，宿主拒绝时可手动访问', async () => {

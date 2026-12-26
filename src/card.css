@@ -256,6 +256,20 @@ summary:hover .job-heading { color: var(--accent); }
 .task-empty { margin-top: 16px; padding: 26px 0; border-top: 1px solid var(--hairline); text-align: center; }
 .task-empty svg { width: 28px; height: 28px; margin: 0 auto 9px; stroke-width: 1.4; }
 #check-feedback:not(:empty) { margin: 16px 0 3px; font-weight: 550; }
+#repair-progress {
+  margin-top: 14px; padding: 11px 12px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.repair-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+#repair-action { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; font-weight: 600; }
+#repair-action::before {
+  content: ''; flex: none; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 24%, transparent); border-top-color: var(--accent);
+}
+#repair-elapsed { margin-inline-start: auto; color: var(--accent); font-variant-numeric: tabular-nums; font-size: 12px; }
+#repair-stage { margin-top: 7px; }
+#repair-hint { margin-top: 3px; }
 .check-item { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding-block: 11px; }
 .check-item p { margin: 0; grid-column: 1 / -1; }
 .check-item strong { font-weight: 550; overflow-wrap: anywhere; }
@@ -425,7 +439,7 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #last[data-assurance="reported"], .badge[data-level="reported"] { --state: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   input[role="switch"]::after { transition: transform .12s ease-out; }
-  .refresh-models[aria-busy="true"] svg { animation: spin 1.3s linear infinite; }
+  .refresh-models[aria-busy="true"] svg, #repair-action::before { animation: spin 1.3s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

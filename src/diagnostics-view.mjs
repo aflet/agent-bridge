@@ -1,6 +1,7 @@
 import { engineName } from './engines.mjs';
 import { helpLinks } from './help-links.mjs';
 import { repairRequest } from './ai-repair.mjs';
+import { repairProgress } from './repair-progress.mjs';
 import { isEnglish, t } from './i18n.mjs';
 
 const byId = (id) => document.getElementById(id);
@@ -37,7 +38,9 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
   const outcome = byId('repair-feedback');
   const list = byId('check-list');
   const guides = byId('check-guides');
+  const progress = repairProgress(request);
   let panel, busy, dismiss;
+  let unreadRepair = false;
   let version = 0;
   let conversations = [];
 
@@ -211,7 +214,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
           const send = viaChat ? t('发送给 Antigravity', 'Send to Antigravity') : t('确认修复', 'Confirm repair');
           actions.append(button(send, 'utility primary', () => {
             if (dismiss !== cancel || !valid() || busy) return;
-            return run(viaChat ? { ai } : { token: repair.token });
+            return run(viaChat ? { ai } : { repair });
           }));
         }
         const back = button(manual ? t('关闭', 'Close') : t('取消', 'Cancel'), 'utility', () => { cancel(); start.focus(); });
@@ -283,6 +286,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
 
   function clear() {
     ++version;
+    unreadRepair = false;
     dismiss?.();
     list.replaceChildren();
     check.textContent = t('运行自检', 'Run check');
@@ -291,7 +295,7 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
   }
 
   // A new scope, panel or check invalidates all buttons from the old report.
-  async function run({ token, ai } = {}) {
+  async function run({ repair, ai } = {}) {
     if (!panel || busy) return;
     clear();
     const workspace = input.value.trim();
@@ -300,12 +304,15 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     const current = busy = version;
     const valid = () => version === current && input.value.trim() === workspace && conversationSelect.value === conversationId;
     check.disabled = input.disabled = conversationSelect.disabled = true;
-    feedback(note, ai ? t('正在确认修复方案…', 'Confirming the repair plan…')
-      : token ? t('正在修复并复检…', 'Repairing and checking again…') : t('正在检查本机环境…', 'Checking the local environment…'));
+    if (repair) {
+      check.textContent = t('修复中…', 'Repairing…');
+      progress.start(panel, repair);
+    } else feedback(note, ai ? t('正在确认修复方案…', 'Confirming the repair plan…')
+      : t('正在检查本机环境…', 'Checking the local environment…'));
     try {
       if (ai) await sendRepair(ai, args, valid);
-      else if (token) {
-        const result = await request('opencode_repair', { ...args, token, confirm: true }, { timeout: 660_000 });
+      else if (repair) {
+        const result = await request('opencode_repair', { ...args, token: repair.token, confirm: true }, { timeout: 660_000 });
         if (!valid()) return;
         feedback(outcome, result.message || (result.ok ? t('修复完成。', 'Repair complete.') : t('修复未完成。', 'Repair incomplete.')),
           result.ok ? 'ok' : 'error');
@@ -316,10 +323,14 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
         if (valid()) render(report, workspace, valid);
       }
     } catch (error) {
-      if (valid()) feedback(note, (token ? t('修复未确认，请重新检查。', 'Repair unconfirmed. Run the check again. ')
+      if (valid()) feedback(note, (repair ? t('修复未确认，请重新检查。', 'Repair unconfirmed. Run the check again. ')
         : t('自检失败。', 'Check failed. ')) + error.message, 'error');
     } finally {
       if (busy === current) {
+        if (repair) {
+          unreadRepair = !panel;
+          progress.stop();
+        }
         busy = undefined;
         check.disabled = input.disabled = conversationSelect.disabled = false;
         if (valid()) check.textContent = t('重新检查', 'Check again');
@@ -330,6 +341,13 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
 
   async function open(id) {
     panel = id;
+    // Keep the original scope pinned through the repair, including a result
+    // that arrived while another tab was visible.
+    if (progress.active) return progress.resume();
+    if (unreadRepair) {
+      unreadRepair = false;
+      return;
+    }
     const current = version;
     if (busy) feedback(note, t('上次操作仍在进行，请稍候。', 'Waiting for the previous operation to finish…'));
     try {
@@ -347,6 +365,8 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
 
   function close(reset = false) {
     panel = undefined;
+    if (!reset && progress.active) return progress.pause();
+    progress.stop();
     clear();
     if (!reset) return;
     busy = undefined;
@@ -358,6 +378,15 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     suggestions.replaceChildren();
     byId('check-help').open = false;
     guides.replaceChildren();
+  }
+
+  function relocalize() {
+    if (progress.active) {
+      check.textContent = t('修复中…', 'Repairing…');
+      progress.render();
+    } else if (unreadRepair) {
+      check.textContent = t('重新检查', 'Check again');
+    } else if (!panel) close(true);
   }
 
   byId('check-help').addEventListener('toggle', () => {
@@ -378,5 +407,5 @@ export function diagnosticsView({ request, openLink, chat, feedback, navigate, n
     if (conversation.workspace) input.value = conversation.workspace;
     else input.value = '';
   });
-  return { open, close };
+  return { open, close, relocalize };
 }

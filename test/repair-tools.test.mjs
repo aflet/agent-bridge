@@ -64,7 +64,9 @@ test('从 npm 目录恢复可用 CLI，跳过已损坏的副本，不接受伪�
   assert.deepEqual(fs.readdirSync(dataRoot), []);
   assert.equal(env.Path, previous);
   assert.equal((await manager.apply({ ...plan, dir: previous })).ok, false);
-  assert.equal((await manager.apply(plan)).ok, true);
+  const stages = [];
+  assert.equal((await manager.apply(plan, stage => stages.push(stage))).ok, true);
+  assert.deepEqual(stages, ['verifying', 'restoring']);
   assert.equal((await manager.apply(plan)).ok, false);
   const cmd = calls.find((call) => call.target === cli);
   assert.equal(cmd.exe, path.join(env.SystemRoot, 'System32', 'cmd.exe'));
@@ -241,14 +243,17 @@ test('同一数据目录的多个服务在安装期间互斥', async (t) => {
     await leave.promise;
     put(path.join(folder, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'));
   };
-  const pending = first.apply(await first.plan('dsh', 'cli'));
+  const stages = [];
+  const pending = first.apply(await first.plan('dsh', 'cli'), stage => stages.push(stage));
   await entered.promise;
   try {
+    assert.deepEqual(stages, ['installing']);
     const duplicate = await second.apply(await second.plan('dsh', 'cli'));
     assert.equal(duplicate.ok, false);
     assert.match(duplicate.message, /另一个窗口/);
   } finally { leave.resolve(); }
   assert.equal((await pending).ok, true);
+  assert.deepEqual(stages, ['installing', 'verifying']);
   const changed = await second.apply(stale);
   assert.equal(changed.ok, false);
   assert.match(changed.message, /另一个窗口已更新/);

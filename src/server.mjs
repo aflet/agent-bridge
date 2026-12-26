@@ -1260,6 +1260,16 @@ registerAppTool(server, 'opencode_repair', {
   return respond(result.message, { structuredContent: result });
 }));
 
+registerAppTool(server, 'opencode_repair_status', {
+  description: 'Read the current stage of one sidebar-confirmed local repair.',
+  inputSchema: { panel: ticketSchema, token: ticketSchema },
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  _meta: appOnly,
+}, handle(({ panel, token }) => {
+  requirePanel(panel);
+  return { content: [], structuredContent: environment.status({ panel, token }) };
+}));
+
 registerAppTool(server, 'opencode_prepare_ai_repair', {
   description: 'Prepare a redacted repair request for the issue confirmed in this panel.',
   inputSchema: { ...checkScope, token: ticketSchema, confirm: z.literal(true) },

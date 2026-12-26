@@ -170,8 +170,11 @@ function simulate(html, version, keepOpen) {
         send({ id: msg.id, result: { content: [], structuredContent: {
           checkedAt: Date.now(), engine: 'opencode',
           conversation: { conversationId: msg.params.arguments.conversationId, title: '示例会话', workspace },
-          checks: [{ id: 'models', title: '执行模型', status: 'error', message: '当前模型未在列表中。',
-            navigate: 'models', guide: '刷新模型列表' }],
+          checks: [info.language === 'en'
+            ? { id: 'cli', title: 'OpenCode CLI', status: 'error', message: 'CLI missing.',
+              repair: { token: 'layout', label: 'Install OpenCode CLI', detail: 'Install in the plugin folder.' } }
+            : { id: 'models', title: '执行模型', status: 'error', message: '当前模型未在列表中。',
+              navigate: 'models', guide: '刷新模型列表' }],
         } } });
         return;
       }
@@ -326,6 +329,21 @@ function simulate(html, version, keepOpen) {
       errors.push('theme ' + el.width);
   };
   const tipHeights = new Map();
+  function confirmRepair(el, label, elapsed) {
+    byId(el, 'check-list').querySelector('.check-confirm button.primary').click();
+    // Inspect the pending state synchronously, before the host can deliver its reply.
+    verify(el, 'repair-progress');
+    const box = byId(el, 'repair-progress');
+    if (box.scrollWidth > box.clientWidth || byId(el, 'repair-action').textContent !== label ||
+        !byId(el, 'repair-elapsed').textContent.startsWith(elapsed) || !byId(el, 'run-check').disabled ||
+        !byId(el, 'repair-stage').textContent || !byId(el, 'repair-hint').textContent)
+      errors.push('repair progress ' + el.width);
+  }
+  function verifyRepairFinished(el) {
+    verify(el, 'repair-feedback');
+    if (byId(el, 'repair-progress').getClientRects().length || byId(el, 'run-check').disabled)
+      errors.push('stale repair progress ' + el.width);
+  }
   function verifyTip(el, title, detail, project = false, conversation = false) {
     const id = conversation ? 'conversation-engine-tip' : project ? 'project-engine-tip' : 'engine-tip';
     const selector = byId(el, conversation ? 'conversation-engine' : project ? 'project-engine' : 'execution-engine');
@@ -829,11 +847,11 @@ function simulate(html, version, keepOpen) {
     await wait();
     for (const el of panels) {
       verify(el, 'check-guides');
-      byId(el, 'check-list').querySelector('.check-confirm button.primary').click();
+      confirmRepair(el, '创建产物目录', '已用 ');
     }
     await wait();
     for (const el of panels) {
-      verify(el, 'repair-feedback');
+      verifyRepairFinished(el);
       if (!byId(el, 'check-list').textContent.includes('目录可用')) errors.push('missing repair report');
       if (!byId(el, 'check-feedback').textContent.includes('1 / 1 项通过 · 1 项提示') ||
           byId(el, 'check-feedback').dataset.level !== 'info') errors.push('rechecked info');
@@ -1036,7 +1054,10 @@ function simulate(html, version, keepOpen) {
     verify(enPanel, 'check-conversation');
     if (!byId(enPanel, 'check-feedback').textContent.includes('Conversation · 示例会话 · OpenCode'))
       errors.push('diagnostics English summary');
+    byId(enPanel, 'check-list').querySelector('.check-actions button.primary').click();
+    confirmRepair(enPanel, 'Install OpenCode CLI', 'Elapsed ');
     await wait();
+    verifyRepairFinished(enPanel);
     await hostCollapse;
     document.body.dataset.layout = errors.length ? errors.join(', ') : 'passed';
   })().catch((error) => { document.body.dataset.layout = error.message; });

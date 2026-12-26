@@ -409,7 +409,7 @@ export function createPanelTools({ request, labels, feedback, resultLines, onSec
     tasks.relocalize();
     renderHistoryConversations(historyConversations);
     if (savedPolicy) showPolicy(savedPolicy.last);
-    if (section !== 'diagnostics') diagnostics.close(true);
+    diagnostics.relocalize();
   }
   function syncGlobal(...selection) {
     projects.syncGlobal(...selection);

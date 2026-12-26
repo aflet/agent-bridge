@@ -117,6 +117,8 @@ Each task keeps its explicit model selection on retry. A missing selection stops
 
 Open **环境自检** and check the global settings or enter a project path. Expand **解决步骤** on a failed check. Model and directory issues link to the relevant settings. For missing tools, Agent Bridge first looks for an existing installation. Review the proposed path or download, then select **确认修复** to proceed. The plugin checks the result once. No model call is required.
 
+The panel shows the current repair step and elapsed time. The first download may take a few minutes. You can switch tabs during a repair and return to **环境自检** to see the latest progress or the recheck result.
+
 [View the confirmation panel for a simulated missing Harness command](docs/environment-repair.png)
 
 If necessary, Agent Bridge can install a private copy of [OpenCode CLI](https://opencode.ai/terminal) 2.5.1 or [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.3.0-rc.2 using npm. Local tools and path selections live in the plugin data directory under `repair`. The system PATH, global npm installations, model choices and project files stay unchanged. For Node.js upgrades, account setup or reinstalling a damaged plugin, follow the instructions in the panel. If the panel cannot start, check the runtime requirements above and reinstall the full package.
