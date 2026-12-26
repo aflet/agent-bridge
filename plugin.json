@@ -3,7 +3,7 @@
   "name": "opencode-executor",
   "displayName": "Agent Bridge",
   "logo": "assets/logo.svg",
-  "version": "5.3.3",
+  "version": "5.3.4",
   "description": "Antigravity plans your changes and reviews the results. OpenCode, DeepSeek Harness or Claude Code edits files and runs tests through ACP.",
   "author": { "name": "aflet", "url": "https://github.com/aflet" },
   "homepage": "https://github.com/aflet/antigravity-agent-bridge#readme",

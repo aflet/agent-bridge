@@ -409,6 +409,7 @@ function setStopAvailable(available, queued = false) {
 
 function closeChoice() {
   choiceToken = undefined;
+  last.className = '';
   choiceHost.hidden = true;
   choiceHost.replaceChildren();
 }
@@ -425,6 +426,9 @@ function renderChoice(job) {
   if (choiceToken === token) return;
   choiceToken = token;
   const ticket = runTicket;
+  // Advertise an accessibility anchor only for a live confirmation.
+  // The host can replay the original receipt long after the task started.
+  last.className = 'agent-bridge-' + ticket;
   showExecutionChoice(choiceHost, request, job, () => choiceToken === token && ticket === runTicket, () => {
     closeChoice();
     void refreshRun(ticket);
@@ -479,7 +483,6 @@ async function refreshRun(target, failures = 0, visited = new Set()) {
     if (current !== generation) return;
     if (job.ticket && typeof target !== 'string') {
       runTicket = job.ticket;
-      last.className = 'agent-bridge-' + runTicket;
       runExecution = undefined;
     }
     // A remounted card receives the original receipt. Follow existing retry
@@ -698,8 +701,6 @@ app.ontoolresult = (result) => {
     showPlan();
   }
   panel = result._meta?.opencodePanel;
-  // Windows accessibility can identify the live card without reading chat text.
-  last.className = !panel && receipt?.ticket ? 'agent-bridge-' + receipt.ticket : '';
   settingsVisible = Boolean(panel);
   readingPanel = saving = loadingModels = false;
   panelFailures = 0;

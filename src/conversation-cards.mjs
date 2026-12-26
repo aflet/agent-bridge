@@ -88,16 +88,17 @@ function connect(address) {
 }
 
 // Antigravity unmounts inline MCP apps when their "Worked for" section closes.
-// Identify the registered handoff in the host's group data and use its own
-// toggle. The original iframe continues to own the UI and stop action.
-export function keepInlineCardsOpen(pathname) {
+// Only protect groups with a matching, undecided handoff. Tool names alone
+// also match completed runs and earlier turns in the same chat.
+export function keepInlineCardsOpen(pathname, pending = [], owner = 'local') {
   const state = globalThis.opencodeInlineCards;
   if (location.pathname !== pathname) return;
-  if (state?.pathname === pathname && state.pinned) {
-    state.refresh();
+  if (state?.pathname === pathname && state.sync) {
+    state.sync(owner, pending);
     return;
   }
   state?.dispose();
+  if (!pending.length) return;
 
   const view = '[data-testid="conversation-view"]';
   const toggle = '[data-testid="worked-for-collapsible"]';
@@ -105,16 +106,43 @@ export function keepInlineCardsOpen(pathname) {
   const obsoleteCard = '[data-opencode-conversation-status]';
   const pinned = new Map();
   const attempts = new WeakMap();
+  const sources = new Map();
+  const requests = new Set();
+  const tickets = new Set();
   let timer, retry;
 
-  function isHandoff(call) {
-    if (/^mcp_opencode[-_]executor_runner_opencode_(?:execute_plan|delegate|session_config)$/.test(call?.name ?? '')) return true;
-    if (call?.name !== 'call_mcp_tool') return false;
+  // More than one MCP process can be connected to the same conversation.
+  // Each owns only its pending choices. Drop a stale pin if a server exits
+  // without a chance to release it, e.g. during a host restart.
+  function sync(id, choices) {
+    clearTimeout(sources.get(id)?.timeout);
+    if (choices.length) {
+      sources.set(id, { choices, timeout: setTimeout(() => sync(id, []), 10000) });
+    } else sources.delete(id);
+    if (!sources.size) return dispose();
+    requests.clear();
+    tickets.clear();
+    for (const source of sources.values()) {
+      for (const { ticket, requestId } of source.choices) {
+        if (ticket) tickets.add(ticket);
+        if (requestId) requests.add(requestId);
+      }
+    }
+    refresh();
+  }
+
+  function tool(call) {
+    if (!call) return;
+    const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
     try {
-      const args = call.args ?? JSON.parse(call.argumentsJson);
-      return /^opencode[-_]executor_runner$/.test(args.ServerName ?? '') &&
-        ['opencode_execute_plan', 'opencode_delegate', 'opencode_session_config'].includes(args.ToolName);
-    } catch { return false; }
+      const args = parse(call.args ?? call.argumentsJson);
+      if (call.name === 'call_mcp_tool') {
+        if (!/^opencode[-_]executor_runner$/.test(args?.ServerName ?? '')) return;
+        return { name: args.ToolName, args: parse(args.Arguments) };
+      }
+      const direct = /^mcp_opencode[-_]executor_runner_(opencode_\w+)$/.exec(call.name ?? '');
+      if (direct) return { name: direct[1], args };
+    } catch { /* Partially streamed arguments have no reliable identity yet. */ }
   }
 
   function hasHandoff(button) {
@@ -127,10 +155,19 @@ export function keepInlineCardsOpen(pathname) {
       if (!Array.isArray(current) && !Array.isArray(alternate)) continue;
       // A recycled row can still have the previous reply in its alternate.
       const steps = Array.isArray(current) ? current : alternate;
-      return steps.some((step) => {
+      let hasExecution = false, matchingWait = false;
+      for (const step of steps) {
         const { modifiedToolCall, toolCall } = step?.metadata ?? {};
-        return isHandoff(modifiedToolCall) || isHandoff(toolCall);
-      });
+        const call = tool(modifiedToolCall) ?? tool(toolCall);
+        if (call?.name === 'opencode_execute_plan' || call?.name === 'opencode_delegate') {
+          if (requests.has(call.args?.requestId)) return true;
+          hasExecution = true;
+        } else if (call?.name === 'opencode_await_result' && tickets.has(call.args?.ticket)) {
+          matchingWait = true;
+        }
+      }
+      // A standalone background wait has no confirmation UI.
+      return hasExecution && matchingWait;
     }
     return false;
   }
@@ -190,6 +227,8 @@ export function keepInlineCardsOpen(pathname) {
     observer.disconnect();
     clearTimeout(timer);
     clearTimeout(retry);
+    for (const source of sources.values()) clearTimeout(source.timeout);
+    sources.clear();
     for (const button of pinned.keys()) release(button);
     for (const type of events) document.removeEventListener(type, preventFold, true);
     globalThis.navigation?.removeEventListener('navigatesuccess', refresh);
@@ -201,32 +240,54 @@ export function keepInlineCardsOpen(pathname) {
   const events = ['pointerdown', 'mousedown', 'click', 'keydown'];
   for (const type of events) document.addEventListener(type, preventFold, true);
   globalThis.navigation?.addEventListener('navigatesuccess', refresh);
-  globalThis.opencodeInlineCards = { pathname, pinned: true, refresh, dispose };
-  refresh();
+  globalThis.opencodeInlineCards = { pathname, sync, dispose };
+  sync(owner, pending);
 }
 
-function startDesktopCards(appData) {
-  if (!appData) return () => {};
+// Only send the two public identifiers needed to identify a pending turn.
+// In particular, never send the launch token, plan or filesystem paths.
+export function pendingForPage(active, pathname) {
+  const conversation = conversationPath.exec(pathname)?.[1]?.toLowerCase();
+  const pending = [];
+  if (conversation) {
+    for (const [ticket, entry] of active) {
+      if (entry.conversationId === conversation) pending.push({ ticket, requestId: entry.requestId });
+    }
+  }
+  return pending;
+}
+
+function startDesktopCards(appData, active) {
+  if (!appData) return;
   const endpoints = path.join(appData, 'Antigravity', 'DevToolsActivePort');
   const clients = new Map();
   let timer;
-  let closed = false;
+  let closed = false, refreshing = false;
 
   async function update({ pathname, address }) {
-    const client = clients.get(address) ?? connect(address);
-    clients.set(address, client);
+    const pending = closed ? [] : pendingForPage(active, pathname);
+    const previous = clients.get(address);
+    if (!pending.length && !previous) return;
+    const client = previous?.client ?? connect(address);
+    if (pending.length) clients.set(address, { pathname, address, client });
+    else clients.delete(address);
     try {
+      const params = JSON.stringify([pathname, pending, process.pid]);
       const reply = await client.call('Runtime.evaluate', {
-        expression: '(' + keepInlineCardsOpen.toString() + ')(' + JSON.stringify(pathname) + ')',
+        expression: '(' + keepInlineCardsOpen.toString() + ')(...' + params + ')',
       });
       if (reply.exceptionDetails) throw new Error('无法保持原会话卡片展开。');
     } catch {
       client.close();
-      clients.delete(address);
+      if (clients.get(address)?.client === client) clients.delete(address);
+    } finally {
+      if (!pending.length) client.close();
     }
   }
 
   async function refresh() {
+    if (refreshing || closed || !active.size) return;
+    refreshing = true;
     try {
       const [port, browser] = (await readFile(endpoints, 'utf8')).trim().split(/\r?\n/);
       if (closed || !/^\d{1,5}$/.test(port) || +port < 1 || +port > 65535 ||
@@ -237,7 +298,7 @@ function startDesktopCards(appData) {
       const targets = (await response.json()).map((target) => conversationTarget(target, port)).filter(Boolean);
       if (closed) return;
       const addresses = new Set(targets.map((target) => target.address));
-      for (const [address, client] of clients) {
+      for (const [address, { client }] of clients) {
         if (addresses.has(address)) continue;
         client.close();
         clients.delete(address);
@@ -245,66 +306,73 @@ function startDesktopCards(appData) {
       await Promise.allSettled(targets.map(update));
     } catch { /* The normal conversation card is available without a desktop connection. */ }
     finally {
-      if (!closed) timer = setTimeout(refresh, 3000).unref();
+      refreshing = false;
+      if (!closed && active.size) timer = setTimeout(refresh, 3000).unref();
     }
   }
 
-  void refresh();
-  return () => {
-    closed = true;
+  function sync() {
     clearTimeout(timer);
-    for (const client of clients.values()) {
-      void client.call('Runtime.evaluate', { expression: 'globalThis.opencodeInlineCards?.dispose()' })
-        .catch(() => {}).finally(() => client.close());
-    }
-    clients.clear();
-  };
+    // Send removals immediately, without waiting for the next discovery poll.
+    for (const target of [...clients.values()]) void update(target);
+    if (!closed && active.size) void refresh();
+  }
+  return { sync, stop() { closed = true; sync(); } };
 }
 
 export function startConversationCards({ appData, detect = vscodeProcess, watch = watchVSCodeCard,
-  watchDesktop = watchDesktopCard, desktop = startDesktopCards, isActive = () => true }) {
+  watchDesktop = watchDesktopCard, desktop = startDesktopCards, isPending = () => true }) {
   const active = new Map();
   let closed = false;
-  let stopDesktop;
+  let pages;
   const editor = detect().then((id) => {
-    if (!closed && !id) stopDesktop = desktop(appData);
+    if (!closed && !id) pages = desktop(appData, active);
     return id;
   });
   function release(ticket) {
-    const child = active.get(ticket);
+    const entry = active.get(ticket);
+    if (!entry) return;
     active.delete(ticket);
-    child?.kill();
+    entry.child?.kill();
+    pages?.sync();
   }
+  // Other MCP processes can confirm the same card. Never wait for the
+  // worker's result to stop the watcher, even for a long queued job.
   const maintenance = setInterval(() => {
     for (const ticket of active.keys()) {
-      try { if (!isActive(ticket)) release(ticket); }
+      try { if (!isPending(ticket)) release(ticket); }
       catch { /* Recheck a temporarily unavailable record next time. */ }
     }
-  }, 3000).unref();
+  }, 500).unref();
   return {
     release,
-    handoff(ticket, conversationId) {
+    handoff(ticket, conversationId, requestId) {
       if (closed || active.has(ticket)) return;
       // A cancellation can arrive before Windows finishes host detection.
-      active.set(ticket, undefined);
+      const entry = { conversationId, requestId };
+      active.set(ticket, entry);
       void editor.then((id) => {
-        if (closed || !active.has(ticket)) return;
+        if (closed || active.get(ticket) !== entry) return;
+        try { if (!isPending(ticket)) return release(ticket); }
+        catch { return release(ticket); }
+        pages?.sync();
         // Desktop builds without DevToolsActivePort still expose an exact
         // local conversation URL and ticket in Windows accessibility.
         const child = id ? watch(id, ticket) : conversationId && watchDesktop(conversationId, ticket);
-        if (!child) return release(ticket);
-        active.set(ticket, child);
+        if (!child) return;
+        entry.child = child;
         child.once('close', () => {
-          if (active.get(ticket) === child) active.delete(ticket);
+          entry.child = undefined;
+          if (id && active.get(ticket) === entry) active.delete(ticket);
         });
       });
     },
     stop() {
       if (closed) return;
       closed = true;
-      stopDesktop?.();
+      pages?.stop();
       clearInterval(maintenance);
-      for (const child of active.values()) child?.kill();
+      for (const { child } of active.values()) child?.kill();
       active.clear();
     },
   };

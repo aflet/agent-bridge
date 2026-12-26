@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { setImmediate as flush } from 'node:timers/promises';
-import { startConversationCards } from '../src/conversation-cards.mjs';
+import { setImmediate as flush, setTimeout as delay } from 'node:timers/promises';
+import { startConversationCards, pendingForPage } from '../src/conversation-cards.mjs';
 import { vscodeCardsScript, watchVSCodeCard, watchDesktopCard } from '../src/vscode-cards.mjs';
 
 const ticket = '11223344-1234-4567-abcd-001122334455';
@@ -39,7 +39,7 @@ test('desktop observation stays independent and a late host detection never reop
   const options = {
     appData: 'local',
     detect: async () => undefined,
-    desktop(dir) { calls.push(dir); return () => calls.push('stop'); },
+    desktop(dir) { calls.push(dir); return { sync() {}, stop() { calls.push('stop'); } }; },
     watch: () => assert.fail('desktop must not start the VS Code helper'),
   };
   const cards = startConversationCards(options);
@@ -66,7 +66,7 @@ test('独立版没有调试连接也按会话与任务启动监听，重复交�
   const child = Object.assign(new EventEmitter(), { kill() { this.killed = true; } });
   const cards = startConversationCards({
     detect: async () => undefined,
-    desktop: () => () => {},
+    desktop: () => undefined,
     watchDesktop(id, job) { calls.push([id, job]); return child; },
   });
   const conversation = '22334455-1234-4567-abcd-001122334455';
@@ -74,12 +74,52 @@ test('独立版没有调试连接也按会话与任务启动监听，重复交�
   cards.release('cancelled-early');
   cards.handoff(ticket, conversation);
   cards.handoff(ticket, conversation);
-  cards.handoff('no-conversation');
   await flush();
   assert.deepEqual(calls, [[conversation, ticket]]);
   cards.release(ticket);
   assert.equal(child.killed, true);
   cards.stop();
+});
+
+test('只在等待确认时保护本次分组，确认即停止，其他窗口决定或过期也会释放', async (t) => {
+  const conversation = '22334455-1234-4567-abcd-001122334455';
+  const other = '32334455-1234-4567-abcd-001122334455';
+  const pending = new Set(['first', 'second', 'third']);
+  const stopped = [];
+  let firstPage, secondPage;
+  const cards = startConversationCards({
+    detect: async () => undefined,
+    isPending: id => pending.has(id),
+    desktop(_dir, active) {
+      return { stop() {}, sync() {
+        firstPage = pendingForPage(active, '/c/' + conversation);
+        secondPage = pendingForPage(active, '/c/' + other + '/');
+      } };
+    },
+    watchDesktop(_conversation, id) {
+      return Object.assign(new EventEmitter(), { kill() { stopped.push(id); } });
+    },
+  });
+  t.after(() => cards.stop());
+  cards.handoff('first', conversation, 'turn-1');
+  cards.handoff('second', other, 'turn-2');
+  cards.handoff('third', conversation, 'turn-3');
+  cards.handoff('already-started', other, 'old-turn');
+  await flush();
+  assert.deepEqual(firstPage, [{ ticket: 'first', requestId: 'turn-1' }, { ticket: 'third', requestId: 'turn-3' }]);
+  assert.deepEqual(secondPage, [{ ticket: 'second', requestId: 'turn-2' }]);
+  pending.delete('first');
+  cards.release('first');
+  assert.deepEqual(stopped, ['first']);
+  assert.deepEqual(firstPage, [{ ticket: 'third', requestId: 'turn-3' }]);
+  cards.handoff('first', conversation, 'turn-1');
+  await flush();
+  assert.deepEqual(firstPage, [{ ticket: 'third', requestId: 'turn-3' }]);
+  pending.clear();
+  await delay(650);
+  assert.deepEqual(stopped, ['first', 'second', 'third']);
+  assert.deepEqual(firstPage, []);
+  assert.deepEqual(secondPage, []);
 });
 
 // Exercise the shipped PowerShell logic against an in-memory accessibility tree.

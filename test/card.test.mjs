@@ -137,6 +137,7 @@ test('本次会话配置保留用户正在编辑的三项，确认后才提交�
   const host = ui.element('execution-choice');
   assert.equal(ui.element('status-title').textContent, '本次会话配置');
   assert.equal(ui.element('last').textContent, '待确认');
+  assert.equal(ui.element('last').className, 'agent-bridge-one');
   assert.match(textOf(host), /已带入项目配置/);
   const fields = host.items[0].items.find(item => item.className === 'choice-fields');
   const [model, effort] = fields.items.map(field => field.items[1]);
@@ -160,6 +161,7 @@ test('本次会话配置保留用户正在编辑的三项，确认后才提交�
   assert.equal(host.hidden, true);
   assert.match(ui.element('run-config-source').textContent, /仅本次执行/);
   assert.equal(ui.element('last').textContent, '执行中');
+  assert.equal(ui.element('last').className, '');
 });
 
 test('宿主重新挂载卡片只恢复同一待确认任务的选择，新任务仍使用项目默认值', async () => {
@@ -209,15 +211,20 @@ test('聊天切换后旧卡不能代为确认，取消不提交选择，模型�
   assert.equal(host.hidden, true);
 });
 
-test('辅助功能标记只跟随当前交接，不残留在跳过的任务或设置面板中', async () => {
-  const ui = card(() => running);
+test('宿主回放交接回执时，排队、执行、结束和设置面板均不提供自动展开标记', async () => {
   const ticket = '11223344-1234-4567-abcd-001122334455';
+  let current = { status: 'queued' };
+  const ui = card(() => current);
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket } });
+  assert.equal(ui.element('last').className, '');
+  current = running;
   await ui.open({ structuredContent: { status: 'accepted', ticket } });
-  assert.equal(ui.element('last').className, 'agent-bridge-' + ticket);
+  assert.equal(ui.element('last').className, '');
   await ui.open({ structuredContent: { status: 'skipped', ticket: null } });
   assert.equal(ui.element('last').className, '');
+  current = done;
   await ui.open({ _meta: { opencodeRun: { ticket } } });
-  assert.equal(ui.element('last').className, 'agent-bridge-' + ticket);
+  assert.equal(ui.element('last').className, '');
   await ui.open({ _meta: { opencodePanel: 'settings' } });
   assert.equal(ui.element('last').className, '');
 });

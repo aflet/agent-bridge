@@ -47,7 +47,7 @@ export function executionChoices(root, jobsRoot) {
     finally { rmdirSync(lock); }
   }
 
-  function prepare(ticket, task, options) {
+  function prepare(ticket, task, options, requestId) {
     return locked(ticket, () => {
       if (started(ticket)) return;
       const current = read(ticket);
@@ -61,7 +61,9 @@ export function executionChoices(root, jobsRoot) {
         return current;
       }
       if (current && !task.retryOf) return current;
-      const record = { ticket, task, engine: options.engine, options, token: randomUUID(),
+      // Keep the host request ID on the pending record so a reconnected
+      // card can identify its own folded group without scanning old runs.
+      const record = { ticket, requestId, task, engine: options.engine, options, token: randomUUID(),
         expiresAt: Date.now() + lifetime, status: 'awaiting_confirmation' };
       writeJson(file(ticket), record);
       return record;

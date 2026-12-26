@@ -1293,7 +1293,7 @@ function choiceStatus(record) {
 function pendingReceipt(record) {
   const { ticket, status } = record;
   const message = status === 'awaiting_confirmation'
-    ? '请在「本次会话配置」卡片选择执行器、模型和推理等级，点击「确认执行」后才会启动。请在提醒中保留本次卡片编号 AB-' + ticket.slice(0, 12) + '。'
+    ? '仅在卡片显示「待确认」时，才需要选择执行器、模型和推理等级并点击「确认执行」。请在提醒中保留「待确认」条件和本次卡片编号 AB-' + ticket.slice(0, 12) + '。'
     : choiceStatus(record).problem;
   const text = message + ' 委托编号 ' + ticket + '。请调用一次 opencode_await_result 等待结果，不要自行执行、确认或重复委托。';
   return { ...handoffResult(text, ticket), structuredContent: {
@@ -1379,8 +1379,10 @@ registerAppTool(server, 'opencode_execution_choice', {
 }, handle(async ({ ticket, token, action, selection }) => {
   if (action === 'confirm' && !selection) throw new Error('请选择本次执行配置。');
   const result = await choices.decide(ticket, token, action === 'confirm' ? record => launchChoice(record, selection) : null);
+  // A rejected selection is still waiting. Once a decision succeeds the
+  // host owns folding again, even if the worker must queue or start slowly.
+  cards?.release(ticket);
   if (action === 'cancel') {
-    cards?.release(ticket);
     return respond('已取消本次执行', { structuredContent: choiceStatus(result) });
   }
   if (result.retryOf) {
@@ -1416,9 +1418,11 @@ registerAppTool(server, 'opencode_job_status', {
   const pending = choices.read(id);
   if (pending && !choices.started(id)) {
     // A remounted card can reach a fresh MCP process after a window reload.
-    if (pending.status === 'awaiting_confirmation') cards?.handoff(id, pending.task.conversationId);
+    if (pending.status === 'awaiting_confirmation') cards?.handoff(id, pending.task.conversationId, pending.requestId);
+    else cards?.release(id);
     return respond('本次会话配置', { structuredContent: choiceStatus(pending) });
   }
+  cards?.release(id);
   if (!ticket && !existsSync(path.join(directory, 'decision'))) {
     return respond('正在等待后台任务登记。', { structuredContent: { status: 'starting', language: uiLanguage() } });
   }
@@ -1490,8 +1494,8 @@ async function dispatchHandoff({ workspace, plan, requestId, conversationId, man
   const task = { workspace: absolute, plan, outputDirectory, verifier: config.verifier, conversationId: conversation || undefined,
     fileDelivery, handoffSource, reviewOwner, managedChecks };
   const ticket = jobTicket({ ...task, requestId, engine: config.engine, model: config.model, ...engineOptions(config.engine, config) });
-  const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState));
-  if (pending?.status === 'awaiting_confirmation') cards?.handoff(ticket, conversation);
+  const pending = await choices.prepare(ticket, task, choiceOptions(projectState, conversationState), requestId);
+  if (pending?.status === 'awaiting_confirmation') cards?.handoff(ticket, conversation, pending.requestId);
   return { ticket, pending };
 }
 
@@ -1652,6 +1656,7 @@ server.registerTool('opencode_await_result', {
     const record = choices.read(ticket);
     if (!record) break;
     if (record.status !== 'awaiting_confirmation') {
+      cards?.release(ticket);
       const { problem, engine } = choiceStatus(record);
       return respond(problem + ' 请结束本次任务，不要自行执行或重新委托。', {
         structuredContent: { ticket, engine, status: 'stopped', exitCode: null, artifacts: [], report: '', problem },
@@ -1659,11 +1664,12 @@ server.registerTool('opencode_await_result', {
     }
     if (record.task.reviewOwner !== 'antigravity') throw new Error('缺少已登记的 Orchestrator 任务。');
     if (!watching) {
-      cards?.handoff(ticket, record.task.conversationId);
+      cards?.handoff(ticket, record.task.conversationId, record.requestId);
       watching = true;
     }
     await delay(350, undefined, { signal: context?.signal });
   }
+  cards?.release(ticket);
   const job = loadJob(ticket);
   if (job.reviewOwner !== 'antigravity' || !existsSync(job.decision)) throw new Error('缺少已登记的 Orchestrator 任务。');
   const reply = executionResult(job, await waitForExecution(job, context?.signal));
@@ -1679,9 +1685,8 @@ logs.schedule();
 void recoverInterruptedJobs().catch((error) => console.error('无法检查旧任务记录。', error.message));
 await server.connect(new StdioServerTransport());
 if (process.platform === 'win32' && process.env.OPENCODE_CONVERSATION_CARDS === '1') {
-  cards = startConversationCards({ appData: process.env.APPDATA, isActive(ticket) {
-    if (choices.started(ticket)) return !existsSync(path.join(jobsRoot, ticket, 'result.json'));
-    return choices.read(ticket)?.status === 'awaiting_confirmation';
+  cards = startConversationCards({ appData: process.env.APPDATA, isPending(ticket) {
+    return !choices.started(ticket) && choices.read(ticket)?.status === 'awaiting_confirmation';
   } });
   process.stdin.once('end', cards.stop);
   server.server.onclose = cards.stop;

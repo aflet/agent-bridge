@@ -341,14 +341,16 @@ function simulate(html, version, keepOpen) {
     const obsolete = document.createElement('aside');
     obsolete.setAttribute('data-opencode-conversation-status', '');
     document.body.append(conversation, obsolete);
-    function group(toolName, combined = false) {
+    function group(toolName, requestId, waitTicket) {
       const wrapper = document.createElement('section');
       const toggle = document.createElement('button');
       const content = document.createElement('article');
       toggle.dataset.testid = 'worked-for-collapsible';
-      const step = (name) => ({ metadata: { toolCall: { name: 'mcp_opencode-executor_runner_' + name, id: name } } });
+      const step = (name) => ({ metadata: { toolCall: { name: 'mcp_opencode-executor_runner_' + name, id: name,
+        args: name === 'opencode_await_result' ? { ticket: waitTicket } : { requestId } } } });
       // In a completed turn the host groups the handoff and background wait
       // under one toggle. A wait by itself must stay collapsed.
+      const combined = Boolean(waitTicket) && toolName !== 'opencode_await_result';
       const steps = combined ? [{}, step(toolName), {}, step('opencode_await_result')] : [step(toolName)];
       const fiber = { memoizedProps: { segment: { steps } } };
       toggle['__reactFiber$test'] = combined ? { return: { return: fiber } } : { alternate: fiber };
@@ -364,13 +366,18 @@ function simulate(html, version, keepOpen) {
       return { content, toggle, fiber, setExpanded };
     }
 
-    const handoff = group('opencode_execute_plan', true);
-    const legacy = group('opencode_delegate');
+    const history = group('opencode_execute_plan', 'old-turn', 'completed');
+    const handoff = group('opencode_execute_plan', undefined, 'first');
+    const legacy = group('opencode_delegate', 'second-turn');
     const sessionConfig = group('opencode_session_config');
-    const awaitResult = group('opencode_await_result');
+    const awaitResult = group('opencode_await_result', undefined, 'first');
     keepOpen(location.pathname);
-    if (!sessionConfig.content.isConnected || !handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
-      errors.push('initial inline card visibility');
+    if (conversation.querySelector('article') || globalThis.opencodeInlineCards) errors.push('no pending handoff');
+    keepOpen(location.pathname, [{ ticket: 'first' }], 'window-a');
+    keepOpen(location.pathname, [{ ticket: 'second', requestId: 'second-turn' }], 'window-b');
+    if (history.content.isConnected || sessionConfig.content.isConnected || !handoff.content.isConnected ||
+        !legacy.content.isConnected || awaitResult.content.isConnected || obsolete.isConnected)
+      errors.push('only pending handoffs should be expanded');
     const nested = document.createElement('span');
     handoff.toggle.append(nested);
     nested.click();
@@ -388,19 +395,33 @@ function simulate(html, version, keepOpen) {
     handoff.setExpanded(false);
     await wait();
     if (!handoff.content.isConnected || !legacy.content.isConnected || awaitResult.content.isConnected ||
-        conversation.querySelectorAll('article').length !== 3)
+        conversation.querySelectorAll('article').length !== 2)
       errors.push('inline card visibility after automatic collapse');
     const replacement = group('opencode_execute_plan');
     replacement.fiber.memoizedProps.segment.steps = [{ metadata: { toolCall: { name: 'call_mcp_tool',
-      argumentsJson: JSON.stringify({ ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan' }) } } }];
+      argumentsJson: JSON.stringify({ ServerName: 'opencode-executor_runner', ToolName: 'opencode_execute_plan',
+        Arguments: JSON.stringify({ requestId: 'second-turn' }) }) } } }];
     await wait();
     if (!replacement.content.isConnected) errors.push('remounted handoff hidden');
     replacement.fiber.memoizedProps.segment.steps = [];
     replacement.toggle.click();
     if (replacement.content.isConnected) errors.push('recycled row locked');
-    globalThis.opencodeInlineCards.dispose();
+    // A decision must not force a collapse. The status and stop action
+    // remain available until the host or the user folds the group.
+    keepOpen(location.pathname, [], 'window-a');
+    if (!handoff.content.isConnected || handoff.toggle.hasAttribute('aria-disabled')) errors.push('pin cleanup');
     handoff.toggle.click();
-    if (handoff.content.isConnected || handoff.toggle.hasAttribute('aria-disabled')) errors.push('pin cleanup');
+    legacy.toggle.click();
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    if (handoff.content.isConnected || !legacy.content.isConnected) errors.push('confirmed run reopened or other confirmation released');
+    handoff.toggle.click();
+    if (!handoff.content.isConnected) errors.push('manual opening after confirmation');
+    keepOpen(location.pathname, [], 'window-b');
+    legacy.setExpanded(false);
+    handoff.setExpanded(false);
+    await wait();
+    if (globalThis.opencodeInlineCards || conversation.querySelector('article') || legacy.toggle.hasAttribute('tabindex'))
+      errors.push('manual collapse must persist after final decision');
     conversation.remove();
   }
 
