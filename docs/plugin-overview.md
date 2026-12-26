@@ -1,8 +1,8 @@
-## Agent Bridge v5.4.1
+## Agent Bridge v5.4.2
 
-Antigravity 规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 执行，结果回到原会话。每次确认目录、权限模式、执行器、模型和推理等级。额外授权可在聊天或任务管理中处理。
+Antigravity 规划和审查，OpenCode、DeepSeek Harness 或 Claude Code 执行，结果回到原会话。目标工程明确时，卡片自动填好本次工作目录。核对权限模式和交付位置，按需点「调整」，点「确认执行」才会启动。
 
-Antigravity plans and reviews changes. Confirm the folder, permissions and model for each run. Handle extra requests in chat or Task Manager. Claude Code needs `claude-agent-acp`.
+Antigravity plans and reviews changes. The card fills in the working folder when the target is clear. Check the folder, permission mode and delivery path before you confirm. Handle extra requests in chat or Task Manager. Claude Code needs `claude-agent-acp`.
 
 ### Quick start
 

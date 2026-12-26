@@ -22,6 +22,14 @@ Suppose a CSV export corrupts Chinese characters. You want the encoding fixed, t
 
 Tasks in the same directory queue up. You can set a concurrency limit across projects, retry failed runs and choose an engine, model, effort level, agent teams and output limit globally, per project or per conversation. Conversation settings inherit from project and global defaults and can be overridden from the sidebar for one chat window. For deterministic checks, the runner can reuse a prior pass when the command, working directory and declared inputs and outputs still match.
 
+### Confirm the working folder
+
+OpenCode, DeepSeek Harness and Claude Code show the working folder, permission mode and delivery location on the confirmation card. When the plan identifies a target project, the card fills in that folder and loads its project defaults. Choose **Adjust** to change the folder, permissions or extra read access. Review any check commands for the new folder, then choose **Confirm and run**. The change applies to this run only. Results return to the original chat.
+
+For example, a chat in `D:\Project` can request a PDF at `D:\Reports\table.pdf`. If the plan names no project and all deliverables share one verified existing external folder, the card can prefill `D:\Reports` for a simple delivery. Paths in free text, reference files and conflicting destinations do not trigger a switch. Prefilling a folder grants no extra permissions.
+
+When preparing a plan, put the target project in `suggestedWorkspace` and list each standalone deliverable in `plan.outputPaths`. Reserve `plan.inputPaths` for required existing inputs. Omit folders used only for saving files.
+
 ### Configure a conversation
 
 Open **Settings → Conversation settings** and check the title, workspace and ID at the top. Each panel uses its own conversation ID. If Antigravity supplies no ID or passes conflicting IDs, select a conversation manually. Recent activity only affects list order. If the host sends no notification when you switch chats, the panel keeps its previous target. Use `/bridge-session` in the chat to check the full ID when titles match.
@@ -105,7 +113,7 @@ When the credential service is explicitly disabled in the official Harness ACP p
 
 **AI repair** is optional and uses Antigravity tokens. Preview the redacted issue and any proposed local action before selecting **Send to Antigravity**. The current chat can use a single-use authorization for the displayed path fix or CLI installation, followed by one local recheck. It expires within five minutes. Other issues receive guidance only. For a missing or blank Harness credential, **AI troubleshooting tips** offers guidance only. On hosts without chat messaging, **Copy repair request** copies the redacted text for manual review. Copying sends no message, uses no tokens and grants no permission to make local changes. No engine receives a task.
 
-**重试任务** retries with the original engine. To switch engines for one retry, open the failure card or **任务历史**, choose a different engine for the retry, and confirm. This sends the same plan to the selected engine using its current conversation, project or global settings. Check for partial edits first. Keeping the same folder preserves the output directory and authorized checks. Switching folders reloads project defaults and requires a fresh review of local check commands. It never switches automatically.
+**重试任务** starts with the previous run's working folder. To switch engines for one retry, open the failure card or **任务历史**, choose a different engine for the retry, and confirm. This sends the same plan to the selected engine using its current conversation, project or global settings. Check for partial edits first. Keeping the same folder preserves the output directory and authorized checks. Switching folders reloads project defaults and requires a fresh review of local check commands.
 
 In the original chat, **Retry and review** sends the new ticket and a fixed review request to Antigravity. The host waits for that attempt and can post a new review using model tokens. The earlier reply stays in the conversation. Reopening the card follows the latest retry without sending a message. Use **Request review** for an existing retry, or **Copy review request** in History and paste it in the original conversation. Neither action runs the task again.
 

@@ -80,6 +80,32 @@ export function pathHints(task) {
   return { suggestions: [...suggestions], inputs: [...inputs], ...(recommended && { recommended }) };
 }
 
+// Prefill the card only from structured fields. An input or a path mentioned
+// in the prose may be a reference document, never a proposed working folder.
+export function initialWorkspace(task, recommended) {
+  if (task.retryOf) return;
+  const outputs = task.outputPaths ?? [];
+  if (task.suggestedWorkspace) {
+    if (!recommended || !samePath(task.suggestedWorkspace, recommended) ||
+        within(recommended, task.workspace)) return;
+    if (outputs.some(file => path.isAbsolute(file) && (!localPath(file) || !within(recommended, file)))) return;
+    return recommended;
+  }
+
+  // Without an explicit project, only a single external destination can
+  // identify the folder. Never rebase a build, relative input or mixed plan.
+  if (!outputs.length || task.useProjectCheck || task.managedChecks?.length || task.verifier ||
+      !outputs.every(localPath)) return;
+  const folder = path.dirname(outputs[0]);
+  if (within(task.workspace, folder) || within(folder, task.workspace) || within(task.outputDirectory, folder) ||
+      !outputs.every(file => samePath(path.dirname(file), folder)) ||
+      (task.inputPaths ?? []).some(file => !localPath(file) || !within(folder, file))) return;
+  try {
+    const actual = projectDirectory(folder);
+    if (actual !== path.parse(actual).root && samePath(actual, folder)) return actual;
+  } catch { /* Keep unavailable destinations editable. */ }
+}
+
 export function readScope(values) {
   return values.map(value => {
     try {

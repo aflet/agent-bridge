@@ -1,6 +1,7 @@
 // An independent JSON-RPC peer. The process boundary tests the actual SDK,
 // including framing, notification routing, stop reasons and cancellation.
 const fs = require('node:fs');
+const path = require('node:path');
 const readline = require('node:readline');
 
 module.exports = function serve({ sessionId = 'session-local-test', setup, prompt, onCancel, choices }) {
@@ -78,6 +79,14 @@ module.exports = function serve({ sessionId = 'session-local-test', setup, promp
     } else if (method === 'session/prompt' && pending == null) {
       pending = id;
       if (params.prompt.length !== 1 || params.prompt[0].type !== 'text') process.exit(17);
+      if (process.env.ACP_DELIVERY_TRACE) {
+        fs.writeFileSync(process.env.ACP_DELIVERY_TRACE, JSON.stringify({ cwd: process.cwd(), session: created.cwd }));
+        // Use a relative file name to expose a worker launched in the wrong directory.
+        const file = path.resolve('99乘法表.pdf');
+        fs.writeFileSync(file, '%PDF-1.7\n%%EOF');
+        text('[SUCCESS] 已生成乘法表\n[CHECK] 已写入工作目录\n[FILE] ' + file);
+        return finish();
+      }
       if (process.env.ACP_INTERACTIVE) return ask();
       if (process.env.ACP_PERMISSION) {
         send({ id: 'permission', method: 'session/request_permission', params: { sessionId,

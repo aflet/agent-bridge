@@ -7,7 +7,7 @@ import { opendir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { decidePermission, pendingPermission } from './permissions.mjs';
 import { probeCommand } from './command-probe.mjs';
-import { localPath, outputTargets, pathHints, preflight, projectDirectory, readScope, resolveTargets, samePath } from './working-paths.mjs';
+import { initialWorkspace, localPath, outputTargets, pathHints, preflight, projectDirectory, readScope, resolveTargets, samePath } from './working-paths.mjs';
 import { admission, resources, liveTasks, concurrency, saveConcurrency, maxLimit } from './queue.mjs';
 import { listClaudeModels } from './acp.mjs';
 import { claudeEfforts, defaultOutputTokens, engineIds, engineName, engineOptions, harnessOptions, isClaudeModel, outputTokenKeys, teamSetting } from './engines.mjs';
@@ -1318,9 +1318,22 @@ function choiceStatus(record) {
       : (cancelled ? '已取消本次执行，任务未启动。' : '确认已过期，任务未启动。');
     return { ticket, engine, status: 'stopped', cancelledBeforeStart: true, problem, language: uiLanguage() };
   }
+  // The ticket stays with the originating chat. Prefill the same preview
+  // used for a manual switch, without starting a job or granting access.
+  const hints = pathHints(task);
+  const directory = initialWorkspace(task, hints.recommended);
+  if (directory) {
+    if (!hints.suggestions.includes(directory)) hints.suggestions.unshift(directory);
+    try {
+      const initial = preview(record, directory);
+      if (samePath(initial.workspace, directory)) hints.initial = initial;
+    } catch (error) {
+      hints.previewError = error.message;
+    }
+  }
   return { ticket, status, language: uiLanguage(), engine, plan: planForDisplay(task.plan),
     choice: { ...options, token, expiresAt, workspace: task.workspace, conversationId: task.conversationId,
-      access: { ...pathHints(task), inputPaths: task.inputPaths ?? [], output: task.outputDirectory,
+      access: { ...hints, inputPaths: task.inputPaths ?? [], output: task.outputDirectory,
         targets: outputTargets(task), queue: queueHint(task), commands: commandPreview(task) },
       goal: task.plan.split('\n', 1)[0].slice(0, 240) } };
 }
@@ -1649,13 +1662,13 @@ registerAppTool(server, 'opencode_delegate', {
 
 const planItems = z.array(z.string().trim().min(1));
 const executionPlanSchema = z.object({
-  suggestedWorkspace: checkPath.optional().describe('方案中的目标工程绝对目录，仅在卡片中建议，必须由用户选择。'),
+  suggestedWorkspace: checkPath.optional().describe('明确的目标工程绝对目录。卡片会预填可用且与交付位置一致的工程，待用户确认。不要填参考资料目录。'),
   workspace: plannedRequest.workspace,
   requestId: plannedRequest.requestId.describe('本轮交接的唯一编号。重发本轮交接时复用，新任务使用新编号。'),
   conversationId: z.uuid().transform((id) => id.toLowerCase()).optional().describe('由 Antigravity 钩子填写，不需要模型提供。'),
   plan: z.object({
     goal: z.string().trim().min(1).describe('用户要求的结果与工作范围。'),
-    inputPaths: z.array(checkPath).max(24).optional().describe('执行前必须存在的文件或工程目录。优先绝对路径，不含待生成产物或可选文件。'),
+    inputPaths: z.array(checkPath).max(24).optional().describe('执行前必须读取的文件或工程目录。优先绝对路径，不含待生成产物、仅用于保存的目录或可选文件。'),
     outputPaths: z.array(checkPath).max(24).optional().describe('要求交付的独立文件，每个都必须实际交付。仅文件名使用产物目录，带目录的相对路径使用本次工作目录。用户明确指定的绝对路径保持不变。不要列源码或中间文件。'),
     steps: planItems.min(1).describe('由 Antigravity 决定的实施步骤或设计约束。'),
     constraints: planItems.optional().describe('用户的限制、交付位置和约定格式。'),

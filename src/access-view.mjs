@@ -16,16 +16,22 @@ function action(label, css, click) {
 
 export function runAccess(choice, binding, request, valid, change, draw) {
   const access = choice.access;
+  let current = access.initial ?? { ...access, workspace: choice.workspace };
   const root = node('div', 'run-access');
+  const settings = node('details', 'access-settings');
+  const overview = node('summary');
+  const folder = node('span', 'access-folder');
+  const policy = node('span', 'muted');
+  overview.append(folder, policy, node('span', 'access-adjust', t('调整', 'Adjust')));
   const fields = node('div', 'choice-fields');
   const directory = node('input', 'run-directory');
   directory.type = 'text';
   directory.spellcheck = false;
-  directory.value = directory.title = choice.workspace;
+  directory.value = directory.title = current.workspace;
   directory.autocomplete = 'off';
   const mode = node('select', 'run-mode');
-  mode.append(new Option(t('智能授权', 'Smart'), 'smart'), new Option(t('严格模式', 'Strict'), 'strict'),
-    new Option(t('逐次确认', 'Ask each time'), 'ask'));
+  const modes = { smart: t('智能授权', 'Smart'), strict: t('严格模式', 'Strict'), ask: t('逐次确认', 'Ask each time') };
+  for (const [value, label] of Object.entries(modes)) mode.append(new Option(label, value));
   mode.value = choice.permissionMode ?? 'smart';
   for (const [control, name] of [[directory, t('工作目录', 'Working directory')], [mode, t('权限模式', 'Permission mode')]]) {
     const label = node('label', 'muted', name);
@@ -53,9 +59,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
   const approval = node('input');
   approval.type = 'checkbox';
   approval.addEventListener('change', draw);
-  root.append(fields, candidates, output, warning, sandbox, hint, extras, commands);
-  let current = { ...access, workspace: choice.workspace };
-  let pending = false, timer, revision = 0;
+  settings.append(overview, fields, candidates, hint, extras);
+  root.append(settings, output, warning, sandbox, commands);
+  let pending = Boolean(access.previewError), timer, revision = 0;
   let inspecting = false, probeId = 0;
   async function checkEngine(engine) {
     const id = ++probeId;
@@ -78,29 +84,34 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     draw();
   }
   const checks = new Map();
-  const inside = file => {
-    const normalize = path => path.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
-    const base = normalize(current.workspace);
-    return normalize(file) === base || normalize(file).startsWith(base + '\\');
-  };
+  const normalize = path => path.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
   function describe() {
     const strict = mode.value === 'strict';
+    const base = normalize(current.workspace);
+    const inside = file => normalize(file) === base || normalize(file).startsWith(base + '\\');
+    folder.textContent = t('工作目录 · ', 'Working folder · ') + current.workspace;
+    policy.textContent = modes[mode.value];
     extras.hidden = strict;
     hint.textContent = strict ? t('执行器请求额外权限时自动拒绝。', 'Automatically deny extra permissions.')
       : mode.value === 'ask' ? t('执行器发来的每项权限请求都需确认。', 'Confirm each permission request from the executor.')
       : t('授权范围内的普通文件可直接读取，其他额外请求需确认。', 'Allow ordinary file reads in scope. Confirm other requests.');
-    const suggestions = access.suggestions.filter(path => path !== current.workspace);
+    const suggestions = access.suggestions.filter(path => normalize(path) !== base);
     const buttons = suggestions.map(path => action(t('切换到 ', 'Switch to ') + path, 'choice-link', () => edit(path)));
     if (access.recommended && suggestions.includes(access.recommended)) {
       buttons.unshift(node('strong', 'access-warning', t('目标工程与当前目录不同，建议切换。相对路径将使用当前工作目录。',
         'The target project differs. Switch to it to resolve relative paths there.')));
     }
-    if (current.workspace !== choice.workspace) {
+    if (current.workspace !== choice.workspace || (pending && access.previewError)) {
       buttons.push(action(t('恢复原目录', 'Restore original folder'), 'choice-link', () => edit(choice.workspace)));
     }
     candidates.replaceChildren(...buttons);
     candidates.hidden = !buttons.length;
-    const files = [...new Set([...access.inputs, ...access.suggestions, ...access.inputPaths.filter(p => /^[a-z]:[\\/]/i.test(p))])].filter(path => !inside(path));
+    // A suggested workspace is not an extra read request. In particular a
+    // destination should never be offered as a read-only permission.
+    const targets = current.targets ?? [];
+    const inputs = [...access.inputPaths.filter(p => /^[a-z]:[\\/]/i.test(p)),
+      ...access.inputs.filter(file => !targets.some(target => normalize(target) === normalize(file)))];
+    const files = [...new Map(inputs.filter(file => !inside(file)).map(file => [normalize(file), file])).values()];
     list.replaceChildren();
     checks.clear();
     for (const path of files) {
@@ -112,7 +123,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
       list.append(row);
     }
     extras.open = files.length > 0;
+    if (files.length || (!access.initial && suggestions.length) || pending) settings.open = true;
     const warnings = [];
+    if (pending && access.previewError) warnings.push(access.previewError);
     if (files.length) warnings.push(t('方案涉及工作目录外的路径。请核对工程目录和只读输入。',
       'The plan refers to paths outside this folder. Check the project and read access.'));
     if (current.queue?.position) warnings.push(current.queue.conflict
@@ -120,8 +133,9 @@ export function runAccess(choice, binding, request, valid, change, draw) {
       : t('当前已达并发上限，确认后将排队。', 'At the concurrency limit. This run will queue.'));
     warning.textContent = warnings.join(' ');
     warning.hidden = !warnings.length;
-    output.textContent = [t('产物目录 · ', 'Output · ') + current.output,
-      ...(current.targets ?? []).map(file => t('交付文件 · ', 'Deliverable · ') + file)].join('\n');
+    output.textContent = targets.length
+      ? targets.map(file => t('交付文件 · ', 'Deliverable · ') + file).join('\n')
+      : t('产物目录 · ', 'Output · ') + current.output;
     commands.replaceChildren();
     commands.hidden = !current.commands?.length;
     if (current.commands?.length) {
@@ -165,7 +179,7 @@ export function runAccess(choice, binding, request, valid, change, draw) {
     }, wait);
   }
   directory.addEventListener('input', () => edit(directory.value, 400));
-  mode.addEventListener('change', describe);
+  mode.addEventListener('change', () => { describe(); draw(); });
   describe();
   return {
     root,

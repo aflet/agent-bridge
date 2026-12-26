@@ -24,7 +24,7 @@ function card(responses, host = {}) {
   let counter = 0;
   let calls = 0;
   class Element {
-    constructor() { this.dataset = {}; this.listeners = {}; }
+    constructor() { this.dataset = {}; this.listeners = {}; this.value = ''; }
     get childElementCount() { return this.items?.length ?? 0; }
     get children() { return this.items ?? []; }
     querySelectorAll() { return this.children.flatMap(child => child instanceof Element ? [child, ...child.querySelectorAll()] : []); }
@@ -119,6 +119,76 @@ const awaitingChoice = {
       dsh: { engine: 'dsh', model: 'provider/model', effort: 'high' },
     } },
 };
+
+test('跨目录交付首屏直接带出目标项目和真实文件，不提示只读授权或要求再次选目录', async () => {
+  const workspace = 'D:/projects/deepseek_tihu';
+  const file = workspace + '/99乘法表.pdf';
+  const initial = { workspace, engine: 'claude', source: 'project', defaults: awaitingChoice.choice.defaults,
+    output: workspace + '/artifacts', targets: [file], commands: [] };
+  const access = { recommended: workspace, suggestions: [workspace], inputPaths: [workspace.toLowerCase()], inputs: [],
+    targets: [file], output: 'D:/projects/demo/opencode-output', initial };
+  const pending = { ...awaitingChoice, choice: { ...awaitingChoice.choice, access, source: 'global' } };
+  let submitted;
+  const models = [];
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return submitted ? running : pending;
+    if (name === 'opencode_list_models') { models.push(args); return { models: ['opus'] }; }
+    assert.equal(name, 'opencode_execution_choice');
+    submitted = args;
+    return { status: 'accepted', ticket: 'one' };
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const view = ui.element('execution-choice');
+  const find = css => view.querySelectorAll().find(el => el.className === css);
+  assert.match(textOf(view), /deepseek_tihu · 已带入项目配置/);
+  assert.doesNotMatch(textOf(view), /建议切换|工作目录外|opencode-output|产物目录/);
+  assert.equal(find('run-directory').value, workspace);
+  assert.equal(find('access-folder').textContent, '工作目录 · ' + workspace);
+  assert.equal(find('muted access-output').textContent, '交付文件 · ' + file);
+  assert.ok(!find('access-settings').open && !find('access-extras').open);
+  assert.equal(find('scope-item'), undefined);
+  assert.equal(models.length, 1);
+  assert.equal(models[0].workspace, workspace);
+  assert.equal(models[0].engine, 'claude');
+  assert.equal(submitted, undefined);
+  assert.equal(findButton(view, '确认执行').disabled, false);
+  await control(view, '确认执行')();
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted.selection)), initial.defaults.claude);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted.access)), { workspace, permissionMode: 'smart', readPaths: [] });
+});
+
+test('自动带入工程仍要求确认新目录检查命令，手动恢复原目录后沿用原项目', async () => {
+  const original = awaitingChoice.choice;
+  const workspace = 'D:/V104';
+  const initial = { workspace, engine: 'claude', defaults: original.defaults, output: workspace,
+    commands: [{ directory: workspace, command: 'Get-Location' }], checkApproval: 'new-directory-only' };
+  const access = { initial, recommended: workspace, suggestions: [workspace], inputs: [], inputPaths: [] };
+  let submitted;
+  const ui = card((name, args) => {
+    if (name === 'opencode_job_status') return submitted ? running : { ...awaitingChoice, choice: { ...original, access } };
+    if (name === 'opencode_list_models') return { models: ['fake/a', 'opus'] };
+    if (name === 'opencode_execution_preview') {
+      assert.equal(args.workspace, original.workspace);
+      return { ...original, output: original.workspace };
+    }
+    assert.equal(name, 'opencode_execution_choice');
+    submitted = args;
+    return { status: 'accepted', ticket: 'one' };
+  }, { hostContext: { conversationId: 'window-a' } });
+  await ui.open({ structuredContent: { status: 'awaiting_confirmation', ticket: 'one' } });
+  const view = ui.element('execution-choice');
+  assert.equal(findButton(view, '确认执行').disabled, true);
+  assert.match(textOf(view), /Get-Location/);
+  await control(view, '恢复原目录')();
+  await ui.tickAt(0);
+  assert.equal(findButton(view, '确认执行').disabled, false);
+  await control(view, '确认执行')();
+  await flush();
+  assert.equal(submitted.selection.engine, original.engine);
+  assert.equal(submitted.access.workspace, original.workspace);
+  assert.equal(submitted.access.checkApproval, undefined);
+});
 
 test('换目录带入目标配置，权限确认时展开原卡，答复后释放，不重复确认', async () => {
   const workspace = 'D:/projects/V104';

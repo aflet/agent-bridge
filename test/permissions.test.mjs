@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { scenario, read } from './helpers.mjs';
 import { permissionController, pendingPermission, decidePermission } from '../src/permissions.mjs';
-import { outputTargets, preflight, readScope, resolveTargets } from '../src/working-paths.mjs';
+import { initialWorkspace, outputTargets, pathHints, preflight, readScope, resolveTargets } from '../src/working-paths.mjs';
 import { evaluateReport } from '../src/outcome.mjs';
 import { probeCommand } from '../src/command-probe.mjs';
 
@@ -38,6 +38,61 @@ async function nextPermission(client, ticket, previous) {
 }
 
 for (const engine of ['opencode', 'dsh', 'claude']) {
+  test(engine + ' 跨目录交付自动预选目标项目，单次确认后在该目录交付并保留聊天绑定', windows, async t => {
+    const s = scenario(t);
+    install(s, engine);
+    s.env.ACP_DELIVERY_TRACE = path.join(s.data, 'delivery.json');
+    const project = s.newWorkspace();
+    const pdf = path.join(project, '99乘法表.pdf');
+    const a = await s.start();
+    await a.settings({ enabled: true });
+    const saved = await a.rawCall('project', { panel: a.panel, action: 'save', workspace: project,
+      overrides: { engine, paused: false, model: null, outputDirectory: 'artifacts' } });
+    assert.ok(!saved.isError, saved.content[0].text);
+    // The same handoff can arrive as an ordinary plan or via the file-delivery hook.
+    const delivery = engine !== 'opencode';
+    const task = { ...args(s.workspace, { goal: '在 ' + project + ' 目录下生成九九乘法表',
+      inputPaths: [project], outputPaths: [pdf] }), suggestedWorkspace: project };
+    if (delivery) task.requestId = 'file-delivery-v1-' + 'a'.repeat(64);
+    const pending = await a.rawCall('execute_plan', task);
+    assert.ok(!pending.isError, pending.content[0].text);
+    const { ticket, status } = pending.structuredContent;
+    assert.equal(status, 'awaiting_confirmation');
+    const { choice } = await a.status(ticket);
+    assert.equal(choice.workspace, s.workspace);
+    assert.deepEqual(s.jobs(), []);
+    assert.ok(!fs.existsSync(s.env.ACP_DELIVERY_TRACE));
+    assert.ok(!fs.existsSync(pdf));
+    const initial = choice.access.initial;
+    assert.equal(initial?.workspace, project);
+    assert.equal(initial.engine, engine);
+    assert.equal(initial.source, 'project');
+    assert.equal(initial.output, path.join(project, 'artifacts'));
+    assert.deepEqual(initial.targets, [pdf]);
+    const result = await a.rawCall('execution_choice', { ticket, token: choice.token, action: 'confirm',
+      selection: initial.defaults[initial.engine], access: { workspace: initial.workspace, permissionMode: 'smart' } });
+    assert.ok(!result.isError, result.content[0].text);
+    const done = await a.until(ticket, 'done');
+    assert.deepEqual(read(s.env.ACP_DELIVERY_TRACE), { cwd: project, session: project });
+    assert.deepEqual(done.artifacts, [pdf]);
+    assert.ok(fs.statSync(pdf).size > 0);
+    assert.ok(!fs.existsSync(path.join(s.workspace, path.basename(pdf))));
+    const actual = read(s.file(ticket, 'task.json'));
+    assert.equal(actual.engine, engine);
+    assert.equal(Boolean(actual.fileDelivery), delivery);
+    assert.equal(actual.workspace, project);
+    assert.equal(actual.chatWorkspace, s.workspace);
+    assert.equal(actual.conversationId, task.conversationId);
+    assert.deepEqual(actual.readScope, []);
+    assert.deepEqual(actual.realTargets, initial.targets);
+    assert.equal(actual.outputDirectory, initial.output);
+    assert.equal(read(path.join(s.data, 'sessions', task.conversationId + '.json')).workspace, s.workspace);
+    const next = await a.rawCall('execute_plan', { ...args(s.workspace), conversationId: task.conversationId });
+    const { choice: followup } = await a.status(next.structuredContent.ticket);
+    assert.equal(followup.access.initial?.workspace ?? followup.workspace, s.workspace);
+    assert.deepEqual(s.jobs(), [ticket]);
+  });
+
   test(engine + ' 同一工作目录的大小写变化不拦截，任务传入实际路径', windows, async t => {
     const s = scenario(t);
     install(s, engine);
@@ -168,6 +223,7 @@ test('智能授权只复用同一任务的同一文件，重试允许更换工�
   assert.match(failed.problem, /严格模式/);
   const retry = (await a.rawCall('job_retry', { ticket })).structuredContent;
   assert.ok(retry.choice.access.suggestions.includes(project));
+  assert.equal(retry.choice.access.initial?.workspace ?? retry.choice.workspace, s.workspace);
   const bind = { ticket: retry.ticket, token: retry.choice.token };
   const confirmation = await a.rawCall('execution_choice', { ...bind, action: 'confirm', selection: retry.choice.defaults.opencode,
     access: { workspace: project, permissionMode: 'smart' } });
@@ -232,7 +288,9 @@ test('新目录暂停时禁止委托，检查命令需在新目录重新确认',
   const a = await s.start();
   await a.settings({ enabled: true });
   const project = s.newWorkspace();
-  const pending = await a.rawCall('execute_plan', args(s.workspace, { managedChecks: [{ name: 'pwd', command: 'Get-Location' }] }));
+  const pending = await a.rawCall('execute_plan', { ...args(s.workspace, { inputPaths: [project],
+    outputPaths: [path.join(project, 'result.pdf')], managedChecks: [{ name: 'pwd', command: 'Get-Location' }] }),
+    suggestedWorkspace: project });
   const { ticket } = pending.structuredContent;
   const { choice } = await a.status(ticket);
   const binding = { ticket, token: choice.token };
@@ -241,11 +299,82 @@ test('新目录暂停时禁止委托，检查命令需在新目录重新确认',
   assert.match((await a.rawCall('execution_choice', confirm)).content[0].text, /检查命令/);
   const view = (await a.rawCall('execution_preview', { ...binding, workspace: project })).structuredContent;
   assert.equal(view.commands[0].directory, project);
-  access.checkApproval = view.checkApproval;
+  assert.ok(view.checkApproval);
+  assert.equal(choice.access.initial?.workspace, project);
+  assert.deepEqual(choice.access.initial.commands, view.commands);
+  assert.equal(choice.access.initial.checkApproval, view.checkApproval);
+  access.checkApproval = choice.access.initial.checkApproval;
   await a.rawCall('project', { panel: a.panel, workspace: project, action: 'save',
     overrides: { paused: true, model: null, outputDirectory: null } });
   assert.match((await a.rawCall('execution_choice', confirm)).content[0].text, /暂停/);
   assert.deepEqual(s.jobs(), []);
+});
+
+test('只声明外部交付文件也可预填，暂停的目标项目保持阻止状态', windows, async t => {
+  const s = scenario(t);
+  const a = await s.start();
+  await a.settings({ enabled: true });
+  const folder = s.newWorkspace();
+  const outputPaths = [path.join(folder, '交付文档.pdf')];
+  const pending = await a.rawCall('execute_plan', args(s.workspace, { outputPaths }));
+  const { ticket } = pending.structuredContent;
+  const { choice } = await a.status(ticket);
+  assert.equal(choice.access.initial.workspace, folder);
+  assert.deepEqual(choice.access.initial.targets, outputPaths);
+  assert.deepEqual(choice.access.suggestions, [folder]);
+  await a.rawCall('project', { panel: a.panel, workspace: folder, action: 'save',
+    overrides: { paused: true, model: null, outputDirectory: null } });
+  const blocked = await a.status(ticket);
+  assert.equal(blocked.choice.access.initial, undefined);
+  assert.match(blocked.choice.access.previewError, /暂停/);
+  assert.deepEqual(s.jobs(), []);
+});
+
+test('只预填明确工程或唯一的本地交付目录，不从输入、正文或冲突的路径推断写入范围', windows, t => {
+  const s = scenario(t);
+  const folder = s.newWorkspace();
+  const other = s.newWorkspace();
+  const file = path.join(folder, '表格.pdf');
+  const manual = path.join(other, '指南.txt');
+  fs.writeFileSync(manual, 'manual');
+  const choose = fields => {
+    const task = { workspace: s.workspace, outputDirectory: path.join(s.workspace, 'out'), plan: folder, ...fields };
+    return initialWorkspace(task, pathHints(task).recommended);
+  };
+  assert.equal(choose({ suggestedWorkspace: folder.toLowerCase(), inputPaths: [manual] }), folder);
+  assert.equal(choose({ outputPaths: [file, path.join(folder, '另一个.pdf')] }), folder);
+  assert.equal(choose({ inputPaths: [folder], outputPaths: [file] }), folder);
+  for (const fields of [
+    {}, { inputPaths: [manual] }, { inputPaths: [folder] }, { outputPaths: ['表格.pdf'] },
+    { outputPaths: [path.join(s.workspace, 'subfolder', 'x')] },
+    { outputPaths: [file, path.join(other, '附录.pdf')] }, { outputPaths: [file, 'relative.txt'] },
+    { outputPaths: [file], inputPaths: [manual] }, { outputPaths: [file], inputPaths: ['relative.txt'] },
+    { outputPaths: [file], suggestedWorkspace: other }, { outputPaths: [path.join(folder, 'missing', 'x')] },
+    { outputPaths: [file], managedChecks: [{ command: 'pwd' }] }, { outputPaths: [file], retryOf: 'previous' },
+    { suggestedWorkspace: path.parse(folder).root }, { outputPaths: [path.join(path.parse(folder).root, 'a.pdf')] },
+    { outputPaths: ['\\\\server\\share\\file.txt'] },
+  ]) assert.equal(choose(fields), undefined, JSON.stringify(fields));
+  const link = path.join(other, 'link');
+  fs.symlinkSync(folder, link, 'junction');
+  assert.equal(choose({ suggestedWorkspace: link }), undefined);
+  assert.equal(choose({ outputPaths: [path.join(link, 'x')] }), undefined);
+});
+
+test('迟到的确认不能重建另一个窗口已经提交并被执行器消费的授权', windows, t => {
+  const { data: directory } = scenario(t);
+  const token = randomUUID();
+  const pending = path.join(directory, 'permission.json');
+  const answer = path.join(directory, 'permission-' + token + '.json');
+  fs.writeFileSync(pending, JSON.stringify({ token, expiresAt: Date.now() + 30_000 }));
+  // Pause this caller between reading the request and publishing its decision.
+  const delayed = { directory, get conversationId() {
+    decidePermission({ directory }, { token, decision: 'deny' });
+    fs.unlinkSync(pending);
+    fs.unlinkSync(answer);
+    return undefined;
+  } };
+  assert.throws(() => decidePermission(delayed, { token, decision: 'once' }), /授权/);
+  assert.ok(!fs.existsSync(answer));
 });
 
 test('超时、敏感命令、目录联接越界和重复授权均不放行', windows, async t => {

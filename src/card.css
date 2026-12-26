@@ -272,9 +272,18 @@ body[data-view="panel"] .execution { margin-top: 2px; padding-top: 14px; }
 #status-title { font-weight: 550; }
 [data-state="awaiting_confirmation"] { --state: var(--warning); }
 .task-permission { min-width: 0; flex: 1 0 100%; }
-.run-access, .run-permission, .choice-paths, .access-extras[open] {
+.run-access, .run-permission, .choice-paths, .access-extras[open], .access-settings[open] {
   display: grid; gap: 7px; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
 }
+.access-settings > summary {
+  display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; padding: 6px 10px;
+  border: 1px solid var(--hairline); background: var(--surface); border-radius: 8px;
+}
+.access-folder { margin-inline-end: auto; min-width: 0; }
+.access-adjust { color: var(--accent); font-weight: 550; }
+.access-adjust::after { content: ' ⌄'; }
+.access-settings[open] .access-adjust::after { content: ' ⌃'; }
+.access-settings > summary:hover { border-color: var(--accent); }
 .run-access input:not([type="checkbox"]), .run-access textarea { width: 100%; min-width: 0; }
 .run-access input, .run-access select { color: var(--ink); }
 .run-access .scope-item { display: flex; align-items: baseline; gap: 8px; }

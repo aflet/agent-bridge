@@ -22,14 +22,19 @@ function button(text, className, click) {
 export function showExecutionChoice(host, request, job, valid, finish) {
   const { ticket, choice } = job;
   const { token, workspace, goal } = choice;
-  let defaults = choice.defaults;
+  const initial = choice.access?.initial ?? choice;
+  let defaults = initial.defaults;
   const binding = { ticket, token };
   const root = node('section', 'run-choice');
   const intro = node('div', 'choice-intro');
-  const project = workspace.split(/[\\/]/).filter(Boolean).pop() || workspace;
-  const source = choice.source === 'project' ? t('项目配置', 'project settings') : t('全局默认', 'global defaults');
-  const origin = node('div', 'muted choice-source', project + ' · ' + t('已带入', 'Prefilled from ') + source);
-  origin.title = workspace;
+  const origin = node('div', 'muted choice-source');
+  function describeProject(settings) {
+    const project = settings.workspace.split(/[\\/]/).filter(Boolean).pop() || settings.workspace;
+    const source = settings.source === 'project' ? t('项目配置', 'project settings') : t('全局默认', 'global defaults');
+    origin.title = settings.workspace;
+    origin.textContent = project + ' · ' + t('已带入', 'Prefilled from ') + source;
+  }
+  describeProject(initial);
   intro.append(node('div', 'choice-goal', goal), origin);
   const engines = node('div', 'choice-engines');
   engines.setAttribute('role', 'group');
@@ -63,9 +68,7 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   footer.append(hint, cancel, confirm);
   const access = choice.access && runAccess(choice, binding, request, valid, result => {
     defaults = result.defaults;
-    origin.title = result.workspace;
-    origin.textContent = (result.workspace.split(/[\\/]/).pop() || result.workspace) + ' · ' +
-      t('已带入', 'Prefilled from ') + (result.source === 'project' ? t('项目配置', 'project settings') : t('全局默认', 'global defaults'));
+    describeProject(result);
     select(defaults[result.engine]);
   }, draw);
   root.append(intro, ...(access ? [access.root] : []), engineRow, fields, actions, note, footer);
@@ -84,14 +87,14 @@ export function showExecutionChoice(host, request, job, valid, finish) {
   function initialSelection() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
-      if (saved?.expiresAt === choice.expiresAt && (!saved.workspace || saved.workspace === workspace)
+      if (saved?.expiresAt === choice.expiresAt && (saved.workspace ?? workspace) === initial.workspace
           && choice.expiresAt > Date.now() && engineIds.includes(saved.engine)
           && typeof saved.model === 'string' && typeof saved.effort === 'string') {
         return { engine: saved.engine, model: saved.model, effort: saved.effort };
       }
       sessionStorage.removeItem(storageKey);
     } catch { /* Use project defaults on an unavailable or stale draft. */ }
-    return defaults[choice.engine];
+    return defaults[initial.engine];
   }
   const controls = new Map();
   for (const engine of engineIds) {

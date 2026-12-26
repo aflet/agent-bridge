@@ -85,11 +85,17 @@ export function decidePermission(job, { token, decision, conversationId }) {
   const current = pendingPermission(job.directory);
   if (!current || current.token !== token || (job.conversationId ?? '') !== (conversationId ?? '') ||
       (decision === 'task' && !current.reusable)) throw new Error('授权已处理、已失效或不属于当前会话。');
-  const staging = path.join(job.directory, randomUUID() + '.tmp');
-  writeFileSync(staging, JSON.stringify({ token, decision }), { flag: 'wx' });
-  try { linkSync(staging, decisionFile(job.directory, token)); }
-  catch { throw new Error('未能提交授权，请刷新确认当前请求。'); }
-  finally { rmSync(staging, { force: true }); }
+  const answer = decisionFile(job.directory, token);
+  // Share the exclusive staging name across windows. The worker can consume
+  // and remove the first answer while a second window is still submitting.
+  const staging = answer + '.tmp';
+  try {
+    writeFileSync(staging, JSON.stringify({ token, decision }), { flag: 'wx' });
+    try {
+      if (pendingPermission(job.directory)?.token !== token) throw new Error();
+      linkSync(staging, answer);
+    } finally { rmSync(staging, { force: true }); }
+  } catch { throw new Error('未能提交授权，请刷新确认当前请求。'); }
 }
 
 export function permissionController(job, { lifetime = 300_000 } = {}) {
